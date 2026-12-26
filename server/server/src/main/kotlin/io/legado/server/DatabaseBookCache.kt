@@ -126,6 +126,8 @@ fun Database.importLocalBook(
     fileSize: Long? = null,
     deliveryMode: String? = null,
     preserveUserMetadata: Boolean = false,
+    coverContentType: String? = parsed.coverContentType,
+    requireExisting: Boolean = false,
 ): BookshelfItem = write { db ->
     db.autoCommit = false
     try {
@@ -135,6 +137,10 @@ fun Database.importLocalBook(
         val now = System.currentTimeMillis()
         val normExt = LocalBookFormats.normalizeExtension(fileExt)
         val resolvedMode = LocalBookFormats.resolveDeliveryMode(normExt, deliveryMode)
+
+        if (requireExisting && getBookshelf(db, sourceId, bookUrl) == null) {
+            throw IllegalStateException("目标本地书籍不存在或已被删除，无法替换")
+        }
 
         // 1. Insert/update book_shelf
         // `book_kind` 显式写 `local`（issue #66）：本地书自成一类，四类角标（本地/漫画/听书/小说）互斥。
@@ -229,11 +235,11 @@ fun Database.importLocalBook(
             stmt.executeUpdate()
         }
 
-        // 2. Insert cover into cover_cache if present
-        if (coverKey != null && parsed.coverContentType != null) {
+        // 2. Insert cover into cover_cache if present (use actual saved MIME, e.g. SVG fallback)
+        if (coverKey != null && !coverContentType.isNullOrBlank()) {
             db.prepareStatement("insert into cover_cache(cache_key, content_type) values(?, ?) on conflict(cache_key) do update set content_type=excluded.content_type").use {
                 it.setString(1, coverKey)
-                it.setString(2, parsed.coverContentType)
+                it.setString(2, coverContentType)
                 it.executeUpdate()
             }
         }

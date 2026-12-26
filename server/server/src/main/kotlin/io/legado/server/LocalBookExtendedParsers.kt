@@ -16,6 +16,9 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Collections
 import java.util.LinkedHashMap
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.Semaphore
 import java.util.zip.Inflater
 import java.util.zip.ZipFile
@@ -32,6 +35,7 @@ object LocalBookExtendedParsers {
     private const val MAX_UMD_EXPANDED_BYTES = LocalBookFormats.MAX_TEXT_BYTES
     private const val MAX_COMIC_INDEX_CACHE = 32
     private val comicExtractSemaphore = Semaphore(4, true)
+    private val inFlightComicIndex = ConcurrentHashMap<String, CompletableFuture<List<String>>>()
     private val comicIndexCache: MutableMap<String, List<String>> = Collections.synchronizedMap(
         object : LinkedHashMap<String, List<String>>(32, 0.75f, true) {
             override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<String>>?): Boolean =
@@ -135,6 +139,15 @@ object LocalBookExtendedParsers {
         val chapters = mutableListOf<ParsedChapter>()
         val flatToc = flattenToc(book.toc)
 
+        var totalChars = 0L
+        fun appendChapter(title: String, text: String) {
+            totalChars += text.length.toLong() * 2L
+            require(totalChars <= LocalBookFormats.MAX_TEXT_BYTES) {
+                "MOBI 解析正文超出安全大小限制（${LocalBookFormats.MAX_TEXT_BYTES / 1024 / 1024} MiB）"
+            }
+            chapters.add(ParsedChapter(title, text))
+        }
+
         if (flatToc.isNotEmpty()) {
             if (book.sectionIdMap[0] == null) {
                 book.sections.firstOrNull()?.let { firstSection ->
@@ -143,7 +156,7 @@ object LocalBookExtendedParsers {
                     val text = LocalBookParser.htmlToText(doc)
                     if (text.isNotBlank()) {
                         val title = doc.select("title, h1, h2").firstOrNull()?.text()?.trim()?.take(40)?.ifBlank { null } ?: "卷首"
-                        chapters.add(ParsedChapter(title, text))
+                        appendChapter(title, text)
                     }
                 }
             }
@@ -166,7 +179,7 @@ object LocalBookExtendedParsers {
                 doc.select("title, [style*=display:none]").remove()
                 val text = LocalBookParser.htmlToText(doc)
                 if (text.isNotBlank()) {
-                    chapters.add(ParsedChapter(entry.label, text))
+                    appendChapter(entry.label, text)
                 }
             }
         }
@@ -180,7 +193,7 @@ object LocalBookExtendedParsers {
                 doc.select("title, [style*=display:none]").remove()
                 val text = LocalBookParser.htmlToText(doc)
                 if (text.isNotBlank()) {
-                    chapters.add(ParsedChapter(title, text))
+                    appendChapter(title, text)
                 }
             }
         }
@@ -190,6 +203,14 @@ object LocalBookExtendedParsers {
     private fun extractKf8Chapters(book: KF8Book): List<ParsedChapter> {
         val chapters = mutableListOf<ParsedChapter>()
         val flatToc = flattenToc(book.toc)
+        var totalChars = 0L
+        fun appendChapter(title: String, text: String) {
+            totalChars += text.length.toLong() * 2L
+            require(totalChars <= LocalBookFormats.MAX_TEXT_BYTES) {
+                "AZW3 解析正文超出安全大小限制（${LocalBookFormats.MAX_TEXT_BYTES / 1024 / 1024} MiB）"
+            }
+            chapters.add(ParsedChapter(title, text))
+        }
 
         if (flatToc.isNotEmpty()) {
             if (book.sectionIdMap[0] == null) {
@@ -199,7 +220,7 @@ object LocalBookExtendedParsers {
                     val text = LocalBookParser.htmlToText(doc)
                     if (text.isNotBlank()) {
                         val title = doc.select("title, h1, h2").firstOrNull()?.text()?.trim()?.take(40)?.ifBlank { null } ?: "卷首"
-                        chapters.add(ParsedChapter(title, text))
+                        appendChapter(title, text)
                     }
                 }
             }
@@ -224,7 +245,7 @@ object LocalBookExtendedParsers {
                 doc.select("title, [style*=display:none]").remove()
                 val text = LocalBookParser.htmlToText(doc)
                 if (text.isNotBlank()) {
-                    chapters.add(ParsedChapter(entry.label, text))
+                    appendChapter(entry.label, text)
                 }
             }
         }
@@ -240,7 +261,7 @@ object LocalBookExtendedParsers {
                 doc.select("title, [style*=display:none]").remove()
                 val text = LocalBookParser.htmlToText(doc)
                 if (text.isNotBlank()) {
-                    chapters.add(ParsedChapter(title, text))
+                    appendChapter(title, text)
                     idx++
                 }
             }
@@ -281,12 +302,13 @@ object LocalBookExtendedParsers {
             val marker = buf.get().toInt() and 0xFF
             when (marker) {
                 0x23 -> { // '#'
-                    if (buf.remaining() < 4) break
+                    require(buf.remaining() >= 4) { "UMD 块头被截断" }
                     val type = buf.short.toInt() and 0xFFFF
                     buf.get() // flags
                     val totalLen = buf.get().toInt() and 0xFF
-                    val payloadLen = (totalLen - 5).coerceAtLeast(0)
-                    if (buf.remaining() < payloadLen) break
+                    require(totalLen >= 5) { "UMD 块长度非法: $totalLen" }
+                    val payloadLen = totalLen - 5
+                    require(buf.remaining() >= payloadLen) { "UMD 块载荷被截断" }
                     val payloadStart = buf.position()
                     when (type) {
                         0x0001 -> {
@@ -311,46 +333,51 @@ object LocalBookExtendedParsers {
                     buf.position(payloadStart + payloadLen)
                 }
                 0x24 -> { // '$'
-                    if (buf.remaining() < 8) break
+                    require(buf.remaining() >= 8) { "UMD 数据块头被截断" }
                     buf.int // checkId
                     val totalLen = buf.int
-                    val dataLen = (totalLen - 9).coerceAtLeast(0)
-                    if (dataLen <= 0 || buf.remaining() < dataLen) break
+                    require(totalLen >= 9) { "UMD 数据块长度非法: $totalLen" }
+                    val dataLen = totalLen - 9
+                    require(buf.remaining() >= dataLen) { "UMD 数据块被截断" }
                     val dataStart = buf.position()
-                    when (lastDataKind) {
-                        0x83 -> {
-                            val count = dataLen / 4
-                            val offs = IntArray(count)
-                            for (i in 0 until count) {
-                                offs[i] = buf.getInt(dataStart + i * 4)
+                    if (dataLen > 0) {
+                        when (lastDataKind) {
+                            0x83 -> {
+                                val count = dataLen / 4
+                                val offs = IntArray(count)
+                                for (i in 0 until count) {
+                                    offs[i] = buf.getInt(dataStart + i * 4)
+                                }
+                                chapterOffsets = offs
+                                lastDataKind = 0
                             }
-                            chapterOffsets = offs
-                            lastDataKind = 0
-                        }
-                        0x84 -> {
-                            var p = dataStart
-                            val end = dataStart + dataLen
-                            while (p < end) {
-                                val strLen = bytes[p].toInt() and 0xFF
-                                p += 1
-                                if (p + strLen > end) break
-                                chapterTitles.add(readUtf16Le(p, strLen).ifBlank { "第 ${chapterTitles.size + 1} 章" })
-                                p += strLen
+                            0x84 -> {
+                                var p = dataStart
+                                val end = dataStart + dataLen
+                                while (p < end) {
+                                    val strLen = bytes[p].toInt() and 0xFF
+                                    p += 1
+                                    require(p + strLen <= end) { "UMD 章节标题表被截断" }
+                                    chapterTitles.add(readUtf16Le(p, strLen).ifBlank { "第 ${chapterTitles.size + 1} 章" })
+                                    p += strLen
+                                }
+                                lastDataKind = 0
                             }
-                            lastDataKind = 0
+                            0x82 -> {
+                                coverBytes = bytes.copyOfRange(dataStart, dataStart + dataLen)
+                                lastDataKind = 0
+                            }
+                            0x81 -> {
+                                // End/index marker block, skip
+                                lastDataKind = 0
+                            }
+                            else -> {
+                                // Zlib compressed UTF-16LE text chunk: 直接写入有界累计流，超限或损坏立即报错
+                                inflateZlibInto(bytes, dataStart, dataLen, fullStream)
+                            }
                         }
-                        0x82 -> {
-                            coverBytes = bytes.copyOfRange(dataStart, dataStart + dataLen)
-                            lastDataKind = 0
-                        }
-                        0x81 -> {
-                            // End/index marker block, skip
-                            lastDataKind = 0
-                        }
-                        else -> {
-                            // Zlib compressed UTF-16LE text chunk: 直接写入有界累计流，超限或损坏立即报错
-                            inflateZlibInto(bytes, dataStart, dataLen, fullStream)
-                        }
+                    } else {
+                        lastDataKind = 0
                     }
                     buf.position(dataStart + dataLen)
                 }
@@ -362,23 +389,42 @@ object LocalBookExtendedParsers {
         }
 
         val allContent = fullStream.toByteArray()
+        require(allContent.isNotEmpty()) { "UMD 正文为空或压缩块损坏" }
+        require(contentLength >= 0) { "UMD 声明的正文长度非法: $contentLength" }
+        if (contentLength > 0) {
+            require(allContent.size >= contentLength) {
+                "UMD 正文不完整（预期 $contentLength 字节，实际仅解压出 ${allContent.size} 字节）"
+            }
+        }
+        val effectiveContentSize = if (contentLength in 1..allContent.size) contentLength else allContent.size
 
         val chapters = mutableListOf<ParsedChapter>()
-        if (chapterOffsets.isNotEmpty() && allContent.isNotEmpty()) {
+        var totalChapterBytes = 0L
+        if (chapterOffsets.isNotEmpty()) {
+            var prevOffset = -1
+            for (offset in chapterOffsets) {
+                require(offset in 0..effectiveContentSize && offset >= prevOffset) {
+                    "UMD 章节偏移非法或非单调递增"
+                }
+                prevOffset = offset
+            }
             for (i in chapterOffsets.indices) {
-                val start = chapterOffsets[i].coerceIn(0, allContent.size)
-                val end = (if (i + 1 < chapterOffsets.size) chapterOffsets[i + 1] else allContent.size)
-                    .coerceIn(start, allContent.size)
+                val start = chapterOffsets[i]
+                val end = if (i + 1 < chapterOffsets.size) chapterOffsets[i + 1] else effectiveContentSize
                 val len = (end - start) and -2 // UTF-16LE 2-byte aligned
                 val rawText = if (len > 0) String(allContent, start, len, StandardCharsets.UTF_16LE) else ""
                 val cleaned = rawText.replace("\u2029", "\n\n").replace("\r\n", "\n").trim()
+                totalChapterBytes += cleaned.length.toLong() * 2L
+                require(totalChapterBytes <= MAX_UMD_EXPANDED_BYTES) {
+                    "UMD 章节正文累计大小超出安全上限"
+                }
                 val chapterTitle = chapterTitles.getOrNull(i) ?: "第 ${i + 1} 章"
                 if (cleaned.isNotEmpty()) {
                     chapters.add(ParsedChapter(chapterTitle, cleaned))
                 }
             }
-        } else if (allContent.isNotEmpty()) {
-            val len = allContent.size and -2
+        } else {
+            val len = effectiveContentSize and -2
             val text = String(allContent, 0, len, StandardCharsets.UTF_16LE)
                 .replace("\u2029", "\n\n")
                 .replace("\r\n", "\n")
@@ -387,6 +433,7 @@ object LocalBookExtendedParsers {
                 chapters.addAll(LocalBookParser.paginateTextPublic(text))
             }
         }
+        require(chapters.isNotEmpty()) { "UMD 未解析出有效正文内容" }
 
         val finalTitle = title?.ifBlank { null } ?: fileTitle
         val finalAuthor = author?.ifBlank { null } ?: fileAuthor
@@ -399,11 +446,6 @@ object LocalBookExtendedParsers {
             resolvedCoverBytes = LocalBookParser.generateSvgCover(finalTitle, finalAuthor).toByteArray(StandardCharsets.UTF_8)
             resolvedCoverType = "image/svg+xml"
         }
-        val finalChapters = if (chapters.isEmpty()) {
-            listOf(ParsedChapter("正文", "本书 UMD 正文为空"))
-        } else {
-            chapters
-        }
 
         return ParsedBook(
             title = finalTitle,
@@ -411,7 +453,7 @@ object LocalBookExtendedParsers {
             intro = bookType,
             coverBytes = resolvedCoverBytes,
             coverContentType = resolvedCoverType,
-            chapters = finalChapters,
+            chapters = chapters,
         )
     }
 
@@ -439,7 +481,7 @@ object LocalBookExtendedParsers {
                     target.write(buffer, 0, n)
                 }
             }
-            require(inflater.finished() || chunkExpanded > 0L) { "UMD 正文压缩块损坏或不完整" }
+            require(inflater.finished()) { "UMD 正文压缩块损坏或不完整" }
         } finally {
             inflater.end()
         }
@@ -472,22 +514,27 @@ object LocalBookExtendedParsers {
         val pdfAuthor = extractPdfMetadataField(metaText, "Author")
             ?: extractXmpField(metaText, "dc:creator")
 
-        val pageCount = countPdfPages(file, headText, tailText).coerceAtLeast(1)
+        val pageCount = countPdfPages(file)
         val title = pdfTitle?.trim()?.takeIf { it.isNotEmpty() } ?: fileTitle
         val author = pdfAuthor?.trim()?.takeIf { it.isNotEmpty() } ?: fileAuthor
-        val coverSvg = LocalBookParser.generateSvgCover(title, author, badge = "PDF · $pageCount 页")
+        val badge = if (pageCount != null) "PDF · $pageCount 页" else "PDF"
+        val coverSvg = LocalBookParser.generateSvgCover(title, author, badge = badge)
             .toByteArray(StandardCharsets.UTF_8)
 
         return ParsedBook(
             title = title,
             author = author,
-            intro = "PDF 固定版式文档（共 $pageCount 页）",
+            intro = if (pageCount != null) "PDF 固定版式文档（共 $pageCount 页）" else "PDF 固定版式文档",
             coverBytes = coverSvg,
             coverContentType = "image/svg+xml",
             chapters = listOf(
                 ParsedChapter(
-                    title = "全书（共 $pageCount 页）",
-                    content = "PDF 固定版式文档，共 $pageCount 页。请在 Web PDF 阅读器或 Kindle KOReader 中查看原文件。",
+                    title = if (pageCount != null) "全书（共 $pageCount 页）" else "全书（PDF）",
+                    content = if (pageCount != null) {
+                        "PDF 固定版式文档，共 $pageCount 页。请在 Web PDF 阅读器或 Kindle KOReader 中查看原文件。"
+                    } else {
+                        "PDF 固定版式文档。请在 Web PDF 阅读器或 Kindle KOReader 中查看原文件。"
+                    },
                 ),
             ),
             pageCount = pageCount,
@@ -502,73 +549,130 @@ object LocalBookExtendedParsers {
         }
     }
 
-    private fun countPdfPages(file: Path, headText: String, tailText: String): Int {
-        // 1. 优先从 /Type /Pages 节点中取最大 /Count（PDF 根页面树节点必有 /Count N）
-        val pagesRegex = Regex("""/Type\s*/Pages\b[^>]*?/Count\s+(\d+)|/Count\s+(\d+)[^>]*?/Type\s*/Pages\b""")
-        var maxCount = 0
-        for (source in listOf(tailText, headText)) {
-            pagesRegex.findAll(source).forEach { match ->
-                val count = (match.groupValues[1].ifEmpty { match.groupValues[2] }).toIntOrNull() ?: 0
-                if (count in 1..100_000 && count > maxCount) maxCount = count
-            }
-        }
-        if (maxCount > 0) return maxCount
-
-        // 2. 兼容 PDF 1.5+ /ObjStm 压缩对象流：尝试解压头部/尾部中的 FlateDecode /ObjStm 流查找 /Type /Pages /Count
-        for (source in listOf(tailText, headText)) {
-            if (source.contains("/ObjStm")) {
-                val compressedCount = scanPdfObjStmPageCount(source, pagesRegex)
-                if (compressedCount > maxCount) maxCount = compressedCount
-            }
-        }
-        if (maxCount > 0) return maxCount
-
-        // 3. 扫描全文件统计 /Type /Page（非 /Pages）出现次数（分块流式扫描，避免大文件占内存）
+    /**
+     * 全文件流式解析 PDF 页数：
+     * 1. 遍历整个文件查找所有 `/Type /Pages` 字典中的 `/Count N` 并取全局最大值（覆盖根节点位于文件中部的情况）。
+     * 2. 扫描整个文件中的 `/ObjStm` 压缩对象流，解压后提取 `/Type /Pages /Count` 与 `/Type /Page` 叶子计数。
+     * 3. 同步以精确全局偏移去重统计非压缩 `/Type /Page` 叶子页数（避免跨块重叠区域重复计数或 `/Pages` 被切分误判）。
+     * 4. 若文档加密或存在无法解压的对象流导致无法确认总页数，则返回 `null`（页数未知）而非输出局部截断值。
+     */
+    private fun countPdfPages(file: Path): Int? {
+        val pagesRegex = Regex("""/Type\s*/Pages\b[^>]{0,2048}?/Count\s+(\d+)|/Count\s+(\d+)[^>]{0,2048}?/Type\s*/Pages\b""")
         val pageLeafRegex = Regex("""/Type\s*/Page(?![a-zA-Z])""")
-        var leafCount = 0
+        val fileSize = runCatching { Files.size(file) }.getOrDefault(0L)
+        if (fileSize <= 0L) return null
+
+        var maxPagesCount = 0
+        var plainLeafCount = 0
+        var objStmLeafCount = 0
+        var unreadableObjStmCount = 0
+        var sawEncrypt = false
+        var lastCountedGlobalEnd = -1L
+
+        val chunkBuf = ByteArray(256 * 1024)
         var overlap = ""
-        val buf = ByteArray(256 * 1024)
+        var bytesReadSoFar = 0L
+        val objStmOffsets = mutableListOf<Long>()
+
         Files.newInputStream(file).use { input ->
             while (true) {
-                val n = input.read(buf)
+                val n = input.read(chunkBuf)
                 if (n <= 0) break
-                val chunk = overlap + String(buf, 0, n, Charsets.ISO_8859_1)
-                leafCount += pageLeafRegex.findAll(chunk).count()
-                overlap = chunk.takeLast(24)
-            }
-        }
-        return leafCount.coerceAtLeast(1)
-    }
+                val chunkGlobalStart = bytesReadSoFar - overlap.length.toLong()
+                bytesReadSoFar += n.toLong()
+                val isEof = bytesReadSoFar >= fileSize
+                val chunk = overlap + String(chunkBuf, 0, n, Charsets.ISO_8859_1)
 
-    private fun scanPdfObjStmPageCount(text: String, pagesRegex: Regex): Int {
-        var best = 0
-        var searchFrom = 0
-        var streamsChecked = 0
-        while (streamsChecked < 64) {
-            val objStmIdx = text.indexOf("/ObjStm", searchFrom)
-            if (objStmIdx < 0) break
-            val streamMarker = text.indexOf("stream", objStmIdx)
-            if (streamMarker < 0) break
-            val endMarker = text.indexOf("endstream", streamMarker + 6)
-            if (endMarker < 0) break
-            searchFrom = endMarker + 9
-            streamsChecked++
-            var dataStart = streamMarker + 6
-            if (dataStart < endMarker && text[dataStart] == '\r') dataStart++
-            if (dataStart < endMarker && text[dataStart] == '\n') dataStart++
-            if (endMarker <= dataStart || endMarker - dataStart > 4 * 1024 * 1024) continue
-            val compressed = text.substring(dataStart, endMarker).toByteArray(Charsets.ISO_8859_1)
-            val inflated = runCatching {
-                val out = BoundedByteArrayOutputStream(8L * 1024 * 1024, "PDF ObjStm")
-                inflateZlibInto(compressed, 0, compressed.size, out)
-                String(out.toByteArray(), Charsets.ISO_8859_1)
-            }.getOrNull() ?: continue
-            pagesRegex.findAll(inflated).forEach { match ->
-                val count = (match.groupValues[1].ifEmpty { match.groupValues[2] }).toIntOrNull() ?: 0
-                if (count in 1..100_000 && count > best) best = count
+                if (!sawEncrypt && chunk.contains("/Encrypt")) {
+                    sawEncrypt = true
+                }
+
+                // 1. 全文件扫描 /Type /Pages /Count（取最大值的幂等操作不怕重叠）
+                pagesRegex.findAll(chunk).forEach { match ->
+                    val count = (match.groupValues[1].ifEmpty { match.groupValues[2] }).toIntOrNull() ?: 0
+                    if (count in 1..100_000 && count > maxPagesCount) maxPagesCount = count
+                }
+
+                // 2. 记录 /ObjStm 全局偏移，随后按通道定向解压（最多检查 256 个流）
+                if (objStmOffsets.size < 256 && chunk.contains("/ObjStm")) {
+                    var idx = chunk.indexOf("/ObjStm")
+                    while (idx >= 0 && objStmOffsets.size < 256) {
+                        val globalPos = chunkGlobalStart + idx.toLong()
+                        if (objStmOffsets.isEmpty() || globalPos > objStmOffsets.last()) {
+                            objStmOffsets.add(globalPos)
+                        }
+                        idx = chunk.indexOf("/ObjStm", idx + 7)
+                    }
+                }
+
+                // 3. 精确全局偏移去重统计 /Type /Page 叶子，非 EOF 时保留最后 1 字节给下一块以保证 lookahead 准确
+                val safeLastExclusive = if (isEof) chunk.length else (chunk.length - 1).coerceAtLeast(0)
+                pageLeafRegex.findAll(chunk).forEach { match ->
+                    if (match.range.last < safeLastExclusive) {
+                        val globalEnd = chunkGlobalStart + match.range.last.toLong()
+                        if (globalEnd > lastCountedGlobalEnd) {
+                            plainLeafCount++
+                            lastCountedGlobalEnd = globalEnd
+                        }
+                    }
+                }
+
+                overlap = if (chunk.length > 4096) chunk.takeLast(4096) else chunk
             }
         }
-        return best
+
+        // 解压所有发现的 /ObjStm 流
+        if (objStmOffsets.isNotEmpty()) {
+            Files.newByteChannel(file).use { channel ->
+                for (pos in objStmOffsets) {
+                    val windowLen = (fileSize - pos).coerceAtMost(4L * 1024 * 1024 + 1024L).toInt()
+                    if (windowLen <= 16) continue
+                    val raw = ByteArray(windowLen)
+                    readChannelFully(channel, ByteBuffer.wrap(raw), pos)
+                    val window = String(raw, Charsets.ISO_8859_1)
+                    val streamMarker = window.indexOf("stream")
+                    if (streamMarker < 0 || streamMarker > 2048) {
+                        unreadableObjStmCount++
+                        continue
+                    }
+                    val endMarker = window.indexOf("endstream", streamMarker + 6)
+                    if (endMarker < 0) {
+                        unreadableObjStmCount++
+                        continue
+                    }
+                    var dataStart = streamMarker + 6
+                    if (dataStart < endMarker && window[dataStart] == '\r') dataStart++
+                    if (dataStart < endMarker && window[dataStart] == '\n') dataStart++
+                    if (endMarker <= dataStart || endMarker - dataStart > 4 * 1024 * 1024) {
+                        unreadableObjStmCount++
+                        continue
+                    }
+                    val inflated = runCatching {
+                        val out = BoundedByteArrayOutputStream(8L * 1024 * 1024, "PDF ObjStm")
+                        inflateZlibInto(raw, dataStart, endMarker - dataStart, out)
+                        String(out.toByteArray(), Charsets.ISO_8859_1)
+                    }.getOrNull()
+                    if (inflated == null) {
+                        unreadableObjStmCount++
+                        continue
+                    }
+                    pagesRegex.findAll(inflated).forEach { match ->
+                        val count = (match.groupValues[1].ifEmpty { match.groupValues[2] }).toIntOrNull() ?: 0
+                        if (count in 1..100_000 && count > maxPagesCount) maxPagesCount = count
+                    }
+                    objStmLeafCount += pageLeafRegex.findAll(inflated).count()
+                }
+            }
+        }
+
+        val totalLeaves = plainLeafCount + objStmLeafCount
+        // 如果存在未能解压的 /ObjStm（例如加密或非 FlateDecode），且没拿到可靠的整树最大 /Count，则宁可报告页数未知
+        if (maxPagesCount > 0) {
+            if (unreadableObjStmCount > 0 && sawEncrypt) return null
+            return maxPagesCount
+        }
+        if (unreadableObjStmCount > 0 || sawEncrypt) return null
+        return totalLeaves.takeIf { it > 0 }
     }
 
     private fun extractPdfMetadataField(text: String, key: String): String? {
@@ -699,40 +803,67 @@ object LocalBookExtendedParsers {
         }
         comicIndexCache[cacheKey]?.let { return it }
 
-        val sorted = if (norm == "cbz" || isZipFile(file)) {
-            ZipFile(file.toFile()).use { zip ->
-                val list = mutableListOf<String>()
-                var count = 0
-                val enumeration = zip.entries()
-                while (enumeration.hasMoreElements()) {
-                    val entry = enumeration.nextElement()
-                    count++
-                    require(count <= LocalBookFormats.MAX_ZIP_ENTRIES) { "归档条目数超过安全上限" }
-                    if (!entry.isDirectory && isComicImageName(entry.name)) {
-                        list.add(entry.name)
-                    }
-                }
-                list.sortedWith(NATURAL_PATH_COMPARATOR)
+        // 合并并发首次索引构建请求，并纳入 comicExtractSemaphore 并发预算，避免大型 CBR 被同时扫描多次
+        val mine = CompletableFuture<List<String>>()
+        val existing = inFlightComicIndex.putIfAbsent(cacheKey, mine)
+        if (existing != null) {
+            return try {
+                existing.get()
+            } catch (e: ExecutionException) {
+                throw (e.cause ?: e)
             }
-        } else if (norm == "cbr") {
-            Archive(file.toFile()).use { archive ->
-                val list = mutableListOf<String>()
-                var count = 0
-                for (header in archive.fileHeaders) {
-                    count++
-                    require(count <= LocalBookFormats.MAX_ZIP_ENTRIES) { "归档条目数超过安全上限" }
-                    val name = header.fileName
-                    if (!header.isDirectory && isComicImageName(name)) {
-                        list.add(name)
-                    }
-                }
-                list.sortedWith(NATURAL_PATH_COMPARATOR)
-            }
-        } else {
-            emptyList()
         }
-        comicIndexCache[cacheKey] = sorted
-        return sorted
+        try {
+            comicIndexCache[cacheKey]?.let { cached ->
+                mine.complete(cached)
+                return cached
+            }
+            comicExtractSemaphore.acquire()
+            val sorted = try {
+                if (norm == "cbz" || isZipFile(file)) {
+                    ZipFile(file.toFile()).use { zip ->
+                        val list = mutableListOf<String>()
+                        var count = 0
+                        val enumeration = zip.entries()
+                        while (enumeration.hasMoreElements()) {
+                            val entry = enumeration.nextElement()
+                            count++
+                            require(count <= LocalBookFormats.MAX_ZIP_ENTRIES) { "归档条目数超过安全上限" }
+                            if (!entry.isDirectory && isComicImageName(entry.name)) {
+                                list.add(entry.name)
+                            }
+                        }
+                        list.sortedWith(NATURAL_PATH_COMPARATOR)
+                    }
+                } else if (norm == "cbr") {
+                    Archive(file.toFile()).use { archive ->
+                        val list = mutableListOf<String>()
+                        var count = 0
+                        for (header in archive.fileHeaders) {
+                            count++
+                            require(count <= LocalBookFormats.MAX_ZIP_ENTRIES) { "归档条目数超过安全上限" }
+                            val name = header.fileName
+                            if (!header.isDirectory && isComicImageName(name)) {
+                                list.add(name)
+                            }
+                        }
+                        list.sortedWith(NATURAL_PATH_COMPARATOR)
+                    }
+                } else {
+                    emptyList()
+                }
+            } finally {
+                comicExtractSemaphore.release()
+            }
+            comicIndexCache[cacheKey] = sorted
+            mine.complete(sorted)
+            return sorted
+        } catch (t: Throwable) {
+            mine.completeExceptionally(t)
+            throw t
+        } finally {
+            inFlightComicIndex.remove(cacheKey, mine)
+        }
     }
 
     fun readComicPageBytes(file: Path, ext: String, pageIndex: Int, versionKey: String? = null): Pair<ByteArray, String>? {

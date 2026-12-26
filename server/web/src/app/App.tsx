@@ -287,6 +287,26 @@ export default function App() {
     }
   }
 
+  const updateCurrentReader = (book: OpenBook, index: number) => {
+    setReader(current => {
+      if (!current) return current
+      if (
+        current.book.bookUrl !== book.bookUrl ||
+        current.book.details.sourceId !== book.details.sourceId ||
+        current.book.localFileSha256 !== book.localFileSha256
+      ) {
+        return current
+      }
+      const value = { book, index }
+      try {
+        sessionStorage.setItem(readerStorageKey, JSON.stringify(value))
+      } catch {
+        // ignore storage errors in private mode
+      }
+      return value
+    })
+  }
+
   const openReader = (book: OpenBook, index: number, origin: Page = 'library') => {
     cancelAllConfirmDialogs(false)
     rememberReader(book, index)
@@ -425,7 +445,7 @@ export default function App() {
               book={reader.book}
               startIndex={reader.index}
               onClose={() => navigate(readerReturnPage)}
-              onBookChange={rememberReader}
+              onBookChange={updateCurrentReader}
               onThemeChange={nextTheme => setSettings(current => ({ ...current, theme: nextTheme }))}
               source={sources.find(source => source.id === reader.book.details.sourceId)}
               theme={settings.theme}

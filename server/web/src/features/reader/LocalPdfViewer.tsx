@@ -10,7 +10,18 @@ type Props = {
   onBookChange: (book: OpenBook, index: number) => void
 }
 
-function resolveTotalPages(openBook: OpenBook): number {
+type PendingPdfSave = {
+  page: number
+  totalPages: number
+  sourceId: string
+  bookUrl: string
+  localFileSha256?: string
+  chapterUrl: string
+  chapterTitle: string
+  bookKind: string
+}
+
+function resolveTotalPages(openBook: OpenBook): number | null {
   if (typeof openBook.localPageCount === 'number' && openBook.localPageCount > 0) {
     return openBook.localPageCount
   }
@@ -20,25 +31,33 @@ function resolveTotalPages(openBook: OpenBook): number {
     const parsed = Number.parseInt(match[1], 10)
     if (Number.isFinite(parsed) && parsed > 0) return parsed
   }
-  return Math.max(1, openBook.chapters.length)
+  return null
 }
 
 export function LocalPdfViewer({ openBook, onClose, onBookChange }: Props) {
   const totalPages = useMemo(() => resolveTotalPages(openBook), [openBook])
   const initialPage = useMemo(() => {
     const ratio = openBook.progress?.scrollPosition ?? 0
-    if (totalPages <= 1) return 1
+    if (totalPages === null || totalPages <= 1) return 1
     return Math.max(1, Math.min(totalPages, Math.round(ratio * (totalPages - 1)) + 1))
   }, [openBook.bookUrl, openBook.localFileSha256, totalPages])
 
   const [page, setPage] = useState(initialPage)
   const [pageInput, setPageInput] = useState(String(initialPage))
+  const mountedRef = useRef(true)
   const openBookRef = useRef(openBook)
   openBookRef.current = openBook
   const onBookChangeRef = useRef(onBookChange)
   onBookChangeRef.current = onBookChange
   const saveTimerRef = useRef<number | null>(null)
-  const pendingPageRef = useRef<number | null>(null)
+  const pendingPageRef = useRef<PendingPdfSave | null>(null)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
 
   const fileUrl = useMemo(
     () => api.localBookFileUrl(openBook.bookUrl, false, openBook.localFileSha256),
@@ -56,34 +75,49 @@ export function LocalPdfViewer({ openBook, onClose, onBookChange }: Props) {
       saveTimerRef.current = null
     }
     const pending = pendingPageRef.current
-    if (pending === null) return
+    if (!pending || pending.totalPages <= 0) return
     pendingPageRef.current = null
-    const book = openBookRef.current
-    const ratio = totalPages > 1 ? (pending - 1) / (totalPages - 1) : 0
-    const chapterUrl = book.chapters[0]?.url || `${book.bookUrl}/chapter_1`
-    const chapterTitle = book.chapters[0]?.title || book.details.name
-    const targetBookUrl = book.bookUrl
+    const ratio = pending.totalPages > 1
+      ? Math.max(0, Math.min(1, (pending.page - 1) / (pending.totalPages - 1)))
+      : 0
     void api.saveProgress(
-      book.details.sourceId,
-      targetBookUrl,
-      chapterUrl,
+      pending.sourceId,
+      pending.bookUrl,
+      pending.chapterUrl,
       0,
       ratio,
-      chapterTitle,
+      pending.chapterTitle,
       undefined,
-      book.bookKind || 'local',
+      pending.bookKind,
     ).then(saved => {
-      if (openBookRef.current.bookUrl === targetBookUrl) {
+      if (
+        mountedRef.current &&
+        openBookRef.current.bookUrl === pending.bookUrl &&
+        openBookRef.current.details.sourceId === pending.sourceId &&
+        openBookRef.current.localFileSha256 === pending.localFileSha256
+      ) {
         onBookChangeRef.current({ ...openBookRef.current, progress: saved }, 0)
       }
     }).catch(() => undefined)
-  }, [totalPages])
+  }, [])
 
   const persistPage = (nextPage: number) => {
-    const clamped = Math.max(1, Math.min(totalPages, nextPage))
+    const safeMin = Math.max(1, nextPage)
+    const clamped = totalPages !== null ? Math.min(totalPages, safeMin) : safeMin
     setPage(clamped)
     setPageInput(String(clamped))
-    pendingPageRef.current = clamped
+    if (totalPages === null) return
+    const book = openBookRef.current
+    pendingPageRef.current = {
+      page: clamped,
+      totalPages,
+      sourceId: book.details.sourceId,
+      bookUrl: book.bookUrl,
+      localFileSha256: book.localFileSha256,
+      chapterUrl: book.chapters[0]?.url || `${book.bookUrl}/chapter_1`,
+      chapterTitle: book.chapters[0]?.title || book.details.name,
+      bookKind: book.bookKind || 'local',
+    }
     if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current)
     saveTimerRef.current = window.setTimeout(() => {
       saveTimerRef.current = null
@@ -94,7 +128,10 @@ export function LocalPdfViewer({ openBook, onClose, onBookChange }: Props) {
   useEffect(() => {
     setPage(initialPage)
     setPageInput(String(initialPage))
-  }, [initialPage])
+    return () => {
+      flushPage()
+    }
+  }, [openBook.bookUrl, openBook.localFileSha256, initialPage, flushPage])
 
   useEffect(() => {
     const handleHide = () => flushPage()
@@ -131,7 +168,7 @@ export function LocalPdfViewer({ openBook, onClose, onBookChange }: Props) {
           <span className="m3-title-sm m3-truncate">{openBook.details.name}</span>
           <M3Tag tone="primary">PDF</M3Tag>
           <span className="m3-body-xs m3-muted" style={{ whiteSpace: 'nowrap' }}>
-            通过页码控件翻页同步进度
+            {totalPages !== null ? '通过页码控件翻页同步进度' : '总页数未知，仅支持按页码跳转'}
           </span>
         </div>
 
@@ -155,7 +192,7 @@ export function LocalPdfViewer({ openBook, onClose, onBookChange }: Props) {
             <input
               type="number"
               min={1}
-              max={totalPages}
+              max={totalPages ?? undefined}
               value={pageInput}
               onChange={e => setPageInput(e.target.value)}
               onBlur={() => {
@@ -174,11 +211,11 @@ export function LocalPdfViewer({ openBook, onClose, onBookChange }: Props) {
                 fontSize: 13,
               }}
             />
-            <span className="m3-body-xs m3-muted">/ {totalPages} 页</span>
+            <span className="m3-body-xs m3-muted">{totalPages !== null ? `/ ${totalPages} 页` : '页'}</span>
           </form>
           <M3IconButton
             size="sm"
-            disabled={page >= totalPages}
+            disabled={totalPages !== null && page >= totalPages}
             onClick={() => persistPage(page + 1)}
             aria-label="下一页"
           >

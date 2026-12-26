@@ -10,6 +10,17 @@ type Props = {
   onBookChange: (book: OpenBook, index: number) => void
 }
 
+type PendingComicSave = {
+  idx: number
+  total: number
+  sourceId: string
+  bookUrl: string
+  localFileSha256?: string
+  chapterUrl: string
+  chapterTitle: string
+  bookKind: string
+}
+
 export function LocalComicViewer({ openBook, onClose, onBookChange }: Props) {
   const [pages, setPages] = useState<LocalComicPage[]>([])
   const [loading, setLoading] = useState(true)
@@ -17,16 +28,24 @@ export function LocalComicViewer({ openBook, onClose, onBookChange }: Props) {
   const [viewMode, setViewMode] = useState<'single' | 'scroll'>('single')
   const [currentIndex, setCurrentIndex] = useState(0)
 
+  const mountedRef = useRef(true)
   const openBookRef = useRef(openBook)
   openBookRef.current = openBook
   const onBookChangeRef = useRef(onBookChange)
   onBookChangeRef.current = onBookChange
   const saveTimerRef = useRef<number | null>(null)
-  const pendingSaveRef = useRef<{ idx: number; total: number } | null>(null)
+  const pendingSaveRef = useRef<PendingComicSave | null>(null)
   const pageRefs = useRef<Array<HTMLDivElement | null>>([])
   const scrollContainerRef = useRef<HTMLElement | null>(null)
   const currentIndexRef = useRef(0)
   currentIndexRef.current = currentIndex
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
 
   const extLabel = (openBook.localFileExt || 'cbz').toUpperCase()
   const downloadUrl = useMemo(
@@ -42,22 +61,23 @@ export function LocalComicViewer({ openBook, onClose, onBookChange }: Props) {
     const pending = pendingSaveRef.current
     if (!pending || pending.total <= 0) return
     pendingSaveRef.current = null
-    const book = openBookRef.current
     const ratio = pending.total > 1 ? Math.max(0, Math.min(1, pending.idx / (pending.total - 1))) : 0
-    const chapterUrl = book.chapters[0]?.url || `${book.bookUrl}/chapter_1`
-    const chapterTitle = book.chapters[0]?.title || book.details.name
-    const targetBookUrl = book.bookUrl
     void api.saveProgress(
-      book.details.sourceId,
-      targetBookUrl,
-      chapterUrl,
+      pending.sourceId,
+      pending.bookUrl,
+      pending.chapterUrl,
       0,
       ratio,
-      chapterTitle,
+      pending.chapterTitle,
       undefined,
-      book.bookKind || 'local',
+      pending.bookKind,
     ).then(saved => {
-      if (openBookRef.current.bookUrl === targetBookUrl) {
+      if (
+        mountedRef.current &&
+        openBookRef.current.bookUrl === pending.bookUrl &&
+        openBookRef.current.details.sourceId === pending.sourceId &&
+        openBookRef.current.localFileSha256 === pending.localFileSha256
+      ) {
         onBookChangeRef.current({ ...openBookRef.current, progress: saved }, 0)
       }
     }).catch(() => undefined)
@@ -65,7 +85,17 @@ export function LocalComicViewer({ openBook, onClose, onBookChange }: Props) {
 
   const scheduleProgressSave = useCallback((idx: number, total: number) => {
     if (total <= 0) return
-    pendingSaveRef.current = { idx, total }
+    const book = openBookRef.current
+    pendingSaveRef.current = {
+      idx,
+      total,
+      sourceId: book.details.sourceId,
+      bookUrl: book.bookUrl,
+      localFileSha256: book.localFileSha256,
+      chapterUrl: book.chapters[0]?.url || `${book.bookUrl}/chapter_1`,
+      chapterTitle: book.chapters[0]?.title || book.details.name,
+      bookKind: book.bookKind || 'local',
+    }
     if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current)
     saveTimerRef.current = window.setTimeout(() => {
       saveTimerRef.current = null

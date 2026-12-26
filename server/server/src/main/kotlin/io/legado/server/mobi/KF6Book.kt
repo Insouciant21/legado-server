@@ -32,10 +32,7 @@ class KF6Book(
     }
 
     fun getSectionText(section: KF6Section): String {
-        val inputStream = getTextRecordInputStream()
-        val byteArray = ByteArray(section.length)
-        inputStream.skip(section.start.toLong())
-        inputStream.read(byteArray)
+        val byteArray = readTextRange(section.start, section.length)
         return String(byteArray, charset)
     }
 
@@ -78,10 +75,18 @@ class KF6Book(
         val sections = arrayListOf<KF6Section>()
         val pattern = mbpPagebreakRegex.toPattern()
         val inputStream = getTextRecordInputStream()
-        val available = inputStream.available()
+        val available = totalTextBytes.toInt()
+        if (available <= 0) {
+            this.sections = emptyList()
+            return
+        }
         val reader = inputStream.reader(Charsets.ISO_8859_1)
         var buffer = CharBuffer.allocate(4096)
-        reader.read(buffer)
+        val initialRead = reader.read(buffer)
+        if (initialRead == -1) {
+            this.sections = emptyList()
+            return
+        }
         buffer.flip()
         val matcher = pattern.matcher(buffer)
         var droppedOffset = 0
@@ -89,19 +94,50 @@ class KF6Book(
         var position = 0
         while (true) {
             if (!matcher.find()) {
-                buffer.position(position)
-                if (buffer.limit() == buffer.capacity()) {
-                    if (position > 0) {
-                        buffer.compact()
-                    } else {
-                        val newBuf = CharBuffer.allocate(buffer.capacity() * 2)
-                        newBuf.put(buffer)
-                        buffer = newBuf
+                val limit = buffer.limit()
+                // 计算需要保留到下一次扫描的最早起点：只有位于最后一个 '>' 之后的 '<' 才可能是跨缓冲区的 <mbp:pagebreak...>
+                var lastGt = position - 1
+                for (i in (limit - 1) downTo position) {
+                    if (buffer.get(i) == '>') {
+                        lastGt = i
+                        break
                     }
-                    droppedOffset += position
-                    position = 0
                 }
-                if (reader.read(buffer) == -1) {
+                var keepFrom = limit
+                for (i in (lastGt + 1) until limit) {
+                    if (buffer.get(i) == '<') {
+                        keepFrom = i
+                        break
+                    }
+                }
+                // 超过 64 KiB 仍未闭合的 '<' 不可能是合法分页符，直接丢弃避免缓冲区无限膨胀
+                if (keepFrom == 0 && limit == buffer.capacity() && buffer.capacity() >= 65536) {
+                    keepFrom = limit
+                }
+                if (keepFrom > 0) {
+                    buffer.position(keepFrom)
+                    buffer.compact()
+                    droppedOffset += keepFrom
+                    position = 0
+                } else if (limit == buffer.capacity()) {
+                    buffer.position(0)
+                    val newBuf = CharBuffer.allocate(buffer.capacity() * 2)
+                    newBuf.put(buffer)
+                    buffer = newBuf
+                    position = 0
+                } else {
+                    // keepFrom == 0 且 limit < capacity：直接在 [limit, capacity) 继续追加读取
+                    buffer.position(limit)
+                    buffer.limit(buffer.capacity())
+                }
+                var read = 0
+                while (read == 0) {
+                    if (!buffer.hasRemaining()) {
+                        error("KF6 scan buffer has no writable space")
+                    }
+                    read = reader.read(buffer)
+                }
+                if (read == -1) {
                     break
                 }
                 buffer.flip()

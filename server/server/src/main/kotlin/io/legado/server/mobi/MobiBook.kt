@@ -71,16 +71,24 @@ abstract class MobiBook(
 
     var toc: List<TOC>? = null
 
-    private var textRecordOffsets = arrayListOf<Int>()
+    private val textRecordOffsets = arrayListOf<Long>()
+
+    val totalTextBytes: Long
+        get() = textRecordOffsets.lastOrNull() ?: 0L
 
     init {
         buildTextRecordOffsets()
     }
 
     private fun buildTextRecordOffsets() {
-        var offset = 0
+        var offset = 0L
+        require(palmdoc.numTextRecords >= 0) { "Invalid MOBI text record count: ${palmdoc.numTextRecords}" }
         for (i in 0..<palmdoc.numTextRecords) {
-            offset += getTextRecord(i).size
+            val recSize = getTextRecord(i).size.toLong()
+            offset += recSize
+            require(offset <= MAX_MOBI_TOTAL_TEXT_BYTES) {
+                "MOBI total text size exceeds ${MAX_MOBI_TOTAL_TEXT_BYTES / 1024 / 1024} MiB limit"
+            }
             textRecordOffsets.add(offset)
         }
     }
@@ -90,35 +98,71 @@ abstract class MobiBook(
     }
 
     fun getTextRecord(index: Int): ByteArray {
-        if (index < 0 && index >= palmdoc.numTextRecords) {
-            throw IndexOutOfBoundsException("Text record index out of bounds")
+        if (index !in 0 until palmdoc.numTextRecords) {
+            throw IndexOutOfBoundsException("Text record index out of bounds: $index")
         }
         var content = getRecord(index + 1).array()
         content = removeTrailingEntries(content)
         return decompressor.decompress(content)
     }
 
+    protected fun readTextRange(offset: Int, length: Int): ByteArray {
+        require(offset >= 0 && length >= 0) { "Invalid MOBI text range: offset=$offset, length=$length" }
+        require(length <= MAX_MOBI_SECTION_BYTES) {
+            "MOBI section length exceeds ${MAX_MOBI_SECTION_BYTES / 1024 / 1024} MiB limit: $length"
+        }
+        val end = offset.toLong() + length.toLong()
+        require(end <= totalTextBytes) {
+            "MOBI text range [$offset, $end) exceeds total text size $totalTextBytes"
+        }
+        if (length == 0) return ByteArray(0)
+        val inputStream = getTextRecordInputStream()
+        var toSkip = offset.toLong()
+        while (toSkip > 0L) {
+            val skipped = inputStream.skip(toSkip)
+            if (skipped <= 0L) {
+                if (inputStream.read() == -1) error("Unexpected EOF while skipping MOBI text stream")
+                toSkip -= 1L
+            } else {
+                toSkip -= skipped
+            }
+        }
+        val byteArray = ByteArray(length)
+        var readTotal = 0
+        while (readTotal < length) {
+            val n = inputStream.read(byteArray, readTotal, length - readTotal)
+            if (n == -1) error("Unexpected EOF while reading MOBI text stream")
+            readTotal += n
+        }
+        return byteArray
+    }
+
     fun getTextRecordInputStream(): InputStream {
         return object : InputStream() {
 
+            private val totalLength = totalTextBytes
             private var index = -1
             private var bis: ByteArrayInputStream = emptyByteArrayInputStream
-            private var available = textRecordOffsets.last()
-            private var pos = 0
+            private var available = totalLength
+            private var pos = 0L
 
-            override fun read(): Int {
-                if (index >= palmdoc.numTextRecords) {
-                    return -1
-                }
-
-                if (bis.available() == 0) {
+            private fun ensureBuffer(): Boolean {
+                while (bis.available() == 0) {
                     if (++index >= palmdoc.numTextRecords) {
-                        return -1
+                        return false
                     }
                     bis = getTextRecord(index).inputStream()
                 }
+                return true
+            }
+
+            override fun read(): Int {
+                if (index >= palmdoc.numTextRecords || !ensureBuffer()) {
+                    return -1
+                }
 
                 val b = bis.read()
+                if (b == -1) return -1
 
                 available--
                 pos++
@@ -126,48 +170,75 @@ abstract class MobiBook(
                 return b
             }
 
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                if (len == 0) return 0
+                if (index >= palmdoc.numTextRecords || !ensureBuffer()) {
+                    return -1
+                }
+                val n = bis.read(b, off, len)
+                if (n <= 0) return -1
+                available -= n.toLong()
+                pos += n.toLong()
+                return n
+            }
+
             override fun skip(n: Long): Long {
-                if (n == 0L) return 0L
+                if (n <= 0L || available <= 0L) return 0L
 
-                val n1 = min(available, n.toInt())
+                val n1 = min(available, n)
 
-                if (n1 < bis.available()) {
-                    bis.skip(n1.toLong())
-
-                    available -= n1
-                    pos += n1
-
-                    return n1.toLong()
+                if (n1 < bis.available().toLong()) {
+                    val actual = bis.skip(n1)
+                    available -= actual
+                    pos += actual
+                    return actual
                 }
 
-                val bIndex = textRecordOffsets.binarySearch(pos + n1)
-                index = abs(bIndex + 1)
+                val targetPos = pos + n1
+                if (targetPos >= totalLength) {
+                    index = palmdoc.numTextRecords
+                    bis = emptyByteArrayInputStream
+                    available = 0L
+                    pos = totalLength
+                    return n1
+                }
+
+                val bIndex = textRecordOffsets.binarySearch(targetPos)
+                index = if (bIndex >= 0) bIndex + 1 else (-bIndex - 1)
+                if (index >= palmdoc.numTextRecords) {
+                    bis = emptyByteArrayInputStream
+                    available = 0L
+                    pos = totalLength
+                    return n1
+                }
 
                 bis = getTextRecord(index).inputStream()
 
-                val offset = textRecordOffsets.getOrNull(index - 1) ?: 0
-                bis.skip((pos + n1 - offset).toLong())
+                val offset = textRecordOffsets.getOrNull(index - 1) ?: 0L
+                val insideSkip = (targetPos - offset).coerceAtLeast(0L)
+                bis.skip(insideSkip)
 
                 available -= n1
-                pos += n1
+                pos = targetPos
 
-                return n1.toLong()
+                return n1
             }
 
             override fun available(): Int {
-                return available
+                return available.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
             }
 
         }
     }
 
     private fun removeTrailingEntries(byteArray: ByteArray): ByteArray {
-        if (trailingFlags == 0) return byteArray
+        if (trailingFlags == 0 || byteArray.isEmpty()) return byteArray
         val multibyte = trailingFlags and 1 != 0
         val numTrailingEntries = (trailingFlags shr 1).countOneBits()
         val lastIndex = byteArray.lastIndex
         var extraSize = 0
         for (i in 0..<numTrailingEntries) {
+            if (extraSize >= byteArray.size) break
             var value = 0
             for (j in max(0, lastIndex - 4 - extraSize)..max(0, lastIndex - extraSize)) {
                 val byte = byteArray[j]
@@ -176,11 +247,18 @@ abstract class MobiBook(
                 }
                 value = (value shl 7) or (byte and 0b111_1111)
             }
+            if (value < 0 || extraSize.toLong() + value.toLong() > byteArray.size.toLong()) {
+                error("Invalid MOBI trailing entry size")
+            }
             extraSize += value
         }
-        if (multibyte) {
+        if (multibyte && extraSize < byteArray.size) {
             val byte = byteArray[byteArray.lastIndex - extraSize]
-            extraSize += (byte and 0b11) + 1
+            val multiExtra = (byte and 0b11) + 1
+            if (extraSize + multiExtra > byteArray.size) {
+                error("Invalid MOBI multibyte trailing entry")
+            }
+            extraSize += multiExtra
         }
         return byteArray.copyOfRange(0, byteArray.size - extraSize)
     }
@@ -447,6 +525,8 @@ abstract class MobiBook(
     }
 
     companion object {
+        const val MAX_MOBI_TOTAL_TEXT_BYTES: Long = 64L * 1024 * 1024
+        const val MAX_MOBI_SECTION_BYTES: Int = 16 * 1024 * 1024
         private val emptyByteArrayInputStream = ByteArrayInputStream(ByteArray(0))
     }
 

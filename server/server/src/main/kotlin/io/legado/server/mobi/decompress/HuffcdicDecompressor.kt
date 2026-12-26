@@ -11,6 +11,7 @@ import java.nio.ByteBuffer
 import kotlin.math.min
 
 private const val MAX_HUFF_OUTPUT_BYTES = 16 * 1024 * 1024
+private const val MAX_HUFF_DICT_BYTES = 32L * 1024 * 1024
 private const val MAX_HUFF_RECURSION_DEPTH = 32
 private const val MAX_CDIC_ENTRIES = 1_000_000
 
@@ -27,6 +28,7 @@ class HuffcdicDecompressor(
     private val mincodeTable = LongArray(33)
     private val maxcodeTable = LongArray(33)
     private val dictionary = arrayListOf<CDICEntry>()
+    private var totalDictionaryBytes = 0L
 
     init {
         val huff = mobiBook.getRecord(mobiHeader.huffcdic)
@@ -72,6 +74,10 @@ class HuffcdicDecompressor(
                 val len = x and 0x7fff
                 val decompressed = x and 0x8000 != 0
                 require(offset + 2 + len <= buffer.limit()) { "Truncated CDIC entry" }
+                totalDictionaryBytes += len.toLong()
+                require(totalDictionaryBytes <= MAX_HUFF_DICT_BYTES) {
+                    "HUFF/CDIC dictionary exceeds ${MAX_HUFF_DICT_BYTES / 1024 / 1024} MiB limit"
+                }
                 val data = ByteArray(len)
                 buffer.position(offset + 2)
                 buffer.get(data)
@@ -127,11 +133,18 @@ class HuffcdicDecompressor(
             if (index !in dictionary.indices) error("HUFF/CDIC dictionary index out of bounds: $index")
             val entry = dictionary[index]
             if (!entry.decompressed) {
-                entry.data = decompressInternal(entry.data, depth + 1)
+                val oldSize = entry.data.size.toLong()
+                val expanded = decompressInternal(entry.data, depth + 1)
+                val newTotal = totalDictionaryBytes - oldSize + expanded.size.toLong()
+                require(newTotal <= MAX_HUFF_DICT_BYTES) {
+                    "HUFF/CDIC expanded dictionary exceeds ${MAX_HUFF_DICT_BYTES / 1024 / 1024} MiB limit"
+                }
+                totalDictionaryBytes = newTotal
+                entry.data = expanded
                 entry.decompressed = true
             }
 
-            if (bos.size() + entry.data.size > MAX_HUFF_OUTPUT_BYTES) {
+            if (bos.size().toLong() + entry.data.size.toLong() > MAX_HUFF_OUTPUT_BYTES.toLong()) {
                 error("HUFF/CDIC decompressed record exceeds ${MAX_HUFF_OUTPUT_BYTES / 1024 / 1024} MiB limit")
             }
             bos.write(entry.data)

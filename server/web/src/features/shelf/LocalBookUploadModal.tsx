@@ -114,7 +114,7 @@ export function LocalBookUploadModal({ open, initialFiles, onClose, onImported }
     setFiles(prev => prev.filter((_, idx) => idx !== index))
   }
 
-  const busy = phase === 'uploading' || phase === 'processing'
+  const busy = phase === 'uploading' || phase === 'processing' || replacingIndex !== null
 
   const finishJob = async (status: LocalBookImportJobStatus, gen: number) => {
     if (!mountedRef.current || generationRef.current !== gen) return
@@ -197,7 +197,7 @@ export function LocalBookUploadModal({ open, initialFiles, onClose, onImported }
 
   const handleReplaceDuplicate = async (resultIndex: number, item: LocalBookImportItem) => {
     const file = uploadedFilesRef.current[resultIndex]
-    if (!file || replacingIndex !== null) return
+    if (phase !== 'done' || !file || replacingIndex !== null) return
     const gen = generationRef.current
     setReplacingIndex(resultIndex)
     try {
@@ -277,6 +277,7 @@ export function LocalBookUploadModal({ open, initialFiles, onClose, onImported }
           ) : (
             <M3Button
               variant="tonal"
+              disabled={replacingIndex !== null}
               onClick={() => {
                 generationRef.current += 1
                 clearPoll()
@@ -461,7 +462,7 @@ export function LocalBookUploadModal({ open, initialFiles, onClose, onImported }
                       : status === 'duplicate'
                         ? '重复'
                         : '失败'
-                  const canReplace = status === 'duplicate' && Boolean(uploadedFilesRef.current[idx])
+                  const canReplace = phase === 'done' && status === 'duplicate' && Boolean(uploadedFilesRef.current[idx])
                   return (
                     <M3Card key={`${item.filename}:${idx}`} variant="outlined" style={{ padding: '8px 10px' }}>
                       <div className="m3-between" style={{ gap: 8 }}>

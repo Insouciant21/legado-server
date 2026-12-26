@@ -265,13 +265,14 @@ function Reader:_epub_measure(session)
     local toc_position = self:_epub_toc_index(anchor)
     local mapped_chapter_pos = nil
     if entries and toc_position then
-        if #entries == #chapters and chapters[toc_position] then
+        local toc_entry = entries[toc_position]
+        local same_length_trusted = #entries == #chapters and chapters[toc_position] ~= nil
+            and (session.delivery_mode ~= "raw_file"
+                or (type(toc_entry) == "table" and normalize_title(toc_entry.title) == normalize_title(chapters[toc_position].title)))
+        if same_length_trusted then
             mapped_chapter_pos = toc_position
-        else
-            local toc_entry = entries[toc_position]
-            if type(toc_entry) == "table" and self:_toc_title_unique(entries, toc_entry.title) then
-                mapped_chapter_pos = self:_match_chapter_by_title(chapters, toc_entry.title)
-            end
+        elseif type(toc_entry) == "table" and self:_toc_title_unique(entries, toc_entry.title) then
+            mapped_chapter_pos = self:_match_chapter_by_title(chapters, toc_entry.title)
         end
     end
     if mapped_chapter_pos and chapters[mapped_chapter_pos] then
@@ -281,13 +282,19 @@ function Reader:_epub_measure(session)
         if type(document.getPageFromXPointer) == "function" then
             page_called, page = pcall(document.getPageFromXPointer, document, anchor)
         end
-        if not range or not page_called or type(page) ~= "number" or range.end_page <= range.start_page then
-            -- Never submit a synthetic ratio=0 when page range cannot be measured;
+        local current_page, page_count = self:_current_page_and_count()
+        local valid_range = range and type(range.start_page) == "number" and type(range.end_page) == "number"
+            and range.start_page >= 1 and range.end_page > range.start_page
+        local valid_page = page_called and type(page) == "number" and page == page
+            and page >= 1 and (not page_count or page <= page_count)
+            and valid_range and page >= range.start_page and page < range.end_page
+        if not valid_page then
+            -- Never submit a synthetic or out-of-range ratio when page measurement is invalid;
             -- preserve the last valid saved position instead.
             return nil
         end
-        local ratio = fraction((page - range.start_page) / (range.end_page - range.start_page)) or 0
-        local current_page, page_count = self:_current_page_and_count()
+        local ratio = fraction((page - range.start_page) / (range.end_page - range.start_page))
+        if ratio == nil then return nil end
         session.chapter_id = chapter.chapter_id
         session.chapter_index = chapter.chapter_index
         return {
@@ -358,15 +365,20 @@ function Reader:_restore_epub(session, restore)
         local entries = self:_epub_toc_entries()
         local toc_pos
         if entries then
-            if #entries == #chapters then
+            local same_length_trusted = #entries == #chapters
+                and (session.delivery_mode ~= "raw_file"
+                    or (chapters[position] and type(entries[position]) == "table"
+                        and normalize_title(entries[position].title) == normalize_title(chapters[position].title)))
+            if same_length_trusted then
                 toc_pos = position
             elseif chapters[position] and self:_match_chapter_by_title(chapters, chapters[position].title) == position then
                 toc_pos = self:_match_toc_by_title(entries, chapters[position].title)
             end
         end
         local range = toc_pos and self:_epub_chapter_range(entries, toc_pos) or nil
-        if range then
-            local span = math.max(1, range.end_page - range.start_page)
+        if range and type(range.start_page) == "number" and type(range.end_page) == "number"
+                and range.start_page >= 1 and range.end_page > range.start_page then
+            local span = range.end_page - range.start_page
             local target = range.start_page + math.floor(ratio * span + 0.5)
             if target >= range.end_page then target = math.max(range.start_page, range.end_page - 1) end
             self.ui:handleEvent(self.event:new("GotoPage", target))

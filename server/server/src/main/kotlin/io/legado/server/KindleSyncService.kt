@@ -54,9 +54,12 @@ data class KindleDeviceCapabilities(
                     mediaTypes.add(LocalBookFormats.mediaTypeFor(ext))
                 }
             }
-            val maxBytes = maxArtifactBytesHeader?.trim()?.toLongOrNull()
-                ?.coerceIn(LEGACY_MAX_ARTIFACT_BYTES, MAX_NEGOTIATED_ARTIFACT_BYTES)
-                ?: LEGACY_MAX_ARTIFACT_BYTES
+            val parsedMax = maxArtifactBytesHeader?.trim()?.toLongOrNull()
+            val maxBytes = if (parsedMax != null && parsedMax > 0L) {
+                parsedMax.coerceAtMost(MAX_NEGOTIATED_ARTIFACT_BYTES)
+            } else {
+                LEGACY_MAX_ARTIFACT_BYTES
+            }
             return KindleDeviceCapabilities(mediaTypes, maxBytes)
         }
     }
@@ -789,7 +792,7 @@ class KindleSyncService(
         // 不在 SQLite 写锁事务内读取磁盘计算大文件哈希；历史书的 SHA 由后台回填任务异步补齐。
         val ext = LocalBookFormats.normalizeExtension(shelf.localFileExt)
             ?: LocalBookFormats.extractBookId(shelf.bookUrl)
-                ?.let { LocalBookFormats.findLocalBookFile(localBooksDirectory, it, null) }
+                ?.let { LocalBookFormats.findLocalBookFile(localBooksDirectory, it, null, shelf.localFileSha256) }
                 ?.let { LocalBookFormats.normalizeExtension(it.fileName.toString()) }
         val mode = LocalBookFormats.resolveDeliveryMode(ext, shelf.localDeliveryMode)
         val fileSha = shelf.localFileSha256?.takeIf { it.isNotBlank() }
@@ -1380,14 +1383,18 @@ class KindleSyncService(
     ): Boolean {
         val canonical = db.read<KindleCanonicalProgress>("progress", book.bookId)
         val native = database.getProgress(db, sourceId, bookUrl) ?: return false
-        if (canonical != null && canonical.nativeUpdatedAt == native.updatedAt) return false
+        val sameBinding = canonical != null && canonical.bindingVersion == book.bindingVersion
+        if (sameBinding && canonical.nativeUpdatedAt == native.updatedAt) return false
         val chapter = book.chapters.getOrNull(native.chapterIndex) ?: return false
         val position = KindleProgressPosition(
             id("progress_"), chapter.chapterId, chapter.chapterIndex, native.scrollPosition,
             deviceName = "WebUI", recordedAt = Instant.ofEpochMilli(native.updatedAt).toString(),
         )
-        if (canonical != null && canonical.position.chapterId == position.chapterId &&
-            canonical.position.chapterProgress == position.chapterProgress) {
+        if (sameBinding &&
+            canonical.position.chapterId == position.chapterId &&
+            canonical.position.chapterIndex == position.chapterIndex &&
+            canonical.position.chapterProgress == position.chapterProgress
+        ) {
             db.put("progress", book.bookId, canonical.copy(nativeUpdatedAt = native.updatedAt))
             return false
         } else {
@@ -1411,7 +1418,10 @@ class KindleSyncService(
         for (native in database.listReadingAnchors()) {
             val summary = summariesByBook[native.sourceId + "\u0000" + native.bookUrl] ?: continue
             val canonical = db.read<KindleCanonicalProgress>("progress", summary.bookId)
-            if (canonical?.nativeUpdatedAt == native.updatedAt) continue
+            if (canonical != null &&
+                canonical.bindingVersion == summary.bindingVersion &&
+                canonical.nativeUpdatedAt == native.updatedAt
+            ) continue
             val stored = db.read<KindleStoredSyncBook>("sync-book", summary.bookId) ?: continue
             adoptNativeProgress(db, native.sourceId, native.bookUrl, stored.book)
         }
@@ -1823,7 +1833,12 @@ class KindleSyncService(
     private fun resolveRawLocalFile(binding: KindleDraftEntry): Path? {
         if (!isLocalBinding(binding)) return null
         val localId = LocalBookFormats.extractBookId(binding.bookUrl) ?: return null
-        return LocalBookFormats.findLocalBookFile(localBooksDirectory, localId, binding.localFileExt)
+        return LocalBookFormats.findLocalBookFile(
+            localBooksDirectory,
+            localId,
+            binding.localFileExt,
+            binding.localFileSha256,
+        )
     }
 
     private fun resolvedLocalExt(binding: KindleDraftEntry): String? {
@@ -1831,8 +1846,12 @@ class KindleSyncService(
         return LocalBookFormats.normalizeExtension(raw)
     }
 
-    private fun isRawLocalDelivery(binding: KindleDraftEntry): Boolean {
+    private fun isRawLocalDelivery(binding: KindleDraftEntry, strictPublishedMode: Boolean = false): Boolean {
         if (!isLocalBinding(binding)) return false
+        if (strictPublishedMode && binding.localDeliveryMode.isNullOrBlank()) {
+            // 历史已发布快照缺少明确分发模式时，修复流程必须沿用原有冻结 parsed_epub，严禁推断切换为 raw_file
+            return false
+        }
         val ext = resolvedLocalExt(binding) ?: return false
         val mode = LocalBookFormats.resolveDeliveryMode(ext, binding.localDeliveryMode)
         return mode == LocalBookFormats.DELIVERY_RAW_FILE && LocalBookFormats.supportsRawDelivery(ext)
@@ -1853,8 +1872,14 @@ class KindleSyncService(
         book.tocVersion,
     )))
 
-    private fun artifactSourceHash(binding: KindleDraftEntry?, book: KindleBook): String {
-        if (binding == null || !isRawLocalDelivery(binding)) return epubSourceHash(book)
+    private fun artifactSourceHash(
+        binding: KindleDraftEntry?,
+        book: KindleBook,
+        strictPublishedMode: Boolean = false,
+    ): String {
+        if (binding == null || !isRawLocalDelivery(binding, strictPublishedMode = strictPublishedMode)) {
+            return epubSourceHash(book)
+        }
         val ext = resolvedLocalExt(binding) ?: "epub"
         return sha(json.encodeToString(listOf(
             EPUB_FORMAT_VERSION,
@@ -1894,12 +1919,17 @@ class KindleSyncService(
         if (book.chapters.isEmpty() || book.chapters.any { it.status != "ready" }) {
             fail(409, "book_not_complete", "书籍缓存未完整，暂不能导出 EPUB")
         }
-        if (!epubNeedsRepair(book, stored.binding)) return stored
+        if (!epubNeedsRepair(book, stored.binding, strictPublishedMode = strictPublishedSha)) return stored
 
         // 本地书默认走源文件直传模式（raw_file）：直接把原始 EPUB/MOBI/AZW3/PDF/CBZ/CBR
         // 先复制到临时文件校验 SHA 与长度再原子发布，绝不静默降级为不一致的 parsed_epub，
-        // 也不在修复任务中混入尚未发布的新版本原文件。
-        if (isRawLocalDelivery(stored.binding)) {
+        // 也不在普通上架或修复任务中混入与声明 SHA 不一致的原文件。
+        if (isRawLocalDelivery(stored.binding, strictPublishedMode = strictPublishedSha)) {
+            val expectedPublishedSha = stored.binding.localFileSha256?.takeIf { it.isNotBlank() }
+                ?: stored.book.epub?.takeIf { it.deliveryMode == LocalBookFormats.DELIVERY_RAW_FILE }?.sha256
+            if (strictPublishedSha && expectedPublishedSha == null) {
+                fail(409, "raw_file_version_mismatch", "历史已发布快照缺少可信原文件 SHA，请通过重新上架迁移")
+            }
             val rawSource = resolveRawLocalFile(stored.binding)
             if (rawSource == null || !Files.isRegularFile(rawSource, LinkOption.NOFOLLOW_LINKS)) {
                 fail(503, "raw_file_missing", "本地原始文件不存在，无法同步至 Kindle（可切换为重新打包模式或重新上传）")
@@ -1910,10 +1940,8 @@ class KindleSyncService(
                 Files.copy(rawSource, temporary, StandardCopyOption.REPLACE_EXISTING)
                 val rawSha = sha(temporary)
                 val rawSize = Files.size(temporary)
-                val expectedPublishedSha = stored.binding.localFileSha256?.takeIf { it.isNotBlank() }
-                    ?: stored.book.epub?.takeIf { it.deliveryMode == LocalBookFormats.DELIVERY_RAW_FILE }?.sha256
-                if (strictPublishedSha && expectedPublishedSha != null && rawSha != expectedPublishedSha) {
-                    fail(409, "raw_file_version_mismatch", "磁盘原文件版本与已发布快照不一致，等待草稿重新上架")
+                if (expectedPublishedSha != null && rawSha != expectedPublishedSha) {
+                    fail(409, "raw_file_version_mismatch", "磁盘原文件版本与声明快照不一致，请刷新草稿后重新上架")
                 }
                 val effectiveBinding = stored.binding.copy(
                     localDeliveryMode = LocalBookFormats.DELIVERY_RAW_FILE,
@@ -1927,7 +1955,7 @@ class KindleSyncService(
                     mediaType = LocalBookFormats.mediaTypeFor(ext),
                     bindingVersion = book.bindingVersion,
                     tocVersion = book.tocVersion,
-                    sourceHash = artifactSourceHash(effectiveBinding, book),
+                    sourceHash = artifactSourceHash(effectiveBinding, book, strictPublishedMode = strictPublishedSha),
                     fileExt = ext,
                     deliveryMode = LocalBookFormats.DELIVERY_RAW_FILE,
                     fixedLayout = LocalBookFormats.isFixedLayout(ext),
@@ -1959,7 +1987,7 @@ class KindleSyncService(
                 mediaType = "application/epub+zip",
                 bindingVersion = book.bindingVersion,
                 tocVersion = book.tocVersion,
-                sourceHash = artifactSourceHash(stored.binding, book),
+                sourceHash = artifactSourceHash(stored.binding, book, strictPublishedMode = strictPublishedSha),
                 fileExt = "epub",
                 deliveryMode = LocalBookFormats.DELIVERY_PARSED_EPUB,
                 fixedLayout = false,
@@ -2002,7 +2030,7 @@ class KindleSyncService(
                 } ?: return@runCatching
                 if (stored.book.chapters.isEmpty() ||
                     stored.book.chapters.any { it.status != "ready" } ||
-                    !epubNeedsRepair(stored.book, stored.binding)
+                    !epubNeedsRepair(stored.book, stored.binding, strictPublishedMode = true)
                 ) {
                     return@runCatching
                 }
@@ -2037,26 +2065,52 @@ class KindleSyncService(
 
     private fun collectReferencedExportNames(db: Connection): Set<String> {
         val keep = hashSetOf<String>()
-        for (stored in db.all<KindleStoredSyncBook>("sync-book")) {
-            stored.book.epub?.let { keep.add(epubFilename(stored.book, it)) }
+        fun addFilename(bookId: String?, tocVersion: String?, sha256: String?, fileExt: String?) {
+            if (bookId.isNullOrBlank()) return
+            val ext = LocalBookFormats.normalizeExtension(fileExt) ?: "epub"
+            if (!sha256.isNullOrBlank()) {
+                keep.add("$bookId-$sha256.$ext")
+            } else if (!tocVersion.isNullOrBlank()) {
+                keep.add("$bookId-$tocVersion.$ext")
+            }
         }
-        for (stored in db.all<KindleStoredBook>("published-book")) {
-            stored.book.epub?.let { keep.add(epubFilename(stored.book, it)) }
-        }
-        for (batch in db.all<KindleStoredBatch>("batch")) {
-            if (!batch.acked) {
-                for (book in batch.response.books) {
-                    book.epub?.let { keep.add(epubFilename(book, it)) }
+        // 使用 SQLite JSON 投影只提取导出文件名所需字段，避免在写锁内反序列化全部书架章节与已确认批次
+        db.prepareStatement(
+            """
+            select
+              json_extract(payload, '$.book.book_id'),
+              json_extract(payload, '$.book.toc_version'),
+              json_extract(payload, '$.book.epub.sha256'),
+              json_extract(payload, '$.book.epub.file_ext')
+            from kindle_sync_entry
+            where kind in ('sync-book', 'published-book')
+              and json_extract(payload, '$.book.epub') is not null
+            """.trimIndent(),
+        ).use { stmt ->
+            stmt.executeQuery().use { rows ->
+                while (rows.next()) {
+                    addFilename(rows.getString(1), rows.getString(2), rows.getString(3), rows.getString(4))
                 }
             }
         }
-        for (batch in db.all<KindleStoredV2LibraryBatch>(V2_LIBRARY_BATCH_KIND)) {
-            if (!batch.acked) {
-                for (book in batch.response.books) {
-                    book.epub?.let { desc ->
-                        val ext = LocalBookFormats.normalizeExtension(desc.fileExt) ?: "epub"
-                        keep.add("${book.bookId}-${desc.sha256}.$ext")
-                    }
+        db.prepareStatement(
+            """
+            select
+              json_extract(b.value, '$.book_id'),
+              json_extract(b.value, '$.toc_version'),
+              json_extract(b.value, '$.epub.sha256'),
+              json_extract(b.value, '$.epub.file_ext')
+            from kindle_sync_entry e, json_each(e.payload, '$.response.books') b
+            where e.kind in ('batch', ?)
+              and coalesce(json_extract(e.payload, '$.acked'), 0) != 1
+              and json_type(e.payload, '$.response.books') = 'array'
+              and json_extract(b.value, '$.epub') is not null
+            """.trimIndent(),
+        ).use { stmt ->
+            stmt.setString(1, V2_LIBRARY_BATCH_KIND)
+            stmt.executeQuery().use { rows ->
+                while (rows.next()) {
+                    addFilename(rows.getString(1), rows.getString(2), rows.getString(3), rows.getString(4))
                 }
             }
         }
@@ -2082,11 +2136,15 @@ class KindleSyncService(
         }
     }
 
-    private fun epubNeedsRepair(book: KindleBook, binding: KindleDraftEntry? = null): Boolean {
+    private fun epubNeedsRepair(
+        book: KindleBook,
+        binding: KindleDraftEntry? = null,
+        strictPublishedMode: Boolean = false,
+    ): Boolean {
         val descriptor = book.epub ?: return true
         val target = exportDirectory.resolve(epubFilename(book, descriptor))
         val expectedSourceHash = if (binding != null) {
-            artifactSourceHash(binding, book)
+            artifactSourceHash(binding, book, strictPublishedMode = strictPublishedMode)
         } else if (descriptor.deliveryMode == LocalBookFormats.DELIVERY_RAW_FILE) {
             descriptor.sourceHash
         } else {
@@ -2095,7 +2153,7 @@ class KindleSyncService(
         return descriptor.sourceHash != expectedSourceHash ||
             descriptor.bindingVersion != book.bindingVersion ||
             descriptor.tocVersion != book.tocVersion ||
-            !Files.isRegularFile(target) ||
+            !Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS) ||
             runCatching { Files.size(target) }.getOrNull() != descriptor.sizeBytes ||
             runCatching { sha(target) }.getOrNull() != descriptor.sha256
     }
@@ -2132,8 +2190,9 @@ class KindleSyncService(
                 ?: fail(404, "book_not_published", "书籍尚未上架")
             val descriptor = stored.book.epub
                 ?: fail(409, "epub_not_ready", "书籍 EPUB 尚未生成")
-            val path = exportDirectory.resolve(epubFilename(stored.book))
-            if (!Files.isRegularFile(path) || Files.size(path) != descriptor.sizeBytes) {
+            val path = runCatching { exportPath(bookId, epubFilename(stored.book, descriptor)) }
+                .getOrElse { fail(503, "epub_unavailable", "书籍 EPUB 暂不可用") }
+            if (Files.size(path) != descriptor.sizeBytes) {
                 fail(503, "epub_unavailable", "书籍 EPUB 暂不可用")
             }
             descriptor to path
@@ -2207,6 +2266,9 @@ class KindleSyncService(
             val result = if (published == null) {
                 val deleted = db.read<KindleDeletedBook>("deleted-book", event.bookId) != null
                 KindleProgressResult(event.eventId, "rejected", errorCode = if (deleted) "book_deleted" else "book_not_published")
+            } else if (published.book.bindingVersion != event.bindingVersion) {
+                // 书籍已换源或替换本地文件后，旧 bindingVersion 的离线事件不应生成无法应用的陈旧冲突
+                KindleProgressResult(event.eventId, "rejected", errorCode = "binding_version_mismatch")
             } else {
                 adoptNativeProgress(db, published.sourceId, published.bookUrl, published.book)
                 val chapter = published.book.chapters.singleOrNull { it.chapterId == event.chapterId }
@@ -2336,8 +2398,9 @@ class KindleSyncService(
 
         val published = db.read<KindleStoredBook>("published-book", conflict.bookId)
             ?: fail(409, "conflict_book_unavailable", "冲突书籍已不在已上架书架")
-        if (conflict.bindingVersion != null && conflict.bindingVersion != published.book.bindingVersion) {
-            fail(409, "conflict_stale", "书籍版本已变化，请重新同步后再解决")
+        val bindingMismatch = conflict.bindingVersion != null && conflict.bindingVersion != published.book.bindingVersion
+        if (bindingMismatch && request.resolution == "kindle") {
+            fail(409, "conflict_stale", "书籍版本已变化，不能将旧版 Kindle 位置应用到当前目录，请选择保留服务端进度")
         }
         val canonical = db.read<KindleCanonicalProgress>("progress", conflict.bookId)
         val resolvedAt = now().toString()

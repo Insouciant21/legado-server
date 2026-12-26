@@ -315,9 +315,9 @@ function Client:sync_v2()
         ["X-Legado-Raw-Formats"] = "epub,mobi,azw,azw3,pdf,cbz,cbr",
         ["X-Legado-Max-Artifact-Bytes"] = tostring(self.store.max_epub_bytes or (260 * 1024 * 1024)),
     }
-    local library, err = self:_request("GET", library_path, nil, true, nil, nil, capability_headers)
+    local library, err = self:_request("GET", library_path, nil, false, nil, nil, capability_headers)
     if library_cursor and not library and err.status == 410 and err.code == "cursor_expired" then
-        library, err = self:_request("GET", "/api/v2/sync/library", nil, true, nil, nil, capability_headers)
+        library, err = self:_request("GET", "/api/v2/sync/library", nil, false, nil, nil, capability_headers)
     end
     if not library then return nil, err end
     need(type(library.books) == "table" and type(library.deleted_books) == "table"
@@ -416,10 +416,10 @@ function Client:sync()
             ["X-Legado-Max-Artifact-Bytes"] = tostring(self.store.max_epub_bytes or (260 * 1024 * 1024)),
         }
         local path = "/api/v1/sync?shelf_groups=1"
-        local response, err = self:_request("GET", path .. (cursor and ("&cursor=" .. encode_query(cursor)) or ""), nil, true, nil, nil, capability_headers)
+        local response, err = self:_request("GET", path .. (cursor and ("&cursor=" .. encode_query(cursor)) or ""), nil, false, nil, nil, capability_headers)
         if cursor and not response and err.status == 410 and err.code == "cursor_expired" then
             cursor = nil
-            response, err = self:_request("GET", path, nil, true, nil, nil, capability_headers)
+            response, err = self:_request("GET", path, nil, false, nil, nil, capability_headers)
         end
         if not response then return nil, err end
         if not cursor and response.reset ~= true then

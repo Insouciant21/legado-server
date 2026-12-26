@@ -102,6 +102,7 @@ class KF8Book(
     fun getTextByHref(href: String, nextHref: String?): String {
         val pos = parsePosURI(href) ?: return ""
         val nextPos = nextHref?.takeIf { it.isNotBlank() }?.let(::parsePosURI)
+        if (pos.offset < 0 || (nextPos != null && nextPos.offset < 0)) return ""
         val index = getIndexByFID(pos.fid)
         if (index !in sections.indices) return ""
         val nextIndex = if (nextPos != null) getIndexByFID(nextPos.fid) else -1
@@ -110,15 +111,20 @@ class KF8Book(
         val section = sections[index]
         val skel = section.skeleton
         val droppedFrags = section.frags.filter { it.index < startFid }
-        var droppedFragsLength = droppedFrags.sumOf { it.length }
+        var droppedFragsLength = droppedFrags.sumOf { it.length.toLong() }
         val frags = section.frags.filter { it.index in startFid..endFid }
         if (frags.isEmpty()) return ""
-        val length = skel.length + frags.sumOf { it.length }
-        val raw = getRaw(skel.offset, section.length)
+        val lengthLong = skel.length.toLong() + frags.sumOf { it.length.toLong() }
         val lastFragDroppedLength =
-            if (nextPos != null && index == nextIndex) (frags.last().length - nextPos.offset).coerceAtLeast(0) else 0
-        val outLen = length - pos.offset - lastFragDroppedLength
-        if (outLen <= 0) return ""
+            if (nextPos != null && index == nextIndex) (frags.last().length.toLong() - nextPos.offset.toLong()).coerceAtLeast(0L) else 0L
+        val outLenLong = lengthLong - pos.offset.toLong() - lastFragDroppedLength
+        if (outLenLong <= 0L) return ""
+        require(outLenLong <= MAX_MOBI_SECTION_BYTES.toLong()) {
+            "KF8 chapter output exceeds ${MAX_MOBI_SECTION_BYTES / 1024 / 1024} MiB limit"
+        }
+        val outLen = outLenLong.toInt()
+        val raw = getRaw(skel.offset, section.length)
+        require(skel.length in 0..raw.size && skel.length <= outLen) { "Invalid KF8 skeleton bounds" }
         val skeleton = ByteArray(outLen)
         var leftBytes = skeleton.size
         raw.copyInto(skeleton, 0, 0, skel.length)
@@ -126,27 +132,37 @@ class KF8Book(
         for ((i, frag) in frags.withIndex()) {
             val isFirstFrag = i == 0
             val isLastFrag = i == frags.lastIndex
-            val insertOffset = frag.insertOffset - skel.offset - droppedFragsLength
-            val offset = skel.length + frag.offset
+            val startTrim = if (isFirstFrag) pos.offset.toLong() else 0L
+            val endTrim = if (isLastFrag) lastFragDroppedLength else 0L
+            val copyLenLong = frag.length.toLong() - startTrim - endTrim
+            require(copyLenLong >= 0L) { "Invalid KF8 fragment trim length" }
+            val copyLen = copyLenLong.toInt()
+            val insertOffsetLong = frag.insertOffset.toLong() - skel.offset.toLong() - droppedFragsLength
+            val usedBytes = skeleton.size - leftBytes
+            require(insertOffsetLong in 0L..usedBytes.toLong() && usedBytes.toLong() + copyLenLong <= skeleton.size.toLong()) {
+                "Invalid KF8 fragment insert offset"
+            }
+            val insertOffset = insertOffsetLong.toInt()
+            val srcStartLong = skel.length.toLong() + frag.offset.toLong() + startTrim
+            val srcEndLong = srcStartLong + copyLenLong
+            require(srcStartLong in 0L..raw.size.toLong() && srcEndLong in srcStartLong..raw.size.toLong()) {
+                "Invalid KF8 fragment source range"
+            }
             skeleton.copyInto(
                 skeleton,
-                insertOffset + frag.length -
-                        (if (isFirstFrag) pos.offset else 0) -
-                        (if (isLastFrag) lastFragDroppedLength else 0),
+                insertOffset + copyLen,
                 insertOffset,
-                skeleton.size - leftBytes
+                usedBytes
             )
             raw.copyInto(
                 skeleton,
                 insertOffset,
-                offset + if (isFirstFrag) pos.offset else 0,
-                offset + frag.length - if (isLastFrag) lastFragDroppedLength else 0
+                srcStartLong.toInt(),
+                srcEndLong.toInt()
             )
-            leftBytes -= frag.length -
-                    (if (isFirstFrag) pos.offset else 0) -
-                    (if (isLastFrag) lastFragDroppedLength else 0)
+            leftBytes -= copyLen
             if (isFirstFrag) {
-                droppedFragsLength += pos.offset
+                droppedFragsLength += pos.offset.toLong()
             }
         }
         return String(skeleton, charset)
@@ -157,32 +173,37 @@ class KF8Book(
         val frags = section.frags
         val length = section.length
         val raw = getRaw(skel.offset, length)
+        require(skel.length in 0..raw.size) { "Invalid KF8 skeleton bounds" }
         val skeleton = ByteArray(raw.size)
         var leftBytes = raw.size
         raw.copyInto(skeleton, 0, 0, skel.length)
         leftBytes -= skel.length
         for (frag in frags) {
-            val insertOffset = frag.insertOffset - skel.offset
-            val offset = skel.length + frag.offset
+            require(frag.length >= 0) { "Invalid KF8 fragment length" }
+            val usedBytes = skeleton.size - leftBytes
+            val insertOffsetLong = frag.insertOffset.toLong() - skel.offset.toLong()
+            require(insertOffsetLong in 0L..usedBytes.toLong() && usedBytes.toLong() + frag.length.toLong() <= skeleton.size.toLong()) {
+                "Invalid KF8 section insert offset"
+            }
+            val insertOffset = insertOffsetLong.toInt()
+            val srcStartLong = skel.length.toLong() + frag.offset.toLong()
+            val srcEndLong = srcStartLong + frag.length.toLong()
+            require(srcStartLong in 0L..raw.size.toLong() && srcEndLong in srcStartLong..raw.size.toLong()) {
+                "Invalid KF8 section fragment source range"
+            }
             skeleton.copyInto(
                 skeleton,
                 insertOffset + frag.length,
                 insertOffset,
-                skeleton.size - leftBytes
+                usedBytes
             )
-            raw.copyInto(skeleton, insertOffset, offset, offset + frag.length)
+            raw.copyInto(skeleton, insertOffset, srcStartLong.toInt(), srcEndLong.toInt())
             leftBytes -= frag.length
         }
         return String(skeleton, charset)
     }
 
-    private fun getRaw(offset: Int, len: Int): ByteArray {
-        val inputStream = getTextRecordInputStream()
-        val byteArray = ByteArray(len)
-        inputStream.skip(offset.toLong())
-        inputStream.read(byteArray)
-        return byteArray
-    }
+    private fun getRaw(offset: Int, len: Int): ByteArray = readTextRange(offset, len)
 
     private fun processNCX() {
         val ncx = getNCX() ?: return
@@ -201,16 +222,34 @@ class KF8Book(
     }
 
     private fun processSections() {
+        var totalLengthLong = 0L
         sections = skelTable.fold(arrayListOf()) { arr, skel ->
+            require(skel.numFrag >= 0 && skel.length >= 0 && skel.offset >= 0) {
+                "Invalid KF8 skeleton entry"
+            }
             val last = arr.lastOrNull()
             val index = arr.size
             val fragStart = last?.fragEnd ?: 0
-            val fragEnd = fragStart + skel.numFrag
+            val fragEndLong = fragStart.toLong() + skel.numFrag.toLong()
+            require(fragEndLong in fragStart.toLong()..fragTable.size.toLong()) {
+                "KF8 skeleton fragment range out of bounds"
+            }
+            val fragEnd = fragEndLong.toInt()
             val frags = fragTable.slice(fragStart..<fragEnd)
-            val length = skel.length + frags.sumOf { it.length }
-            val totalLength = (last?.totalLength ?: 0) + length
+            var sectionLengthLong = skel.length.toLong()
+            for (frag in frags) {
+                require(frag.length >= 0) { "Invalid KF8 fragment length" }
+                sectionLengthLong += frag.length.toLong()
+            }
+            require(sectionLengthLong in 0L..MAX_MOBI_SECTION_BYTES.toLong()) {
+                "KF8 section length exceeds ${MAX_MOBI_SECTION_BYTES / 1024 / 1024} MiB limit"
+            }
+            totalLengthLong += sectionLengthLong
+            require(totalLengthLong <= MAX_MOBI_TOTAL_TEXT_BYTES) {
+                "KF8 total section size exceeds ${MAX_MOBI_TOTAL_TEXT_BYTES / 1024 / 1024} MiB limit"
+            }
             val href = frags.firstOrNull()?.let { makePosURI(it.index, 0) } ?: ""
-            val section = KF8Section(index, skel, frags, fragEnd, length, totalLength, href)
+            val section = KF8Section(index, skel, frags, fragEnd, sectionLengthLong.toInt(), totalLengthLong.toInt(), href)
             last?.next = section
             arr.add(section)
             arr
