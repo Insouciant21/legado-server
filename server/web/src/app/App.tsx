@@ -20,7 +20,7 @@ import { parseBookVariables } from '../lib/bookVariables'
 import { Login } from '../Login'
 import { isLocalBook } from '../localBook'
 import type { OpenBook } from '../openBook'
-import { flushOfflineProgress, getShelfSnapshot } from '../offlineStorage'
+import { flushOfflineProgress, flushOfflineProgressForBook, getShelfSnapshot } from '../offlineStorage'
 import { PwaManager } from '../PwaManager'
 import { loadMediaReaderState, loadReaderSettings, ReaderSettings, saveReaderSettings } from '../readerSettings'
 import { cleanAuthor, cleanTitle } from '../searchFilters'
@@ -156,6 +156,8 @@ export default function App() {
         setCsrfToken(result.csrfToken ?? null)
         if (result.authenticated) {
           void api.sources().then(setSources).catch(() => undefined)
+          // 认证与 CSRF 初始化完成后主动恢复离线队列及孤立的页面退出记录
+          void flushOfflineProgress(item => api.submitOfflineProgress(item))
         }
       })
       .catch(() => {
@@ -343,6 +345,12 @@ export default function App() {
     }
 
     try {
+      // 打开书籍前先完成本书待同步/退出记录恢复，防止读回旧服务端进度并在下一次保存时覆盖退出记录
+      await flushOfflineProgressForBook(
+        safeDetails.sourceId,
+        item.bookUrl,
+        entry => api.submitOfflineProgress(entry),
+      ).catch(() => 0)
       const [chapters, progress] = await Promise.all([
         api.chapters(safeDetails.sourceId, item.bookUrl, safeDetails.tocUrl, {
           name: safeDetails.name,
@@ -460,6 +468,7 @@ export default function App() {
             authCheckSeqRef.current += 1
             setAuthenticated(true)
             void api.sources().then(setSources).catch(() => undefined)
+            void flushOfflineProgress(item => api.submitOfflineProgress(item))
           }}
         />
       ) : page === 'reader' && reader ? (

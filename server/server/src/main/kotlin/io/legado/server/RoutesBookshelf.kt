@@ -486,28 +486,40 @@ internal fun Route.registerBookshelfRoutes(ctx: ApiRouteContext) {
                             }
                             lastShelfSha = currentSha
 
-                            // 优先 O(1) 精确命中，绝不在常规精确命中的热路径扫描目录
+                            // 优先 O(1) 精确命中，绝不在常规精确命中的热路径扫描目录；
+                            // 若精确文件存在但无法打开，仍在同一把读锁内延迟枚举其余合法候选，避免提前 404。
                             val exact = LocalBookFormats.findExactLocalBookFile(
                                 localBooksDirectory,
                                 bookId,
                                 shelf.localFileExt,
                                 shelf.localFileSha256,
                             )
-                            val candidatesToTry: List<Path> = if (exact != null && exact !in triedPaths) {
-                                listOf(exact)
-                            } else {
-                                LocalBookFormats.findLocalBookFileCandidates(
-                                    localBooksDirectory,
-                                    bookId,
-                                    shelf.localFileExt,
-                                    shelf.localFileSha256,
-                                ).filter { it !in triedPaths }
+                            if (exact != null && exact !in triedPaths) {
+                                triedPaths.add(exact)
+                                val exactChannel = runCatching { FileChannel.open(exact, StandardOpenOption.READ) }.getOrNull()
+                                if (exactChannel != null) {
+                                    activeCandidateChannel.set(exactChannel)
+                                    val integrity = localBookImporter.lookupVerifiedFileInReadLock(
+                                        file = exact,
+                                        expectedSha256 = shelf.localFileSha256,
+                                        expectedSize = shelf.localFileSize,
+                                        openedChannel = exactChannel,
+                                    )
+                                    attempt = CandidateAttempt(shelf, exact, exactChannel, integrity)
+                                    return@withLocalReadLock null
+                                }
                             }
+                            val candidatesToTry = LocalBookFormats.findLocalBookFileCandidates(
+                                localBooksDirectory,
+                                bookId,
+                                shelf.localFileExt,
+                                shelf.localFileSha256,
+                            ).filter { it !in triedPaths }
                             if (candidatesToTry.isEmpty()) {
                                 return@withLocalReadLock if (sawCorruptedCandidate) {
                                     HttpStatusCode.ServiceUnavailable to ApiError("file_corrupted", "本地原文件校验失败或已损坏，请重新上传替换")
                                 } else {
-                                    HttpStatusCode.NotFound to ApiError("file_missing", "原始文件不存在")
+                                    HttpStatusCode.NotFound to ApiError("file_missing", if (exact != null) "原始文件不可读" else "原始文件不存在")
                                 }
                             }
                             for (candidate in candidatesToTry) {
