@@ -1087,14 +1087,13 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
             return (
               <M3Card
                 key={itemKey}
-                variant={isSelected ? 'filled' : 'outlined'}
+                variant="outlined"
+                selected={isSelected}
                 clickable={batchMode}
                 onClick={batchMode ? () => toggleSelectKey(itemKey) : undefined}
                 style={{
                   padding: 12,
-                  borderColor: isSelected
-                    ? 'var(--mtrl-sys-color-primary)'
-                    : item.updateError
+                  borderColor: !isSelected && item.updateError
                       ? 'var(--mtrl-sys-color-error)'
                       : undefined,
                 }}
@@ -1211,14 +1210,13 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
             return (
               <M3Card
                 key={itemKey}
-                variant={isSelected ? 'filled' : 'outlined'}
+                variant="outlined"
+                selected={isSelected}
                 className="legado-book-card"
                 onClick={batchMode ? () => toggleSelectKey(itemKey) : undefined}
                 style={{
                   cursor: batchMode ? 'pointer' : undefined,
-                  borderColor: isSelected
-                    ? 'var(--mtrl-sys-color-primary)'
-                    : item.updateError
+                  borderColor: !isSelected && item.updateError
                       ? 'var(--mtrl-sys-color-error)'
                       : undefined,
                 }}
