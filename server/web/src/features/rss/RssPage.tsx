@@ -407,9 +407,11 @@ export default function RssPage({ onManageRssSources }: Props) {
               filteredSources.map(source => {
                 const active = source.id === activeSourceId
                 return (
-                  <div
+                  <M3Card
                     key={source.id}
-                    className={`m3-card m3-card-outlined m3-interactive ${active ? 'm3-rss-row-active' : ''}`}
+                    variant="outlined"
+                    clickable
+                    className={`m3-rss-source-card${active ? ' m3-rss-row-active' : ''}`}
                     style={{ padding: '10px 12px', cursor: 'pointer' }}
                     onClick={() => selectSource(source)}
                   >
@@ -428,7 +430,7 @@ export default function RssPage({ onManageRssSources }: Props) {
                       </div>
                       <Icon name="chevronRight" size={16} className="m3-muted" />
                     </div>
-                  </div>
+                  </M3Card>
                 )
               })
             )}
@@ -706,9 +708,11 @@ export default function RssPage({ onManageRssSources }: Props) {
                       const imgSrc = article.imageProxyUrl || safeHttpUrl(article.image) || ''
                       const showImage = articleStyle !== 3 && Boolean(imgSrc)
                       return (
-                        <article
+                        <M3Card
                           key={article.id}
-                          className={`m3-card m3-card-outlined m3-interactive m3-rss-article-card ${article.read ? 'm3-rss-article-read' : ''}`}
+                          variant="outlined"
+                          clickable
+                          className={`m3-rss-article-card${article.read ? ' m3-rss-article-read' : ''}`}
                           onClick={() => setReadingIndex(idx)}
                         >
                           {showImage && (
@@ -733,7 +737,7 @@ export default function RssPage({ onManageRssSources }: Props) {
                               {article.read && <span className="m3-rss-read-pill">已读</span>}
                             </div>
                           </div>
-                        </article>
+                        </M3Card>
                       )
                     })}
                   </div>

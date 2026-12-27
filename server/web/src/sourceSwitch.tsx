@@ -490,12 +490,11 @@ export function SourceSwitchModal({
             return (
               <M3Card
                 key={`${c.result.sourceId}-${c.result.bookUrl}`}
-                variant={isCurrent ? 'filled' : 'outlined'}
+                variant="outlined"
+                selected={isCurrent}
                 style={{
                   padding: '10px 14px',
-                  borderColor: isCurrent
-                    ? 'var(--mtrl-sys-color-primary)'
-                    : isError
+                  borderColor: !isCurrent && isError
                       ? 'var(--mtrl-sys-color-error)'
                       : undefined,
                 }}

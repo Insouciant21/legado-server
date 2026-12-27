@@ -1,9 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { api, ApiRequestError, type LocalComicPage } from '../../api'
 import { Icon } from '../../icons'
 import type { OpenBook } from '../../openBook'
+import { computeThemeTokens } from '../../theme'
 import { toast } from '../../Toast'
 import { M3Alert, M3Button, M3IconButton, M3Spinner, M3Tag } from '../../ui/m3'
+
+const DARK_COMIC_TOKENS = computeThemeTokens('dark')
+const DARK_COMIC_STYLE = DARK_COMIC_TOKENS as CSSProperties
 
 type Props = {
   openBook: OpenBook
@@ -230,14 +234,24 @@ export function LocalComicViewer({ openBook, onClose, onBookChange }: Props) {
   const currentPage = pages[currentIndex]
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100dvh', background: '#111318', color: '#f1f5f9' }}>
+    <div
+      style={{
+        ...DARK_COMIC_STYLE,
+        display: 'flex',
+        flexDirection: 'column',
+        height: '100dvh',
+        background: 'var(--mtrl-sys-color-surface)',
+        color: 'var(--mtrl-sys-color-on-surface)',
+        colorScheme: 'dark',
+      }}
+    >
       <header
         className="m3-between m3-wrap"
         style={{
           padding: '8px 14px',
           gap: 10,
-          borderBottom: '1px solid rgba(255,255,255,0.12)',
-          background: '#181c24',
+          borderBottom: '1px solid var(--mtrl-sys-color-outline-variant)',
+          background: 'var(--mtrl-sys-color-surface-container)',
           flexShrink: 0,
         }}
       >
@@ -245,7 +259,7 @@ export function LocalComicViewer({ openBook, onClose, onBookChange }: Props) {
           <M3IconButton size="sm" onClick={handleClose} aria-label="返回书架">
             <Icon name="arrowLeft" size={18} />
           </M3IconButton>
-          <span className="m3-title-sm m3-truncate" style={{ color: '#f8fafc' }}>{openBook.details.name}</span>
+          <span className="m3-title-sm m3-truncate">{openBook.details.name}</span>
           <M3Tag tone="primary">{extLabel}</M3Tag>
         </div>
 
@@ -351,8 +365,8 @@ export function LocalComicViewer({ openBook, onClose, onBookChange }: Props) {
           style={{
             padding: '8px 14px',
             gap: 12,
-            borderTop: '1px solid rgba(255,255,255,0.12)',
-            background: '#181c24',
+            borderTop: '1px solid var(--mtrl-sys-color-outline-variant)',
+            background: 'var(--mtrl-sys-color-surface-container)',
             flexShrink: 0,
           }}
         >

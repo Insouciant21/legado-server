@@ -131,15 +131,13 @@ function SourceChoiceList({
           return (
             <M3Card
               key={key}
-              variant={isSelected ? 'filled' : 'outlined'}
+              variant="outlined"
+              selected={isSelected}
               clickable={!isLoading}
               onClick={() => { if (!isLoading) onChoose(choice) }}
               style={{
                 padding: '10px 12px',
                 cursor: isLoading ? 'wait' : 'pointer',
-                borderColor: isSelected ? 'var(--mtrl-sys-color-primary)' : undefined,
-                backgroundColor: isSelected ? 'var(--mtrl-sys-color-primary-container)' : undefined,
-                color: isSelected ? 'var(--mtrl-sys-color-on-primary-container)' : undefined,
               }}
             >
               <div className="m3-stack m3-gap-1">

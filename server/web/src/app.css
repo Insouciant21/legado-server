@@ -17,9 +17,9 @@
      non-text contrast on surfaces/dialogs across light, paper, and dark). */
   scrollbar-color: var(--mtrl-sys-color-outline) transparent;
 
-  /* Elevated surface token: lowest container in light/paper; lifted to low in dark
-     so cards/headers sit cleanly above surface (#0D0E12) rather than tone-0 black. */
-  --legado-surface-elevated: var(--mtrl-sys-color-surface-container-lowest);
+  /* Elevated surface token: consistent surface-container-low lift above surface
+     in light, paper, and dark (never jumps to tone-100 lowest or tone-0 black). */
+  --legado-surface-elevated: var(--mtrl-sys-color-surface-container-low);
 
   /* Layered z-index scale */
   --z-sticky: 60;
@@ -58,13 +58,6 @@
   --mtrl-sys-color-on-audio: var(--mtrl-sys-color-on-secondary);
   --mtrl-sys-color-audio-container: var(--mtrl-sys-color-secondary-container);
   --mtrl-sys-color-on-audio-container: var(--mtrl-sys-color-on-secondary-container);
-}
-
-[data-theme-mode="dark"],
-html.theme-dark {
-  /* In MD3 dark mode, surface-container-lowest is tone 0 (#000000); keep elevated
-     surfaces on surface-container-low (#121318) so cards/headers lift above surface (#0D0E12). */
-  --legado-surface-elevated: var(--mtrl-sys-color-surface-container-low);
 }
 
 @media (forced-colors: active) {
@@ -576,6 +569,7 @@ m-button.m3-automation-problem-btn {
 
 .m3-nav-rail::part(navigation-rail) {
   padding-block: 16px 12px;
+  background-color: var(--mtrl-sys-color-surface-container);
 }
 
 .m3-nav-rail::part(header) {
@@ -668,6 +662,10 @@ m-navigation-bar.m3-mobile-nav-bar {
   background-color: var(--mtrl-sys-color-surface-container);
 }
 
+m-navigation-bar.m3-mobile-nav-bar::part(navigation-bar) {
+  background-color: var(--mtrl-sys-color-surface-container);
+}
+
 @media (max-width: 839px) {
   html {
     scroll-padding-top: calc(72px + var(--safe-top));
@@ -699,7 +697,7 @@ m-navigation-bar.m3-mobile-nav-bar {
     display: flex;
     flex-direction: column;
     align-items: stretch;
-    background-color: var(--mtrl-sys-color-surface);
+    background-color: var(--mtrl-sys-color-surface-container);
     width: auto;
     position: sticky;
     top: 0;
@@ -1412,7 +1410,9 @@ mark.legado-highlight {
 .m3-debug-step[data-ok='false'] {
   background-color: var(--mtrl-sys-color-error-container);
   color: var(--mtrl-sys-color-on-error-container);
-  border-color: color-mix(in srgb, var(--mtrl-sys-color-error) 40%, transparent);
+  --mtrl-sys-color-on-surface: var(--mtrl-sys-color-on-error-container);
+  --mtrl-sys-color-on-surface-variant: var(--mtrl-sys-color-on-error-container);
+  border-color: color-mix(in srgb, var(--mtrl-sys-color-on-error-container) 30%, transparent);
 }
 
 /* Source Login Flexbox (aligns with Android FlexboxLayout + RowUi) */
@@ -1722,8 +1722,14 @@ mark.legado-highlight {
 }
 
 .m3-rss-row-active {
-  border-color: var(--mtrl-sys-color-primary);
-  background-color: color-mix(in srgb, var(--mtrl-sys-color-primary) 8%, transparent);
+  --mtrl-sys-color-on-surface: var(--mtrl-sys-color-on-secondary-container);
+  --mtrl-sys-color-on-surface-variant: var(--mtrl-sys-color-on-secondary-container);
+  color: var(--mtrl-sys-color-on-secondary-container);
+}
+
+.m3-card.m3-rss-row-active::part(card) {
+  background-color: var(--mtrl-sys-color-secondary-container);
+  border-color: color-mix(in srgb, var(--mtrl-sys-color-on-secondary-container) 35%, var(--mtrl-sys-color-outline-variant)) !important;
 }
 
 .m3-rss-avatar,
@@ -1753,13 +1759,19 @@ mark.legado-highlight {
   gap: 10px;
 }
 
-.m3-rss-article-card {
+.m3-card.m3-rss-article-card::part(card) {
+  border-radius: var(--mtrl-sys-shape-corner-large);
+}
+
+.m3-card.m3-rss-article-card::part(content) {
   display: flex;
   gap: 12px;
   padding: 12px;
-  cursor: pointer;
   align-items: flex-start;
-  overflow: hidden;
+}
+
+.m3-rss-article-card {
+  cursor: pointer;
 }
 
 .m3-rss-article-read .m3-rss-article-title,
@@ -1830,6 +1842,9 @@ mark.legado-highlight {
 .m3-rss-style-1 .m3-rss-article-card {
   flex-direction: column;
 }
+.m3-rss-style-1 .m3-card.m3-rss-article-card::part(content) {
+  flex-direction: column;
+}
 .m3-rss-style-1 .m3-rss-article-thumb-wrap {
   width: 100%;
   height: 180px;
@@ -1842,6 +1857,9 @@ mark.legado-highlight {
 .m3-rss-style-2 .m3-rss-article-card {
   flex-direction: column;
 }
+.m3-rss-style-2 .m3-card.m3-rss-article-card::part(content) {
+  flex-direction: column;
+}
 .m3-rss-style-2 .m3-rss-article-thumb-wrap {
   width: 100%;
   height: 140px;
@@ -1849,6 +1867,9 @@ mark.legado-highlight {
 
 /* style 4: 右侧缩略图 */
 .m3-rss-style-4 .m3-rss-article-card {
+  flex-direction: row-reverse;
+}
+.m3-rss-style-4 .m3-card.m3-rss-article-card::part(content) {
   flex-direction: row-reverse;
 }
 
@@ -1961,6 +1982,14 @@ mark.legado-highlight {
   border: 1px solid var(--mtrl-sys-color-outline-variant);
   color: var(--mtrl-sys-color-primary);
   background: transparent;
+}
+
+.m3-btn-link-outlined.m3-btn-link-danger {
+  color: var(--mtrl-sys-color-error);
+}
+
+.m3-btn-link-outlined.m3-btn-link-neutral {
+  color: var(--mtrl-sys-color-on-surface);
 }
 
 .m3-btn-link-text {
@@ -2177,6 +2206,14 @@ mark.legado-highlight {
   color: var(--mtrl-sys-color-on-secondary-container);
 }
 
+.m3-list-item-active.m3-list-item-clickable:hover {
+  background-color: color-mix(in srgb, var(--mtrl-sys-color-on-secondary-container) 8%, var(--mtrl-sys-color-secondary-container));
+}
+
+.m3-list-item-active.m3-list-item-clickable:active {
+  background-color: color-mix(in srgb, var(--mtrl-sys-color-on-secondary-container) 12%, var(--mtrl-sys-color-secondary-container));
+}
+
 .m3-list-item-icon,
 .m3-list-item-end {
   position: relative;
@@ -2194,6 +2231,10 @@ mark.legado-highlight {
 }
 
 .m3-list-item-active .m3-list-item-icon {
+  color: var(--mtrl-sys-color-on-secondary-container);
+}
+
+.m3-list-item-active .m3-list-item-end {
   color: var(--mtrl-sys-color-on-secondary-container);
 }
 
@@ -2391,6 +2432,7 @@ m-select::part(list) {
 /* Card inner surface & padding (host stays bare so there is never an outer white moat) */
 .m3-card::part(card) {
   border-radius: var(--legado-card-radius, var(--mtrl-sys-shape-corner-large));
+  height: 100%;
 }
 .m3-card[style*="--legado-card-bg"]::part(card) {
   background-color: var(--legado-card-bg);
@@ -2404,6 +2446,30 @@ m-select::part(list) {
 .m3-card-outlined::part(card) {
   border-color: var(--legado-card-border-color, var(--mtrl-sys-color-outline-variant));
 }
+.m3-card[style*="--legado-card-border-color"]::part(card) {
+  border-color: var(--legado-card-border-color);
+  border-style: solid;
+  border-width: var(--legado-card-border-width, 1px);
+}
+
+/* Card multi-select / source-choice selection: primary-container + primary border */
+.m3-card.m3-card-selected {
+  --mtrl-sys-color-on-surface: var(--mtrl-sys-color-on-primary-container);
+  --mtrl-sys-color-on-surface-variant: var(--mtrl-sys-color-on-primary-container);
+  color: var(--mtrl-sys-color-on-primary-container);
+}
+.m3-card.m3-card-selected::part(card) {
+  background-color: var(--mtrl-sys-color-primary-container);
+  border-color: var(--mtrl-sys-color-primary) !important;
+}
+.m3-card-selected .m3-tag-outlined {
+  border-color: color-mix(in srgb, var(--mtrl-sys-color-on-primary-container) 40%, transparent);
+}
+.m3-card-selected .m3-tag-tonal.m3-tag-primary {
+  background-color: var(--mtrl-sys-color-surface-container-highest);
+  color: var(--mtrl-sys-color-on-surface);
+}
+
 .m3-card::part(content) {
   padding: var(--legado-card-padding, 16px);
   min-width: 0;
@@ -2439,7 +2505,6 @@ m-select::part(list) {
 
 .m3-empty-card::part(card) {
   border-radius: var(--mtrl-sys-shape-corner-large-increased);
-  background-color: var(--mtrl-sys-color-surface-container-low);
 }
 .m3-empty-card::part(content) {
   padding: 40px 20px;

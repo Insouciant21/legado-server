@@ -84,12 +84,24 @@ function buttonToneStyle(variant: M3ButtonVariant, tone: M3ButtonTone): CSSPrope
         '--mtrl-sys-color-on-secondary-container': 'var(--mtrl-sys-color-on-error-container)',
       } as CSSProperties
     }
+    if (variant === 'outlined') {
+      return {
+        '--mtrl-sys-color-on-surface-variant': 'var(--mtrl-sys-color-error)',
+        '--mtrl-sys-color-primary': 'var(--mtrl-sys-color-error)',
+      } as CSSProperties
+    }
     return {
       '--mtrl-sys-color-primary': 'var(--mtrl-sys-color-error)',
     } as CSSProperties
   }
   if (tone === 'neutral') {
-    if (variant === 'outlined' || variant === 'text') {
+    if (variant === 'outlined') {
+      return {
+        '--mtrl-sys-color-on-surface-variant': 'var(--mtrl-sys-color-on-surface)',
+        '--mtrl-sys-color-primary': 'var(--mtrl-sys-color-on-surface)',
+      } as CSSProperties
+    }
+    if (variant === 'text') {
       return {
         '--mtrl-sys-color-primary': 'var(--mtrl-sys-color-on-surface)',
       } as CSSProperties
@@ -2164,6 +2176,7 @@ export function M3Alert({
 
 export interface M3CardProps {
   variant?: 'outlined' | 'filled' | 'elevated'
+  selected?: boolean
   clickable?: boolean
   onClick?: MouseEventHandler<HTMLElement>
   className?: string
@@ -2178,6 +2191,7 @@ function normalizeCssLength(value: string | number | undefined): string | undefi
 
 export function M3Card({
   variant = 'outlined',
+  selected = false,
   clickable = false,
   onClick,
   className,
@@ -2212,15 +2226,29 @@ export function M3Card({
     if (backgroundColor !== undefined) hostStyle['--legado-card-bg'] = backgroundColor
     if (color !== undefined) hostStyle['--legado-card-color'] = color
   }
+  if (!selected && variant !== 'outlined' && style?.borderColor !== undefined) {
+    hostStyle = { ...hostStyle, '--legado-card-border-width': '1px' }
+  }
+  const effectiveVariant = selected ? 'outlined' : variant
+  const handleCardClick: MouseEventHandler<HTMLElement> = event => {
+    if (!onClick) return
+    const target = event.target as Element | null
+    if (target && target !== event.currentTarget) {
+      const interactive = target.closest('button, a[href], input, select, textarea, m-button, m-icon-button, m-switch, m-checkbox, m-menu, m-select, m-chip')
+      if (interactive && interactive !== event.currentTarget) return
+    }
+    onClick(event)
+  }
 
   return (
     <Card
-      variant={variant}
+      variant={effectiveVariant}
       clickable={clickable || undefined}
+      promoteChildActions={clickable || undefined}
       fullWidth
-      className={['m3-card', `m3-card-${variant}`, className || ''].filter(Boolean).join(' ')}
+      className={['m3-card', `m3-card-${effectiveVariant}`, selected ? 'm3-card-selected' : '', className || ''].filter(Boolean).join(' ')}
       style={hostStyle}
-      onClick={onClick}
+      onClick={handleCardClick}
     >
       {children}
     </Card>

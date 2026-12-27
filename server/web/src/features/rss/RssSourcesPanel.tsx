@@ -18,6 +18,7 @@ import { toast } from '../../Toast'
 import {
   M3Alert,
   M3Button,
+  M3Card,
   M3Checkbox,
   M3DropdownMenu,
   M3EmptyState,
@@ -401,10 +402,13 @@ export default function RssSourcesPanel({ selectedId, onSelectId }: Props) {
             filtered.map(item => {
               const selectedRow = !isCreating && activeId === item.id
               const checked = selectedIds.has(item.id)
+              const highlight = isBatchMode ? checked : selectedRow
               return (
-                <div
+                <M3Card
                   key={item.id}
-                  className={`m3-card m3-card-outlined m3-interactive ${selectedRow ? 'm3-rss-row-active' : ''}`}
+                  variant="outlined"
+                  clickable
+                  className={highlight ? 'm3-rss-row-active' : undefined}
                   style={{ padding: '10px 12px', cursor: 'pointer' }}
                   onClick={() => {
                     if (isBatchMode) {
@@ -472,7 +476,7 @@ export default function RssSourcesPanel({ selectedId, onSelectId }: Props) {
                       />
                     </span>
                   </div>
-                </div>
+                </M3Card>
               )
             })
           )}
