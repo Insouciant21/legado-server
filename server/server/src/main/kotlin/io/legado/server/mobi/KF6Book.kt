@@ -36,6 +36,24 @@ class KF6Book(
         return String(byteArray, charset)
     }
 
+    fun parseFilepos(href: String?): Int? {
+        if (href.isNullOrBlank()) return null
+        val raw = href.substringAfter("filepos:", "")
+        if (raw.isEmpty()) return null
+        return raw.toIntOrNull()?.takeIf { it >= 0 }
+    }
+
+    /** 按精确字节区间提取单个 NCX 目录项对应的正文，避免同 section 多章节重复读取整节。 */
+    fun getTextByFileposRange(startOffset: Int, endOffset: Int): String {
+        val total = totalTextBytes.toInt()
+        require(startOffset in 0..total && endOffset in startOffset..total) {
+            "KF6 filepos range [$startOffset, $endOffset) out of bounds (total=$total)"
+        }
+        val length = endOffset - startOffset
+        if (length <= 0) return ""
+        return String(readTextRange(startOffset, length), charset)
+    }
+
     fun getSectionByHref(href: String): KF6Section? {
         val index = getIndexByHref(href)
         return sections.getOrNull(index)

@@ -71,6 +71,7 @@ export function LocalComicViewer({ openBook, onClose, onBookChange }: Props) {
       pending.chapterTitle,
       undefined,
       pending.bookKind,
+      pending.localFileSha256,
     ).then(saved => {
       if (
         mountedRef.current &&
@@ -108,7 +109,7 @@ export function LocalComicViewer({ openBook, onClose, onBookChange }: Props) {
     let cancelled = false
     setLoading(true)
     setError('')
-    void api.localComicPages(openBook.bookUrl)
+    void api.localComicPages(openBook.bookUrl, openBook.localFileSha256)
       .then(resp => {
         if (cancelled) return
         setPages(resp.pages)

@@ -692,10 +692,7 @@ function Store:epub_path(book_id, descriptor)
     return versioned
 end
 
-function Store:_cleanup_other_artifacts(book_id, active_descriptor)
-    local dir = self.root .. "/shelf/" .. Digest.hex(book_id)
-    local active_path = self:epub_path(book_id, active_descriptor)
-    local active_name = active_path:match("([^/]+)$")
+function Store:_cleanup_dir_artifacts(dir, active_name, previous_descriptor)
     if type(self.fs.list) == "function" then
         local entries = self.fs:list(dir)
         if type(entries) == "table" then
@@ -707,6 +704,15 @@ function Store:_cleanup_other_artifacts(book_id, active_descriptor)
             return
         end
     end
+    if type(previous_descriptor) == "table" and not self:is_null(previous_descriptor) then
+        local prev_name = self:_artifact_filename(previous_descriptor)
+        if prev_name ~= active_name then
+            local stale = dir .. "/" .. prev_name
+            if self.fs:exists(stale) then pcall(self.fs.remove, self.fs, stale) end
+            local stale_part = stale .. ".part"
+            if self.fs:exists(stale_part) then pcall(self.fs.remove, self.fs, stale_part) end
+        end
+    end
     for ext_name in pairs(ARTIFACT_ALLOWED_EXTENSIONS) do
         local legacy = "book." .. ext_name
         if legacy ~= active_name then
@@ -714,6 +720,35 @@ function Store:_cleanup_other_artifacts(book_id, active_descriptor)
             if self.fs:exists(stale) then pcall(self.fs.remove, self.fs, stale) end
             local stale_part = stale .. ".part"
             if self.fs:exists(stale_part) then pcall(self.fs.remove, self.fs, stale_part) end
+        end
+    end
+end
+
+function Store:_cleanup_other_artifacts(book_id, active_descriptor, previous_descriptor)
+    if not identifier(book_id) then return end
+    local dir = self.root .. "/shelf/" .. Digest.hex(book_id)
+    local active_name = nil
+    if type(active_descriptor) == "table" and not self:is_null(active_descriptor) then
+        local active_path = self:epub_path(book_id, active_descriptor)
+        active_name = active_path:match("([^/]+)$")
+    end
+    self:_cleanup_dir_artifacts(dir, active_name, previous_descriptor)
+end
+
+function Store:_cleanup_unreferenced_shelf_dirs(active_books)
+    if type(self.fs.list) ~= "function" then return end
+    local shelf_root = self.root .. "/shelf"
+    local dirs = self.fs:list(shelf_root)
+    if type(dirs) ~= "table" then return end
+    local active_hashes = {}
+    for book_id in pairs(active_books or {}) do
+        if identifier(book_id) then
+            active_hashes[Digest.hex(book_id)] = true
+        end
+    end
+    for dir_index, dir_name in ipairs(dirs) do
+        if type(dir_name) == "string" and not active_hashes[dir_name] then
+            self:_cleanup_dir_artifacts(shelf_root .. "/" .. dir_name, nil, nil)
         end
     end
 end
@@ -1026,6 +1061,7 @@ function Store:apply_sync(response)
             and (identifier(response.publication_id) or empty_reset)
             and type(response.reset) == "boolean", "invalid sync batch identity")
         local next_state
+        local previous_epubs = {}
         local meta, meta_err = self:_sync_meta()
         need(meta, meta_err)
         if response.reset then
@@ -1047,6 +1083,11 @@ function Store:apply_sync(response)
             end
             if meta.last_sync_id == response.sync_id and meta.cursor == response.next_cursor then return true, false end
             need(response.from_cursor == meta.cursor, "sync cursor does not match local confirmed version")
+            for prev_id, prev_book in pairs(state.books or {}) do
+                if type(prev_book) == "table" and not self:is_null(prev_book.epub) then
+                    previous_epubs[prev_id] = prev_book.epub
+                end
+            end
             next_state = state
         end
         self:_progress_transaction(function()
@@ -1096,11 +1137,16 @@ function Store:apply_sync(response)
             need(self:_save("progress", progress))
         end)
         self:_save("state", next_state)
-        -- Only clean up stale format artifacts AFTER the new shelf snapshot is durably saved.
+        -- Only clean up stale/deleted format artifacts AFTER the new shelf snapshot is durably saved.
         for book_index, book in ipairs(response.books) do
-            if not self:is_null(book.epub) then
-                self:_cleanup_other_artifacts(book.book_id, book.epub)
-            end
+            local active_desc = not self:is_null(book.epub) and book.epub or nil
+            self:_cleanup_other_artifacts(book.book_id, active_desc, previous_epubs[book.book_id])
+        end
+        for tombstone_index, tombstone in ipairs(response.deleted_books) do
+            self:_cleanup_other_artifacts(tombstone.book_id, nil, previous_epubs[tombstone.book_id])
+        end
+        if response.reset then
+            self:_cleanup_unreferenced_shelf_dirs(next_state.books)
         end
         -- The old cursor deliberately remains until the server has accepted
         -- this exact ack. A crash between activation and ack is recoverable.
@@ -1153,6 +1199,12 @@ function Store:apply_v2_library(response)
         end
         if stream.last_sync_id == response.batch_id and stream.cursor == response.next_cursor then return true, false end
         if not response.reset then need(response.from_cursor == stream.cursor, "v2 library cursor mismatch") end
+        local previous_epubs = {}
+        for prev_id, prev_book in pairs(state.books or {}) do
+            if type(prev_book) == "table" and not self:is_null(prev_book.epub) then
+                previous_epubs[prev_id] = prev_book.epub
+            end
+        end
         local next_state = response.reset and {
             protocol_version = 1,
             progress_stream_version = 2,
@@ -1206,11 +1258,21 @@ function Store:apply_v2_library(response)
             last_sync_id = stream.last_sync_id,
         }
         need(self:_save("state", next_state))
-        -- Only clean up stale format artifacts AFTER the new shelf snapshot is durably saved.
+        -- Only clean up stale/deleted format artifacts AFTER the new shelf snapshot is durably saved.
         for book_index, wire_book in ipairs(response.books) do
-            if not self:is_null(wire_book.epub) then
-                self:_cleanup_other_artifacts(wire_book.book_id, wire_book.epub)
+            local active_desc = not self:is_null(wire_book.epub) and wire_book.epub or nil
+            self:_cleanup_other_artifacts(wire_book.book_id, active_desc, previous_epubs[wire_book.book_id])
+        end
+        for tombstone_index, tombstone in ipairs(response.deleted_books) do
+            self:_cleanup_other_artifacts(tombstone.book_id, nil, previous_epubs[tombstone.book_id])
+        end
+        for prev_id, prev_desc in pairs(previous_epubs) do
+            if not next_state.books[prev_id] then
+                self:_cleanup_other_artifacts(prev_id, nil, prev_desc)
             end
+        end
+        if response.reset then
+            self:_cleanup_unreferenced_shelf_dirs(next_state.books)
         end
         return true, true
     end)

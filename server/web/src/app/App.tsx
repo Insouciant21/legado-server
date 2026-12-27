@@ -131,7 +131,17 @@ export default function App() {
   useEffect(() => {
     const handleOnline = () => {
       void flushOfflineProgress(async item => {
-        await api.saveProgress(item.sourceId, item.bookUrl, item.chapterUrl, item.chapterIndex, item.scrollPosition)
+        await api.saveProgress(
+          item.sourceId,
+          item.bookUrl,
+          item.chapterUrl,
+          item.chapterIndex,
+          item.scrollPosition,
+          item.chapterTitle,
+          item.positionMs,
+          item.bookKind,
+          item.expectedLocalFileSha256,
+        )
       })
     }
     window.addEventListener('online', handleOnline)

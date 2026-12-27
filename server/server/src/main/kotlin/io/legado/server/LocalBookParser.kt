@@ -2,7 +2,12 @@ package io.legado.server
 
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
+import org.jsoup.nodes.Element
+import org.jsoup.nodes.Node
+import org.jsoup.nodes.TextNode
 import org.jsoup.parser.Parser
+import org.jsoup.select.NodeTraversor
+import org.jsoup.select.NodeVisitor
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -13,6 +18,7 @@ import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.IdentityHashMap
 import java.util.UUID
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
@@ -183,18 +189,20 @@ object LocalBookParser {
                 }
             }
             var totalExpanded = 0L
+            val entryCache = HashMap<String, ByteArray>()
             val reader: (String) -> ByteArray? = { targetPath ->
                 val norm = normalizeZipPath(targetPath)
                 val entry = indexByPath[norm] ?: indexByLower[norm.lowercase()]
                 if (entry == null) {
                     null
                 } else {
-                    zip.getInputStream(entry).use { input ->
+                    entryCache[entry.name] ?: zip.getInputStream(entry).use { input ->
                         val bytes = LocalBookExtendedParsers.readBoundedBytes(input, LocalBookFormats.MAX_ZIP_SINGLE_ENTRY_BYTES)
                         totalExpanded += bytes.size
                         require(totalExpanded <= LocalBookFormats.MAX_ZIP_EXPANDED_BYTES) {
                             "EPUB 解压体积超出安全限制（${LocalBookFormats.MAX_ZIP_EXPANDED_BYTES / 1024 / 1024} MiB）"
                         }
+                        entryCache[entry.name] = bytes
                         bytes
                     }
                 }
@@ -297,6 +305,128 @@ object LocalBookParser {
         }
 
         // 5. 提取目录 (NCX 或 Nav 或 Spine)
+        // 支持同一 XHTML 文件内多个 #anchor 目录项：每个文件仅解析一次，单遍遍历按锚点切分，杜绝重复正文与超限误报。
+        data class EpubTocItem(val label: String, val path: String, val fragment: String?)
+
+        fun decodeHrefPathAndFragment(baseDir: String, rawHref: String): Pair<String, String?>? {
+            val trimmed = rawHref.trim()
+            if (trimmed.isEmpty()) return null
+            val rawPath = trimmed.substringBefore('#')
+            if (rawPath.isBlank()) return null
+            val decodedPath = try { URLDecoder.decode(rawPath, "UTF-8") } catch (_: Throwable) { rawPath }
+            val rawFrag = trimmed.substringAfter('#', "").takeIf { it.isNotEmpty() }
+            val decodedFrag = rawFrag?.let { try { URLDecoder.decode(it, "UTF-8") } catch (_: Throwable) { it } }
+            return normalizeZipPath(baseDir + decodedPath) to decodedFrag
+        }
+
+        fun extractChaptersFromToc(tocItems: List<EpubTocItem>): List<ParsedChapter> {
+            if (tocItems.isEmpty()) return emptyList()
+            val result = mutableListOf<ParsedChapter>()
+            var totalExtractedBytes = 0L
+            fun addChapter(label: String, text: String) {
+                val cleaned = text.trim()
+                if (cleaned.isEmpty()) return
+                totalExtractedBytes += cleaned.length.toLong() * 2L
+                require(totalExtractedBytes <= LocalBookFormats.MAX_TEXT_BYTES) {
+                    "EPUB 提取正文超出安全大小限制（${LocalBookFormats.MAX_TEXT_BYTES / 1024 / 1024} MiB）"
+                }
+                result.add(ParsedChapter(label, cleaned))
+            }
+
+            // 去重完全相同的 (path, fragment) 条目并按连续同文件分组，保持原始目录顺序
+            val deduped = mutableListOf<EpubTocItem>()
+            val seenTargets = hashSetOf<Pair<String, String?>>()
+            for (item in tocItems) {
+                if (seenTargets.add(item.path to item.fragment)) {
+                    deduped.add(item)
+                }
+            }
+
+            val itemsByPath = deduped.groupBy { it.path }
+            val extractedWholePaths = hashSetOf<String>()
+            val splitCacheByPath = HashMap<String, Map<Int, String>>()
+            val blockTags = setOf("p", "div", "br", "h1", "h2", "h3", "h4", "h5", "h6", "li", "tr", "blockquote", "section", "article")
+
+            for (item in deduped) {
+                val samePathItems = itemsByPath[item.path].orEmpty()
+                val hasDistinctFragments = samePathItems.size > 1 && samePathItems.any { !it.fragment.isNullOrBlank() }
+                if (!hasDistinctFragments) {
+                    if (!extractedWholePaths.add(item.path)) continue
+                    val htmlBytes = readEntry(item.path) ?: continue
+                    val content = extractHtmlContent(htmlBytes)
+                    if (content.isNotBlank()) {
+                        addChapter(item.label, content)
+                    }
+                    continue
+                }
+
+                // 同一 XHTML 有多个锚点：一次性 O(N) 遍历按锚点切分所有桶并缓存
+                val splitMap = splitCacheByPath.getOrPut(item.path) {
+                    val htmlBytes = readEntry(item.path) ?: return@getOrPut emptyMap()
+                    val doc = Jsoup.parse(String(htmlBytes, StandardCharsets.UTF_8))
+                    doc.select("script, style, title").remove()
+                    val body = doc.body() ?: return@getOrPut emptyMap()
+                    val anchorToIdx = IdentityHashMap<Element, Int>()
+                    var defaultBucket = -1
+                    samePathItems.forEachIndexed { idx, entry ->
+                        val frag = entry.fragment
+                        if (frag.isNullOrBlank()) {
+                            if (defaultBucket == -1) defaultBucket = idx
+                        } else {
+                            val targetEl = doc.getElementById(frag)
+                                ?: body.select("[name]").firstOrNull { it.attr("name") == frag }
+                            if (targetEl != null && !anchorToIdx.containsKey(targetEl)) {
+                                anchorToIdx[targetEl] = idx
+                            }
+                        }
+                    }
+                    if (anchorToIdx.isEmpty()) {
+                        // 锚点未在文档中找到时，仅对首项提取一次整文，避免重复放大
+                        val full = htmlToText(doc)
+                        return@getOrPut if (full.isNotBlank()) mapOf(0 to full) else emptyMap()
+                    }
+                    val builders = Array(samePathItems.size) { StringBuilder() }
+                    var activeBucket = defaultBucket
+                    NodeTraversor.traverse(object : NodeVisitor {
+                        override fun head(node: Node, depth: Int) {
+                            if (node is Element) {
+                                anchorToIdx[node]?.let { activeBucket = it }
+                                if (activeBucket >= 0 && node.normalName() == "br") {
+                                    builders[activeBucket].append('\n')
+                                }
+                            } else if (node is TextNode && activeBucket >= 0) {
+                                val t = node.text()
+                                if (t.isNotEmpty()) builders[activeBucket].append(t)
+                            }
+                        }
+
+                        override fun tail(node: Node, depth: Int) {
+                            if (node is Element && activeBucket >= 0 && node.normalName() in blockTags) {
+                                val sb = builders[activeBucket]
+                                if (sb.isNotEmpty() && sb.last() != '\n') sb.append('\n')
+                            }
+                        }
+                    }, body)
+                    buildMap {
+                        for (idx in builders.indices) {
+                            val text = builders[idx].toString()
+                                .lines()
+                                .map { it.trim() }
+                                .filter { it.isNotEmpty() }
+                                .joinToString("\n\n")
+                            if (text.isNotEmpty()) put(idx, text)
+                        }
+                    }
+                }
+                val itemIdx = samePathItems.indexOf(item)
+                val slice = splitMap[itemIdx]
+                if (!slice.isNullOrBlank()) {
+                    addChapter(item.label, slice)
+                }
+            }
+            return result
+        }
+
         val chapters = mutableListOf<ParsedChapter>()
 
         // 尝试 NCX 目录
@@ -309,21 +439,14 @@ object LocalBookParser {
             if (ncxBytes != null) {
                 val ncxBaseDir = if (ncxItem.href.contains('/')) ncxItem.href.substringBeforeLast('/') + "/" else ""
                 val ncxDoc = Jsoup.parse(String(ncxBytes, StandardCharsets.UTF_8), "", Parser.xmlParser())
-                val navPoints = ncxDoc.select("navMap > navPoint, navPoint")
-                for (np in navPoints) {
-                    val label = np.select("navLabel > text").firstOrNull()?.text()?.trim() ?: "章节"
-                    val src = np.select("content").attr("src").substringBefore('#')
-                    if (src.isNotBlank()) {
-                        val fullPath = normalizeZipPath(ncxBaseDir + src)
-                        val htmlBytes = readEntry(fullPath)
-                        if (htmlBytes != null) {
-                            val content = extractHtmlContent(htmlBytes)
-                            if (content.isNotBlank()) {
-                                chapters.add(ParsedChapter(label, content))
-                            }
-                        }
-                    }
+                val navPoints = ncxDoc.select("navPoint")
+                val tocItems = navPoints.mapNotNull { np ->
+                    val label = np.select("navLabel > text").firstOrNull()?.text()?.trim()?.ifBlank { null } ?: "章节"
+                    val rawSrc = np.select("content").firstOrNull()?.attr("src").orEmpty()
+                    val (path, frag) = decodeHrefPathAndFragment(ncxBaseDir, rawSrc) ?: return@mapNotNull null
+                    EpubTocItem(label, path, frag)
                 }
+                chapters.addAll(extractChaptersFromToc(tocItems))
             }
         }
 
@@ -336,20 +459,13 @@ object LocalBookParser {
                     val navBaseDir = if (navItem.href.contains('/')) navItem.href.substringBeforeLast('/') + "/" else ""
                     val navDoc = Jsoup.parse(String(navBytes, StandardCharsets.UTF_8))
                     val links = navDoc.select("nav[epub|type=toc] a, nav a")
-                    for (a in links) {
+                    val tocItems = links.mapNotNull { a ->
                         val label = a.text().trim().ifBlank { "章节" }
-                        val src = a.attr("href").substringBefore('#')
-                        if (src.isNotBlank()) {
-                            val fullPath = normalizeZipPath(navBaseDir + src)
-                            val htmlBytes = readEntry(fullPath)
-                            if (htmlBytes != null) {
-                                val content = extractHtmlContent(htmlBytes)
-                                if (content.isNotBlank()) {
-                                    chapters.add(ParsedChapter(label, content))
-                                }
-                            }
-                        }
+                        val rawHref = a.attr("href")
+                        val (path, frag) = decodeHrefPathAndFragment(navBaseDir, rawHref) ?: return@mapNotNull null
+                        EpubTocItem(label, path, frag)
                     }
+                    chapters.addAll(extractChaptersFromToc(tocItems))
                 }
             }
         }

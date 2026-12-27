@@ -163,22 +163,38 @@ function Reader:_epub_chapter_range(chapters, position)
     return { start_page = start_page, end_page = end_page }
 end
 
+local function valid_finite_number(value)
+    return type(value) == "number" and value == value and value ~= math.huge and value ~= -math.huge
+end
+
+local function valid_page_number(value, page_count)
+    if not valid_finite_number(value) then return nil end
+    local floored = math.floor(value)
+    if floored < 1 then return nil end
+    if page_count and floored > page_count then return nil end
+    return floored
+end
+
 function Reader:_current_page_and_count()
     local document = self.ui and self.ui.document
     if not document then return nil, nil end
-    local count_ok, page_count = pcall(document.getPageCount, document)
-    if not count_ok or type(page_count) ~= "number" or page_count < 1 then return nil, nil end
-    local page
+    local count_ok, raw_page_count = pcall(document.getPageCount, document)
+    if not count_ok or not valid_finite_number(raw_page_count) or raw_page_count < 1 then
+        return nil, nil
+    end
+    local page_count = math.floor(raw_page_count)
+    local raw_page
     if self.ui.view and type(self.ui.view.state) == "table" and type(self.ui.view.state.page) == "number" then
-        page = self.ui.view.state.page
+        raw_page = self.ui.view.state.page
     elseif self.ui.paging and type(self.ui.paging.current_page) == "number" then
-        page = self.ui.paging.current_page
+        raw_page = self.ui.paging.current_page
     elseif type(document.getCurrentPage) == "function" then
         local got, value = pcall(document.getCurrentPage, document)
-        if got and type(value) == "number" then page = value end
+        if got and type(value) == "number" then raw_page = value end
     end
-    if type(page) ~= "number" then return nil, page_count end
-    return math.max(1, math.min(page_count, math.floor(page))), math.floor(page_count)
+    local page = valid_page_number(raw_page, page_count)
+    if not page then return nil, page_count end
+    return page, page_count
 end
 
 function Reader:_match_chapter_by_title(chapters, target_title)
@@ -283,17 +299,18 @@ function Reader:_epub_measure(session)
             page_called, page = pcall(document.getPageFromXPointer, document, anchor)
         end
         local current_page, page_count = self:_current_page_and_count()
-        local valid_range = range and type(range.start_page) == "number" and type(range.end_page) == "number"
+        local valid_range = range and valid_finite_number(range.start_page) and valid_finite_number(range.end_page)
             and range.start_page >= 1 and range.end_page > range.start_page
-        local valid_page = page_called and type(page) == "number" and page == page
-            and page >= 1 and (not page_count or page <= page_count)
-            and valid_range and page >= range.start_page and page < range.end_page
+            and (not page_count or range.end_page <= page_count + 1)
+        local normalized_page = page_called and valid_page_number(page, page_count) or nil
+        local valid_page = normalized_page ~= nil and valid_range
+            and normalized_page >= range.start_page and normalized_page < range.end_page
         if not valid_page then
             -- Never submit a synthetic or out-of-range ratio when page measurement is invalid;
             -- preserve the last valid saved position instead.
             return nil
         end
-        local ratio = fraction((page - range.start_page) / (range.end_page - range.start_page))
+        local ratio = fraction((normalized_page - range.start_page) / (range.end_page - range.start_page))
         if ratio == nil then return nil end
         session.chapter_id = chapter.chapter_id
         session.chapter_index = chapter.chapter_index
@@ -303,7 +320,7 @@ function Reader:_epub_measure(session)
             local_position = {
                 artifact_sha256 = session.artifact_sha256,
                 xpointer = anchor,
-                page = page,
+                page = normalized_page,
                 page_count = page_count,
             },
         }
@@ -336,13 +353,8 @@ function Reader:_restore_epub(session, restore)
             -- total pagination has not changed (e.g. same font/margin layout).
             local page_safe = session.fixed_layout == true
                 or (page_count ~= nil and local_position.page_count == page_count)
-            if page_safe then
-                local target = math.floor(local_position.page)
-                if page_count then
-                    target = math.max(1, math.min(page_count, target))
-                else
-                    target = math.max(1, target)
-                end
+            local target = page_safe and valid_page_number(local_position.page, page_count) or nil
+            if target then
                 self.ui:handleEvent(self.event:new("GotoPage", target))
                 return true
             end
@@ -376,11 +388,14 @@ function Reader:_restore_epub(session, restore)
             end
         end
         local range = toc_pos and self:_epub_chapter_range(entries, toc_pos) or nil
-        if range and type(range.start_page) == "number" and type(range.end_page) == "number"
-                and range.start_page >= 1 and range.end_page > range.start_page then
+        local current_page, page_count = self:_current_page_and_count()
+        if range and valid_finite_number(range.start_page) and valid_finite_number(range.end_page)
+                and range.start_page >= 1 and range.end_page > range.start_page
+                and (not page_count or range.end_page <= page_count + 1) then
             local span = range.end_page - range.start_page
+            local upper_bound = page_count and math.min(page_count, range.end_page - 1) or (range.end_page - 1)
             local target = range.start_page + math.floor(ratio * span + 0.5)
-            if target >= range.end_page then target = math.max(range.start_page, range.end_page - 1) end
+            target = math.max(range.start_page, math.min(upper_bound, target))
             self.ui:handleEvent(self.event:new("GotoPage", target))
             return true
         end

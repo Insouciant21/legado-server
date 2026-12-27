@@ -211,7 +211,8 @@ export function TextReaderScreen({ openBook, startIndex, onClose, onBookChange, 
       targetTitle || targetChapter.title,
       undefined,
       openBook.bookKind || openBook.details.bookKind,
-    )
+      openBook.localFileSha256,
+    ).catch(() => undefined)
   }
 
   useLayoutEffect(() => {

@@ -3,6 +3,7 @@ package io.legado.server
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
+import java.security.MessageDigest
 
 /**
  * 本地电子书格式定义、魔数校验、体积上限与分发模式规则（唯一事实源）。
@@ -223,10 +224,26 @@ object LocalBookFormats {
     fun isLocalBookFileForId(filename: String, bookId: String): Boolean =
         filename.startsWith("$bookId.") || filename.startsWith("$bookId-")
 
+    fun computeFileSha256(path: Path): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        val buf = ByteArray(64 * 1024)
+        Files.newInputStream(path).use { input ->
+            while (true) {
+                val n = input.read(buf)
+                if (n <= 0) break
+                digest.update(buf, 0, n)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
     /**
      * 在 `local_books` 目录定位原始文件：
-     * 1. 若提供了 `preferredSha256`，优先精确命中内容寻址文件 `<bookId>-<sha256>.<ext>`（不可变，天然防并发替换串读）；
-     * 2. 兼容历史文件 `<bookId>.<ext>`；
+     * 1. 若提供了 `preferredSha256`：
+     *    - 优先精确命中内容寻址文件 `<bookId>-<sha256>.<ext>`；
+     *    - 仅当存在历史无版本文件 `<bookId>.<ext>` 且实际内容 SHA-256 严格一致时才允许命中；
+     *    - 绝不回退到其他 SHA 的版本文件，避免并发替换导致旧版本标识返回新文件字节。
+     * 2. 未提供 `preferredSha256` 时（历史未回填书）：兼容查找 `<bookId>.<ext>` 或同 ID 原件。
      * 3. 严格校验规范化路径归属目录且拒绝符号链接与临时/回滚文件。
      */
     fun findLocalBookFile(
@@ -262,6 +279,28 @@ object LocalBookFormats {
                         safeRegular(path) != null
                 }.findFirst().orElse(null)
             }?.let { return it.toAbsolutePath().normalize() }
+
+            // 仅允许校验通过的历史无版本文件 `<bookId>.<ext>`，严禁回退到其他 `<bookId>-<otherSha>.*`
+            val legacyCandidates = buildList {
+                if (normExt != null) {
+                    add(root.resolve("$bookId.$normExt"))
+                    if (normExt == "txt") add(root.resolve("$bookId.text"))
+                }
+                Files.list(root).use { stream ->
+                    stream.filter { path ->
+                        val name = path.fileName.toString()
+                        name.startsWith("$bookId.") &&
+                            !name.endsWith(".rollback") &&
+                            !name.endsWith(".tmp")
+                    }.forEach { add(it) }
+                }
+            }.distinct()
+            for (candidate in legacyCandidates) {
+                val safe = safeRegular(candidate) ?: continue
+                val actualSha = runCatching { computeFileSha256(safe) }.getOrNull()
+                if (actualSha == normSha) return safe
+            }
+            return null
         }
 
         if (normExt != null) {

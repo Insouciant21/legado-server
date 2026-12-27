@@ -352,6 +352,10 @@ export interface OfflineProgressItem {
   chapterIndex: number
   scrollPosition: number
   updatedAt: number
+  chapterTitle?: string
+  positionMs?: number
+  bookKind?: string
+  expectedLocalFileSha256?: string
 }
 
 export function enqueueOfflineProgress(progress: OfflineProgressItem): void {
@@ -364,6 +368,30 @@ export function enqueueOfflineProgress(progress: OfflineProgressItem): void {
     )
     filtered.push(progress)
     localStorage.setItem(OFFLINE_PROGRESS_QUEUE_KEY, JSON.stringify(filtered))
+  } catch {
+    // ignore
+  }
+}
+
+export function removeOfflineProgress(
+  sourceId: string,
+  bookUrl: string,
+  expectedLocalFileSha256?: string,
+): void {
+  try {
+    const raw = localStorage.getItem(OFFLINE_PROGRESS_QUEUE_KEY)
+    if (!raw) return
+    const queue: OfflineProgressItem[] = JSON.parse(raw)
+    const filtered = queue.filter((item) => {
+      if (item.sourceId !== sourceId || item.bookUrl !== bookUrl) return true
+      if (expectedLocalFileSha256 && item.expectedLocalFileSha256 !== expectedLocalFileSha256) return true
+      return false
+    })
+    if (filtered.length > 0) {
+      localStorage.setItem(OFFLINE_PROGRESS_QUEUE_KEY, JSON.stringify(filtered))
+    } else {
+      localStorage.removeItem(OFFLINE_PROGRESS_QUEUE_KEY)
+    }
   } catch {
     // ignore
   }
@@ -385,8 +413,12 @@ export async function flushOfflineProgress(
       try {
         await sendProgressApi(item)
         flushedCount++
-      } catch {
-        remaining.push(item)
+      } catch (err) {
+        // 409 (如 local_file_version_mismatch) 代表服务端已替换版本，丢弃陈旧队列项避免反复覆盖或死循环
+        const status = (err as { status?: number } | null)?.status
+        if (status !== 409) {
+          remaining.push(item)
+        }
       }
     }
 

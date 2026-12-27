@@ -121,16 +121,26 @@ class CoverCache(
      *
      * key 是**内容哈希**（同一份字节永远同一个 key），已存在同 key 副本时直接复用、不重写。
      */
-    fun saveCoverBytes(bytes: ByteArray, contentType: String = "image/jpeg", book: CoverBookRef? = null): String {
-        // 与 cache() 一致：先按魔数兜底解压（对真实图片是无操作），再落盘。
-        // 这里不重复做网络侧校验；调用方传入的是已确认过的字节。
+    fun saveCoverBytes(bytes: ByteArray, contentType: String = "image/jpeg", book: CoverBookRef? = null): String =
+        saveCoverBytesWithType(bytes, contentType, book).first
+
+    /**
+     * 落盘一份**已有字节**的封面，同时返回 `(cover_key, actual_content_type)`。
+     * `actual_content_type` 由底层字节魔数检测确定，避免调用方传入的错误声明 MIME 污染 `cover_cache`。
+     */
+    fun saveCoverBytesWithType(
+        bytes: ByteArray,
+        contentType: String = "image/jpeg",
+        book: CoverBookRef? = null,
+    ): Pair<String, String> {
         val body = decompressIfNeeded(bytes)
         require(body.size <= MAX_BYTES) { "封面超过 5 MiB 限制" }
         val key = sha256Bytes(body)
+        val actualType = realContentType(body, contentType)
         if (knownRelative(key) == null) {
-            writeCover(key, body, realContentType(body, contentType), book)
+            writeCover(key, body, actualType, book)
         }
-        return key
+        return key to actualType
     }
 
     /**

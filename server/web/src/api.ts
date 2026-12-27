@@ -4,6 +4,7 @@ import {
   saveShelfSnapshot,
   getShelfSnapshot,
   enqueueOfflineProgress,
+  removeOfflineProgress,
   flushOfflineProgress,
 } from './offlineStorage'
 import i18n, { getCurrentLocale } from './i18n'
@@ -1212,8 +1213,29 @@ export const api = {
       signal,
     }),
   progress: (sourceId: string, bookUrl: string, signal?: AbortSignal) => request<ReadingProgress | undefined>(`/api/reading-progress?sourceId=${encodeURIComponent(sourceId)}&bookUrl=${encodeURIComponent(bookUrl)}`, { signal }),
-  saveProgress: async (sourceId: string, bookUrl: string, chapterUrl: string, chapterIndex: number, scrollPosition: number, chapterTitle?: string, positionMs?: number, bookKind?: string) => {
-    const progressItem = { sourceId, bookUrl, chapterUrl, chapterIndex, scrollPosition, positionMs, bookKind, updatedAt: Date.now() }
+  saveProgress: async (
+    sourceId: string,
+    bookUrl: string,
+    chapterUrl: string,
+    chapterIndex: number,
+    scrollPosition: number,
+    chapterTitle?: string,
+    positionMs?: number,
+    bookKind?: string,
+    expectedLocalFileSha256?: string,
+  ) => {
+    const progressItem = {
+      sourceId,
+      bookUrl,
+      chapterUrl,
+      chapterIndex,
+      scrollPosition,
+      chapterTitle,
+      positionMs,
+      bookKind,
+      expectedLocalFileSha256,
+      updatedAt: Date.now(),
+    }
     const queueKey = `${sourceId}\u0000${bookUrl}`
     const previous = progressSaveQueues.get(queueKey) ?? Promise.resolve()
     const operation = previous.catch(() => undefined).then(async () => {
@@ -1221,13 +1243,32 @@ export const api = {
       try {
         // chapterTitle 一并提交，服务端写 bookProgress 进度文件时直接用，免去回查目录缓存；
         // positionMs 只在有声书里带（服务端 `position_ms`，与手机端 durChapterPos 同语义）；
-        // bookKind 用于区分小说/听书/漫画进度文件，避免同名书籍互相覆盖
-        const res = await request<ReadingProgress>('/api/reading-progress', { method: 'PUT', body: JSON.stringify({ sourceId, bookUrl, chapterUrl, chapterIndex, scrollPosition, chapterTitle, positionMs, bookKind }) })
+        // bookKind 用于区分小说/听书/漫画进度文件，避免同名书籍互相覆盖；
+        // expectedLocalFileSha256 用于本地书版本校验，防旧标签页/离线重试覆盖已替换版本进度。
+        const res = await request<ReadingProgress>('/api/reading-progress', {
+          method: 'PUT',
+          body: JSON.stringify({
+            sourceId,
+            bookUrl,
+            chapterUrl,
+            chapterIndex,
+            scrollPosition,
+            chapterTitle,
+            positionMs,
+            bookKind,
+            expectedLocalFileSha256,
+          }),
+        })
+        removeOfflineProgress(sourceId, bookUrl, expectedLocalFileSha256)
         void flushOfflineProgress(async (item) => {
           await request<ReadingProgress>('/api/reading-progress', { method: 'PUT', body: JSON.stringify(item) })
         })
         return res
-      } catch {
+      } catch (err) {
+        if (err instanceof ApiRequestError && err.status === 409) {
+          removeOfflineProgress(sourceId, bookUrl, expectedLocalFileSha256)
+          throw err
+        }
         return { sourceId, bookUrl, chapterUrl, chapterIndex, scrollPosition, positionMs, bookKind, updatedAt: progressItem.updatedAt }
       }
     })
@@ -1377,8 +1418,10 @@ export const api = {
     request<LocalBookImportJobStatus>(`/api/bookshelf/import-local/jobs/${encodeURIComponent(jobId)}`),
   localBookFileUrl: (bookUrl: string, download = false, version?: string): string =>
     `/api/bookshelf/local-file?bookUrl=${encodeURIComponent(bookUrl)}${download ? '&download=1' : ''}${version ? `&v=${encodeURIComponent(version)}` : ''}`,
-  localComicPages: (bookUrl: string): Promise<LocalComicPagesResponse> =>
-    request<LocalComicPagesResponse>(`/api/bookshelf/local-comic/pages?bookUrl=${encodeURIComponent(bookUrl)}`),
+  localComicPages: (bookUrl: string, version?: string): Promise<LocalComicPagesResponse> =>
+    request<LocalComicPagesResponse>(
+      `/api/bookshelf/local-comic/pages?bookUrl=${encodeURIComponent(bookUrl)}${version ? `&v=${encodeURIComponent(version)}` : ''}`,
+    ),
   bookGroups: () => request<BookGroup[]>('/api/bookshelf/groups'),
   createBookGroup: (name: string) => request<BookGroup>('/api/bookshelf/groups', { method: 'POST', body: JSON.stringify({ name }) }),
   renameBookGroup: (oldName: string, newName: string) => request<BookGroup>('/api/bookshelf/groups/rename', { method: 'PUT', body: JSON.stringify({ oldName, newName }) }),

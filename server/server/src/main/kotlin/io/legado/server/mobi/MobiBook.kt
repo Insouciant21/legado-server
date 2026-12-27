@@ -526,7 +526,7 @@ abstract class MobiBook(
 
     companion object {
         const val MAX_MOBI_TOTAL_TEXT_BYTES: Long = 64L * 1024 * 1024
-        const val MAX_MOBI_SECTION_BYTES: Int = 16 * 1024 * 1024
+        const val MAX_MOBI_SECTION_BYTES: Int = MAX_MOBI_TOTAL_TEXT_BYTES.toInt()
         private val emptyByteArrayInputStream = ByteArrayInputStream(ByteArray(0))
     }
 

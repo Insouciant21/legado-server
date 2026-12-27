@@ -612,6 +612,8 @@ data class SourceLoginStateRecord(
      * 非 audio 的书一律为 `null`。
      */
     val positionMs: Long? = null,
+    /** 可选：本地书写入进度时声明当前阅读的原文件 SHA-256，防止旧标签页或离线重试覆盖新替换版本进度。 */
+    val expectedLocalFileSha256: String? = null,
     /**
      * 书籍类别（`novel` / `audio` / `comic` / `local` 等）。
      * 区分 WebDAV 进度镜像文件：小说无后缀，有声带 `_audio`，漫画带 `_comic`，互不覆盖。

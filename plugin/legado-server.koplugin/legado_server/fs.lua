@@ -61,6 +61,20 @@ function FS:exists(path)
     return self.lfs.attributes(path, "mode") == "file"
 end
 
+function FS:list(path)
+    if self.lfs.attributes(path, "mode") ~= "directory" then return {} end
+    local names = {}
+    local ok = pcall(function()
+        for entry in self.lfs.dir(path) do
+            if entry ~= "." and entry ~= ".." then
+                names[#names + 1] = entry
+            end
+        end
+    end)
+    if not ok then return nil end
+    return names
+end
+
 function FS:size(path)
     return self.lfs.attributes(path, "size")
 end

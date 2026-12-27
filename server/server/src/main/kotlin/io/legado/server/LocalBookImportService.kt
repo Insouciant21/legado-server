@@ -2,6 +2,7 @@ package io.legado.server
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -47,6 +48,7 @@ class LocalBookImportService(
     private val scope = CoroutineScope(supervisor + Dispatchers.IO)
     private val jobs = ConcurrentHashMap<String, JobEntry>()
     private val runningJobs = ConcurrentHashMap<String, Job>()
+    private val activeStagedFiles = ConcurrentHashMap.newKeySet<Path>()
     private val activeJobCount = AtomicInteger(0)
     private val localLock = ReentrantLock(true)
     private val started = AtomicBoolean(false)
@@ -64,9 +66,14 @@ class LocalBookImportService(
         val sizeBytes: Long,
         val sha256: String,
         val headerBytes: ByteArray,
+        private val onCleanup: (() -> Unit)? = null,
     ) {
         fun cleanup() {
-            runCatching { Files.deleteIfExists(tempFile) }
+            try {
+                runCatching { Files.deleteIfExists(tempFile) }
+            } finally {
+                onCleanup?.invoke()
+            }
         }
     }
 
@@ -94,17 +101,20 @@ class LocalBookImportService(
         }
     }
 
-    /** 启动后台维护：基于 DB 清理孤儿暂存文件并异步回填历史本地书元数据（锁外算哈希）。 */
+    /**
+     * 启动维护：先同步清理上次异常退出遗留的 `.staging` 与孤儿文件（在接收任何 HTTP 上传前完成，消除启动竞态），
+     * 再后台异步回填历史本地书元数据（锁外算哈希）。
+     */
     fun start() {
         if (!started.compareAndSet(false, true)) return
+        runCatching { cleanupStagingAndOrphans() }
         scope.launch {
-            runCatching { cleanupStagingAndOrphans() }
             delay(3_000L)
             runCatching { backfillLegacyLocalMetadata() }
         }
     }
 
-    /** 优雅关闭：停止接收新任务，取消并等待在飞任务收尾，最后在锁内清理 `.staging/`。 */
+    /** 优雅关闭：停止接收新任务，取消并等待在飞任务收尾，仅清理无归属的 `.staging/` 孤儿文件。 */
     fun stop() {
         stopping.set(true)
         runningJobs.values.forEach { it.cancel() }
@@ -115,18 +125,19 @@ class LocalBookImportService(
         }
         scope.cancel()
         runCatching {
-            withLocalLock { cleanupStagingDir() }
+            withLocalLock { cleanupUnownedStagingFiles() }
         }
     }
 
-    private fun cleanupStagingDir() {
+    private fun cleanupUnownedStagingFiles() {
         val stagingDir = localBooksDirectory.resolve(".staging")
         if (!Files.isDirectory(stagingDir, LinkOption.NOFOLLOW_LINKS)) return
         runCatching {
             Files.list(stagingDir).use { stream ->
                 stream.forEach { file ->
-                    if (Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
-                        runCatching { Files.deleteIfExists(file) }
+                    val normalized = file.toAbsolutePath().normalize()
+                    if (normalized !in activeStagedFiles && Files.isRegularFile(normalized, LinkOption.NOFOLLOW_LINKS)) {
+                        runCatching { Files.deleteIfExists(normalized) }
                     }
                 }
             }
@@ -135,7 +146,7 @@ class LocalBookImportService(
 
     private fun cleanupStagingAndOrphans() {
         withLocalLock {
-            cleanupStagingDir()
+            cleanupUnownedStagingFiles()
             val root = localBooksDirectory.toAbsolutePath().normalize()
             if (!Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) return@withLocalLock
             val liveLocalBooks = database.listBookshelf()
@@ -233,6 +244,8 @@ class LocalBookImportService(
         val stagingDir = localBooksDirectory.resolve(".staging")
         Files.createDirectories(stagingDir)
         val tempFile = Files.createTempFile(stagingDir, "upload-", ".$ext.tmp")
+        val normalizedTemp = tempFile.toAbsolutePath().normalize()
+        activeStagedFiles.add(normalizedTemp)
         onTempFileCreated?.invoke(tempFile)
         return try {
             val digest = MessageDigest.getInstance("SHA-256")
@@ -266,6 +279,7 @@ class LocalBookImportService(
 
             if (totalBytes == 0L) {
                 Files.deleteIfExists(tempFile)
+                activeStagedFiles.remove(normalizedTemp)
                 return StageResult.Failed(
                     LocalBookImportItem(
                         filename = basename,
@@ -282,6 +296,7 @@ class LocalBookImportService(
             val magicError = LocalBookFormats.validateMagicBytes(ext, actualHeader, totalBytes)
             if (magicError != null) {
                 Files.deleteIfExists(tempFile)
+                activeStagedFiles.remove(normalizedTemp)
                 return StageResult.Failed(
                     LocalBookImportItem(
                         filename = basename,
@@ -303,10 +318,12 @@ class LocalBookImportService(
                     sizeBytes = totalBytes,
                     sha256 = sha256,
                     headerBytes = actualHeader,
+                    onCleanup = { activeStagedFiles.remove(normalizedTemp) },
                 ),
             )
         } catch (error: Exception) {
             runCatching { Files.deleteIfExists(tempFile) }
+            activeStagedFiles.remove(normalizedTemp)
             StageResult.Failed(
                 LocalBookImportItem(
                     filename = basename,
@@ -316,6 +333,10 @@ class LocalBookImportService(
                     error = error.message ?: "上传接收失败",
                 ),
             )
+        } catch (t: Throwable) {
+            runCatching { Files.deleteIfExists(tempFile) }
+            activeStagedFiles.remove(normalizedTemp)
+            throw t
         }
     }
 
@@ -353,12 +374,15 @@ class LocalBookImportService(
         duplicateAction: String = LocalBookFormats.DUPLICATE_SKIP,
         replaceBookUrl: String? = null,
         isSingleFileBatch: Boolean = true,
+        checkCancelled: () -> Unit = {},
     ): LocalBookImportItem {
         val action = LocalBookFormats.normalizeDuplicateAction(duplicateAction)
         val deliveryMode = LocalBookFormats.resolveDeliveryMode(staged.ext, requestedDeliveryMode)
         val cleanReplaceUrl = replaceBookUrl?.trim()?.takeIf { it.isNotEmpty() }
 
         return try {
+            checkCancelled()
+            if (stopping.get()) throw CancellationException("服务正在关闭")
             if (cleanReplaceUrl != null) {
                 if (action != LocalBookFormats.DUPLICATE_REPLACE) {
                     return failedItem(staged, deliveryMode, "指定替换目标时必须使用 duplicateAction=replace")
@@ -379,8 +403,12 @@ class LocalBookImportService(
             }
 
             val parsed = LocalBookParser.parseFile(staged.originalFilename, staged.tempFile)
+            checkCancelled()
+            if (stopping.get()) throw CancellationException("服务正在关闭")
 
             withLocalLock {
+                checkCancelled()
+                if (stopping.get()) throw CancellationException("服务正在关闭")
                 val replaceTarget: BookshelfItem? = when {
                     cleanReplaceUrl != null -> {
                         database.getBookshelf(LocalBookParser.LOC_BOOK_SOURCE_ID, cleanReplaceUrl)
@@ -404,17 +432,21 @@ class LocalBookImportService(
                 // 先以纯内容哈希暂存封面（book=null，不覆盖/破坏旧封面路径），返回实际 key 与真实 MIME
                 val savedCover = saveCoverByContentHash(parsed)
 
-                // 内容寻址目标路径：<bookId>-<sha256>.<ext>，不覆盖旧版本文件
+                // 内容寻址目标路径：<bookId>-<sha256>.<ext>，不覆盖旧版本文件；
+                // 若同 SHA 目标已存在但长度或哈希异常（磁盘截断/损坏），使用本次已校验的暂存文件原子修复。
                 Files.createDirectories(localBooksDirectory)
                 val targetName = LocalBookFormats.localBookFilename(bookId, staged.ext, staged.sha256)
                 val targetPath = localBooksDirectory.resolve(targetName)
                 val existedBefore = Files.isRegularFile(targetPath, LinkOption.NOFOLLOW_LINKS)
+                val existingValid = existedBefore && runCatching {
+                    Files.size(targetPath) == staged.sizeBytes && computeFileSha256(targetPath) == staged.sha256
+                }.getOrDefault(false)
                 var createdNewTarget = false
 
                 try {
-                    if (!existedBefore) {
+                    if (!existingValid) {
                         moveAtomicallyOrReplace(staged.tempFile, targetPath)
-                        createdNewTarget = true
+                        createdNewTarget = !existedBefore
                     }
 
                     val item = database.importLocalBook(
@@ -480,6 +512,8 @@ class LocalBookImportService(
                     throw commitError
                 }
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (error: Exception) {
             failedItem(staged, deliveryMode, error.message ?: "解析失败")
         } finally {
@@ -487,7 +521,7 @@ class LocalBookImportService(
         }
     }
 
-    /** 以内容哈希保存封面（不传 CoverBookRef 以免提交前覆盖旧书封面文件），返回 `(key, actualContentType)`。 */
+    /** 以内容哈希保存封面（不传 CoverBookRef 以免提交前覆盖旧书封面文件），返回 `(key, actualDetectedMime)`。 */
     private fun saveCoverByContentHash(parsed: ParsedBook): Pair<String, String>? {
         val rawBytes = parsed.coverBytes?.takeIf { it.isNotEmpty() }
         if (rawBytes != null) {
@@ -495,14 +529,14 @@ class LocalBookImportService(
                 ?: LocalBookExtendedParsers.detectImageMime(rawBytes)
                 ?: "image/jpeg"
             val saved = runCatching {
-                coverCache.saveCoverBytes(rawBytes, mime, book = null)
+                coverCache.saveCoverBytesWithType(rawBytes, mime, book = null)
             }.getOrNull()
-            if (saved != null) return saved to mime
+            if (saved != null) return saved
         }
         val fallbackSvg = LocalBookParser.generateSvgCover(parsed.title, parsed.author)
             .toByteArray(StandardCharsets.UTF_8)
         return runCatching {
-            coverCache.saveCoverBytes(fallbackSvg, "image/svg+xml", book = null) to "image/svg+xml"
+            coverCache.saveCoverBytesWithType(fallbackSvg, "image/svg+xml", book = null)
         }.getOrNull()
     }
 
@@ -587,7 +621,8 @@ class LocalBookImportService(
         jobs[jobId] = entry
 
         val isSingleFile = stagedItems.size == 1
-        val job = scope.launch {
+        // 延迟启动：先登记 runningJobs 与完成钩子再 start()，消除快速完成或启动前取消时的竞态与许可泄漏
+        val job = scope.launch(start = CoroutineStart.LAZY) {
             val results = mutableListOf<LocalBookImportItem>()
             var imported = 0
             var duplicated = 0
@@ -606,6 +641,7 @@ class LocalBookImportService(
                             duplicateAction = duplicateAction,
                             replaceBookUrl = replaceBookUrl,
                             isSingleFileBatch = isSingleFile,
+                            checkCancelled = { ensureActive() },
                         )
                     }
                     results.add(item)
@@ -639,21 +675,25 @@ class LocalBookImportService(
                     results = results.toList(),
                 )
             } catch (error: CancellationException) {
-                stagedItems.forEach { if (it is StageResult.Ok) it.staged.cleanup() }
                 entry.status = entry.status.copy(state = "failed", error = "任务已取消")
                 throw error
             } catch (error: Exception) {
-                stagedItems.forEach { if (it is StageResult.Ok) it.staged.cleanup() }
                 entry.status = entry.status.copy(
                     state = "failed",
                     error = error.message ?: "后台导入任务异常",
                 )
-            } finally {
-                runningJobs.remove(jobId)
-                activeJobCount.decrementAndGet()
             }
         }
         runningJobs[jobId] = job
+        job.invokeOnCompletion { cause ->
+            if (cause is CancellationException && entry.status.state != "completed" && entry.status.state != "failed") {
+                entry.status = entry.status.copy(state = "failed", error = "任务已取消")
+            }
+            stagedItems.forEach { if (it is StageResult.Ok) it.staged.cleanup() }
+            runningJobs.remove(jobId, job)
+            activeJobCount.decrementAndGet()
+        }
+        job.start()
         return initial
     }
 
@@ -684,18 +724,7 @@ class LocalBookImportService(
 
         private val VERSIONED_FILENAME_REGEX = Regex("^([A-Za-z0-9_-]{1,64})-([0-9a-f]{64})\\.[a-z0-9]{1,8}$")
 
-        fun computeFileSha256(path: Path): String {
-            val digest = MessageDigest.getInstance("SHA-256")
-            val buf = ByteArray(64 * 1024)
-            Files.newInputStream(path).use { input ->
-                while (true) {
-                    val n = input.read(buf)
-                    if (n <= 0) break
-                    digest.update(buf, 0, n)
-                }
-            }
-            return digest.digest().joinToString("") { "%02x".format(it) }
-        }
+        fun computeFileSha256(path: Path): String = LocalBookFormats.computeFileSha256(path)
 
         fun summarize(results: List<LocalBookImportItem>): LocalBookImportResponse {
             val imported = results.count { it.status == "imported" }

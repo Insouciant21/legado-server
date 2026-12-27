@@ -149,9 +149,21 @@ object LocalBookExtendedParsers {
         }
 
         if (flatToc.isNotEmpty()) {
-            if (book.sectionIdMap[0] == null) {
-                book.sections.firstOrNull()?.let { firstSection ->
-                    val html = runCatching { book.getSectionText(firstSection) }.getOrNull().orEmpty()
+            // 解析所有有效 filepos 偏移，按真实字节区间 [startOffset, endOffset) 切分章节，
+            // 避免同一 section 内多个 NCX 章节重复读取整节，并传播所有读取/越界错误而非静默吞错。
+            val totalBytes = book.totalTextBytes.toInt()
+            data class Kf6TocSpan(val label: String, val startOffset: Int, val isVolume: Boolean)
+            val resolvedEntries = flatToc.mapNotNull { entry ->
+                val offset = book.parseFilepos(entry.href) ?: return@mapNotNull null
+                if (offset > totalBytes) {
+                    error("KF6 目录偏移超出正文长度: $offset > $totalBytes")
+                }
+                Kf6TocSpan(entry.label, offset, entry.isVolume)
+            }
+            if (resolvedEntries.isNotEmpty()) {
+                val firstOffset = resolvedEntries.minOf { it.startOffset }
+                if (firstOffset > 0) {
+                    val html = book.getTextByFileposRange(0, firstOffset)
                     val doc = Jsoup.parse(html)
                     val text = LocalBookParser.htmlToText(doc)
                     if (text.isNotBlank()) {
@@ -159,34 +171,34 @@ object LocalBookExtendedParsers {
                         appendChapter(title, text)
                     }
                 }
-            }
-            for (i in flatToc.indices) {
-                val entry = flatToc[i]
-                val nextHref = flatToc.getOrNull(i + 1)?.href
-                if (entry.isVolume && entry.href == nextHref) continue
-                val startSection = runCatching { book.getSectionByHref(entry.href) }.getOrNull() ?: continue
-                val sb = StringBuilder()
-                var section = startSection
-                sb.append(runCatching { book.getSectionText(section) }.getOrDefault(""))
-                var guard = 0
-                while (guard++ < 10_000) {
-                    section = section.next ?: break
-                    if (nextHref != null && section.href == nextHref) break
-                    if (book.sectionIdMap[section.index] != null) break
-                    sb.append(runCatching { book.getSectionText(section) }.getOrDefault(""))
-                }
-                val doc = Jsoup.parse(sb.toString())
-                doc.select("title, [style*=display:none]").remove()
-                val text = LocalBookParser.htmlToText(doc)
-                if (text.isNotBlank()) {
-                    appendChapter(entry.label, text)
+                val sortedUniqueOffsets = resolvedEntries.map { it.startOffset }.distinct().sorted()
+                val seenSpans = hashSetOf<Pair<Int, Int>>()
+                for (i in resolvedEntries.indices) {
+                    val entry = resolvedEntries[i]
+                    val nextEntryOffset = resolvedEntries.getOrNull(i + 1)?.startOffset
+                    if (entry.isVolume && nextEntryOffset == entry.startOffset) continue
+                    val nextStrictOffset = sortedUniqueOffsets.firstOrNull { it > entry.startOffset } ?: totalBytes
+                    val endOffset = if (nextEntryOffset != null && nextEntryOffset > entry.startOffset) {
+                        minOf(nextEntryOffset, nextStrictOffset)
+                    } else {
+                        nextStrictOffset
+                    }
+                    if (endOffset <= entry.startOffset) continue
+                    if (!seenSpans.add(entry.startOffset to endOffset)) continue
+                    val html = book.getTextByFileposRange(entry.startOffset, endOffset)
+                    val doc = Jsoup.parse(html)
+                    doc.select("title, [style*=display:none]").remove()
+                    val text = LocalBookParser.htmlToText(doc)
+                    if (text.isNotBlank()) {
+                        appendChapter(entry.label, text)
+                    }
                 }
             }
         }
 
         if (chapters.isEmpty()) {
             book.sections.forEachIndexed { idx, section ->
-                val html = runCatching { book.getSectionText(section) }.getOrNull().orEmpty()
+                val html = book.getSectionText(section)
                 val doc = Jsoup.parse(html)
                 val title = doc.select("h1, h2, title").firstOrNull()?.text()?.trim()?.take(40)?.ifBlank { null }
                     ?: "第 ${idx + 1} 章"
@@ -215,7 +227,7 @@ object LocalBookExtendedParsers {
         if (flatToc.isNotEmpty()) {
             if (book.sectionIdMap[0] == null) {
                 book.sections.firstOrNull { it.href.isNotEmpty() }?.let { firstSection ->
-                    val html = runCatching { book.getSectionText(firstSection) }.getOrNull().orEmpty()
+                    val html = book.getSectionText(firstSection)
                     val doc = Jsoup.parse(html)
                     val text = LocalBookParser.htmlToText(doc)
                     if (text.isNotBlank()) {
@@ -228,10 +240,10 @@ object LocalBookExtendedParsers {
                 val entry = flatToc[i]
                 val nextHref = flatToc.getOrNull(i + 1)?.href
                 if (entry.isVolume && entry.href == nextHref) continue
-                var section = runCatching { book.getSectionByHref(entry.href) }.getOrNull() ?: continue
-                val nextPos = nextHref?.let { runCatching { book.parsePosURI(it) }.getOrNull() }
+                var section = book.getSectionByHref(entry.href) ?: continue
+                val nextPos = nextHref?.let { book.parsePosURI(it) }
                 val sb = StringBuilder()
-                sb.append(runCatching { book.getTextByHref(entry.href, nextHref) }.getOrDefault(""))
+                sb.append(book.getTextByHref(entry.href, nextHref))
                 var guard = 0
                 while (guard++ < 10_000) {
                     if (nextPos != null && section.frags.any { it.index == nextPos.fid }) break
@@ -239,7 +251,7 @@ object LocalBookExtendedParsers {
                     if (!section.linear) continue
                     if (nextHref != null && section.href == nextHref) break
                     if (book.sectionIdMap[section.index] != null) break
-                    sb.append(runCatching { book.getSectionText(section) }.getOrDefault(""))
+                    sb.append(book.getSectionText(section))
                 }
                 val doc = Jsoup.parse(sb.toString())
                 doc.select("title, [style*=display:none]").remove()
@@ -254,7 +266,7 @@ object LocalBookExtendedParsers {
             var idx = 1
             for (section in book.sections) {
                 if (!section.linear) continue
-                val html = runCatching { book.getSectionText(section) }.getOrNull().orEmpty()
+                val html = book.getSectionText(section)
                 val doc = Jsoup.parse(html)
                 val title = doc.select("h1, h2, title").firstOrNull()?.text()?.trim()?.take(40)?.ifBlank { null }
                     ?: "第 $idx 章"
@@ -291,7 +303,14 @@ object LocalBookExtendedParsers {
         var chapterOffsets = IntArray(0)
         val chapterTitles = mutableListOf<String>()
         val fullStream = BoundedByteArrayOutputStream(MAX_UMD_EXPANDED_BYTES, "UMD 解压正文")
-        var lastDataKind = 0
+        // 严格对齐工作区 Android `UmdReader.java` 状态机：
+        // - `0x000A` (CONTENT ID) 与 `0x00F1` (LICENCE KEY) 恢复前一个段类型 `prevSegType` 并继续解析；
+        // - 仅 `0x000C` (12) 表示文件结束；
+        // - `0x0084` (132) 的 `$` 附加块通过 `checkId == additionalCheckNumber` 区分章节标题表与 zlib 压缩正文块。
+        var segType = -1
+        var prevSegType = -1
+        var additionalCheckNumber = 0
+        var sawEndMarker = false
 
         fun readUtf16Le(start: Int, len: Int): String {
             if (len <= 0 || start < 0 || start + len > bytes.size) return ""
@@ -303,14 +322,14 @@ object LocalBookExtendedParsers {
             when (marker) {
                 0x23 -> { // '#'
                     require(buf.remaining() >= 4) { "UMD 块头被截断" }
-                    val type = buf.short.toInt() and 0xFFFF
+                    val rawSegType = buf.short.toInt() and 0xFFFF
                     buf.get() // flags
                     val totalLen = buf.get().toInt() and 0xFF
                     require(totalLen >= 5) { "UMD 块长度非法: $totalLen" }
                     val payloadLen = totalLen - 5
                     require(buf.remaining() >= payloadLen) { "UMD 块载荷被截断" }
                     val payloadStart = buf.position()
-                    when (type) {
+                    when (rawSegType) {
                         0x0001 -> {
                             // UMD header: byte umdType (1 = text, 2 = comic)
                             if (payloadLen >= 1 && (bytes[payloadStart].toInt() and 0xFF) != 1) {
@@ -321,69 +340,77 @@ object LocalBookExtendedParsers {
                         0x0003 -> author = readUtf16Le(payloadStart, payloadLen).ifBlank { author }
                         0x0007 -> bookType = readUtf16Le(payloadStart, payloadLen).ifBlank { bookType }
                         0x000B -> if (payloadLen >= 4) contentLength = buf.getInt(payloadStart)
-                        0x0081 -> lastDataKind = 0x81 // chapter offsets follow in '$'
-                        0x0082 -> lastDataKind = 0x82 // cover image follows in '$'
-                        0x0083 -> lastDataKind = 0x83 // chapter offsets (alt)
-                        0x0084 -> lastDataKind = 0x84 // chapter titles follow in '$'
-                        0x000A, 0x000C -> {
+                        0x000C -> {
+                            sawEndMarker = true
                             buf.position(payloadStart + payloadLen)
                             break
                         }
+                        0x0081, 0x0083, 0x0084 -> {
+                            if (payloadLen >= 4) additionalCheckNumber = buf.getInt(payloadStart)
+                        }
+                        0x0082 -> {
+                            // 1 byte format + 4 bytes additionalCheckNumber
+                            if (payloadLen >= 5) additionalCheckNumber = buf.getInt(payloadStart + 1)
+                        }
+                        // 0x000A (CONTENT ID) / 0x00F1 (LICENCE KEY) 及其他元数据块均继续解析
                     }
                     buf.position(payloadStart + payloadLen)
+                    segType = if (rawSegType == 0x000A || rawSegType == 0x00F1) prevSegType else rawSegType
+                    prevSegType = segType
                 }
                 0x24 -> { // '$'
                     require(buf.remaining() >= 8) { "UMD 数据块头被截断" }
-                    buf.int // checkId
+                    val checkId = buf.int
                     val totalLen = buf.int
                     require(totalLen >= 9) { "UMD 数据块长度非法: $totalLen" }
                     val dataLen = totalLen - 9
                     require(buf.remaining() >= dataLen) { "UMD 数据块被截断" }
                     val dataStart = buf.position()
                     if (dataLen > 0) {
-                        when (lastDataKind) {
-                            0x83 -> {
+                        when (segType) {
+                            0x0083 -> {
                                 val count = dataLen / 4
                                 val offs = IntArray(count)
                                 for (i in 0 until count) {
                                     offs[i] = buf.getInt(dataStart + i * 4)
                                 }
                                 chapterOffsets = offs
-                                lastDataKind = 0
                             }
-                            0x84 -> {
-                                var p = dataStart
-                                val end = dataStart + dataLen
-                                while (p < end) {
-                                    val strLen = bytes[p].toInt() and 0xFF
-                                    p += 1
-                                    require(p + strLen <= end) { "UMD 章节标题表被截断" }
-                                    chapterTitles.add(readUtf16Le(p, strLen).ifBlank { "第 ${chapterTitles.size + 1} 章" })
-                                    p += strLen
+                            0x0084 -> {
+                                if (checkId == additionalCheckNumber) {
+                                    var p = dataStart
+                                    val end = dataStart + dataLen
+                                    while (p < end) {
+                                        val strLen = bytes[p].toInt() and 0xFF
+                                        p += 1
+                                        require(p + strLen <= end) { "UMD 章节标题表被截断" }
+                                        chapterTitles.add(readUtf16Le(p, strLen).ifBlank { "第 ${chapterTitles.size + 1} 章" })
+                                        p += strLen
+                                    }
+                                } else {
+                                    // Zlib compressed UTF-16LE text chunk: 直接写入有界累计流，超限或损坏立即报错
+                                    inflateZlibInto(bytes, dataStart, dataLen, fullStream)
                                 }
-                                lastDataKind = 0
                             }
-                            0x82 -> {
+                            0x0082 -> {
                                 coverBytes = bytes.copyOfRange(dataStart, dataStart + dataLen)
-                                lastDataKind = 0
                             }
-                            0x81 -> {
-                                // End/index marker block, skip
-                                lastDataKind = 0
+                            0x0081, 0x000E, 0x000F -> {
+                                // Index/end/image block, skip
                             }
                             else -> {
-                                // Zlib compressed UTF-16LE text chunk: 直接写入有界累计流，超限或损坏立即报错
-                                inflateZlibInto(bytes, dataStart, dataLen, fullStream)
+                                // 兼容无 0x84 前置块的非标准 UMD 压缩正文段（如存在）
+                                if (segType == -1) {
+                                    inflateZlibInto(bytes, dataStart, dataLen, fullStream)
+                                }
                             }
                         }
-                    } else {
-                        lastDataKind = 0
                     }
                     buf.position(dataStart + dataLen)
                 }
                 else -> {
-                    // Unexpected padding/trailing bytes
-                    break
+                    if (sawEndMarker) break
+                    error("UMD 文件结构损坏或意外截断（未知块标记 0x${marker.toString(16)}）")
                 }
             }
         }
@@ -566,6 +593,7 @@ object LocalBookExtendedParsers {
         var plainLeafCount = 0
         var objStmLeafCount = 0
         var unreadableObjStmCount = 0
+        var objStmTruncated = false
         var sawEncrypt = false
         var lastCountedGlobalEnd = -1L
 
@@ -593,13 +621,18 @@ object LocalBookExtendedParsers {
                     if (count in 1..100_000 && count > maxPagesCount) maxPagesCount = count
                 }
 
-                // 2. 记录 /ObjStm 全局偏移，随后按通道定向解压（最多检查 256 个流）
-                if (objStmOffsets.size < 256 && chunk.contains("/ObjStm")) {
+                // 2. 记录 /ObjStm 全局偏移，超过上限时标记截断状态（宁可返回未知页数，绝不误报局部子树页数）
+                if (chunk.contains("/ObjStm")) {
                     var idx = chunk.indexOf("/ObjStm")
-                    while (idx >= 0 && objStmOffsets.size < 256) {
+                    while (idx >= 0) {
                         val globalPos = chunkGlobalStart + idx.toLong()
                         if (objStmOffsets.isEmpty() || globalPos > objStmOffsets.last()) {
-                            objStmOffsets.add(globalPos)
+                            if (objStmOffsets.size < 256) {
+                                objStmOffsets.add(globalPos)
+                            } else {
+                                objStmTruncated = true
+                                break
+                            }
                         }
                         idx = chunk.indexOf("/ObjStm", idx + 7)
                     }
@@ -666,12 +699,12 @@ object LocalBookExtendedParsers {
         }
 
         val totalLeaves = plainLeafCount + objStmLeafCount
-        // 如果存在未能解压的 /ObjStm（例如加密或非 FlateDecode），且没拿到可靠的整树最大 /Count，则宁可报告页数未知
-        if (maxPagesCount > 0) {
-            if (unreadableObjStmCount > 0 && sawEncrypt) return null
-            return maxPagesCount
+        // 只要文档加密、存在未能解压的对象流或对象流数量超过扫描上限，就无法确认根页面树总页数，
+        // 统一返回 null（页数未知），避免把局部子树计数当成全书总页数。
+        if (sawEncrypt || unreadableObjStmCount > 0 || objStmTruncated) {
+            return null
         }
-        if (unreadableObjStmCount > 0 || sawEncrypt) return null
+        if (maxPagesCount > 0) return maxPagesCount
         return totalLeaves.takeIf { it > 0 }
     }
 

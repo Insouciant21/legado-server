@@ -432,7 +432,7 @@ fun Database.replaceLocalBookCache(
                     local_file_ext = coalesce(?, local_file_ext),
                     local_file_size = coalesce(?, local_file_size),
                     local_delivery_mode = coalesce(local_delivery_mode, ?),
-                    local_page_count = coalesce(?, local_page_count)
+                    local_page_count = ?
                 where source_id = ? and book_url = ?
             """.trimIndent()).use { stmt ->
                 stmt.setInt(1, count)

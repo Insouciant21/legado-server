@@ -27,7 +27,19 @@ import javax.crypto.spec.PBEKeySpec
 import kotlin.concurrent.withLock
 
 
+class LocalFileVersionMismatchException(message: String) : IllegalStateException(message)
+
 fun Database.saveProgress(progress: ReadingProgress): ReadingProgress = write { db ->
+    val expectedSha = progress.expectedLocalFileSha256?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+    if (expectedSha != null && BookKind.isLocalRef(progress.sourceId, progress.bookUrl)) {
+        val currentSha = db.prepareStatement("select local_file_sha256 from book_shelf where source_id=? and book_url=?").use {
+            it.setString(1, progress.sourceId); it.setString(2, progress.bookUrl)
+            it.executeQuery().use { rs -> if (rs.next()) rs.getString(1)?.trim()?.lowercase() else null }
+        }
+        if (currentSha == null || currentSha != expectedSha) {
+            throw LocalFileVersionMismatchException("本地书籍版本已更新或不存在，忽略旧版本进度写入")
+        }
+    }
     val now = System.currentTimeMillis()
     val positionStarted = progress.positionStarted || progress.scrollPosition > 0.0 || (progress.positionMs ?: 0L) > 0L
     // `position_ms` 用 `coalesce(excluded, ...)` 而不是直接覆盖：
@@ -806,7 +818,11 @@ fun Database.updateBookGroup(sourceId: String, bookUrl: String, groupName: Strin
     getBookshelf(db, sourceId, bookUrl)
 }
 
-fun Database.batchBookshelfOperation(request: BookshelfBatchRequest, onRemoveCover: (String) -> Unit = {}): Int = write { db ->
+fun Database.batchBookshelfOperation(
+    request: BookshelfBatchRequest,
+    deletedLocalBookIds: MutableList<String>? = null,
+    onRemoveCover: (String) -> Unit = {},
+): Int = write { db ->
     if (request.items.isEmpty()) return@write 0
     db.autoCommit = false
     try {
@@ -843,7 +859,10 @@ fun Database.batchBookshelfOperation(request: BookshelfBatchRequest, onRemoveCov
                         it.setString(1, item.sourceId); it.setString(2, item.bookUrl)
                         it.executeQuery().use { rs -> if (rs.next()) rs.getString(1) else null }
                     }
-                    db.prepareStatement("delete from book_shelf where source_id=? and book_url=?").use { it.setString(1, item.sourceId); it.setString(2, item.bookUrl); it.executeUpdate() }
+                    val removedRows = db.prepareStatement("delete from book_shelf where source_id=? and book_url=?").use {
+                        it.setString(1, item.sourceId); it.setString(2, item.bookUrl); it.executeUpdate()
+                    }
+                    if (removedRows <= 0) continue
                     db.prepareStatement("delete from reading_progress where source_id=? and book_url=?").use { it.setString(1, item.sourceId); it.setString(2, item.bookUrl); it.executeUpdate() }
                     db.prepareStatement("delete from book_content_cache where source_id=? and book_url=?").use { it.setString(1, item.sourceId); it.setString(2, item.bookUrl); it.executeUpdate() }
                     db.prepareStatement("delete from book_cache_status where source_id=? and book_url=?").use { it.setString(1, item.sourceId); it.setString(2, item.bookUrl); it.executeUpdate() }
@@ -852,7 +871,17 @@ fun Database.batchBookshelfOperation(request: BookshelfBatchRequest, onRemoveCov
                         db.prepareStatement("delete from cover_cache where cache_key=?").use { it.setString(1, value); it.executeUpdate() }
                         orphanCovers.add(value)
                     }
-                    affected++
+                    if (item.sourceId == LocalBookParser.LOC_BOOK_SOURCE_ID) {
+                        val stillReferenced = db.prepareStatement("select 1 from book_shelf where source_id=? and book_url=?").use {
+                            it.setString(1, LocalBookParser.LOC_BOOK_SOURCE_ID)
+                            it.setString(2, item.bookUrl)
+                            it.executeQuery().next()
+                        }
+                        if (!stillReferenced) {
+                            LocalBookFormats.extractBookId(item.bookUrl)?.let { deletedLocalBookIds?.add(it) }
+                        }
+                    }
+                    affected += removedRows
                 }
                 orphanCovers.forEach(onRemoveCover)
             }

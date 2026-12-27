@@ -89,6 +89,7 @@ export function LocalPdfViewer({ openBook, onClose, onBookChange }: Props) {
       pending.chapterTitle,
       undefined,
       pending.bookKind,
+      pending.localFileSha256,
     ).then(saved => {
       if (
         mountedRef.current &&
