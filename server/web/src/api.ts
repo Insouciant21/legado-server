@@ -14,8 +14,10 @@ import {
   trackBookRegistration,
   trackBookSave,
   getOfflineProgressById,
+  ensureExitRecordStamp,
   isOfflineProgressSupersededByConfirmed,
   isItemSupersededByInMemoryEntry,
+  isInMemoryEntrySupersededByPersistedSlot,
   nextProgressClientStamp,
   flushOfflineProgress,
   type OfflineProgressItem,
@@ -1259,10 +1261,11 @@ export const api = {
         expectedLocalFileSha256: item.expectedLocalFileSha256,
         expectedLocalParsedVersion: item.expectedLocalParsedVersion,
       }
-      const liveItem = item.eventId ? getOfflineProgressById(item.eventId, hint) : item
-      if (!liveItem) {
+      const rawLiveItem = item.eventId ? getOfflineProgressById(item.eventId, hint) : item
+      if (!rawLiveItem) {
         return null
       }
+      const liveItem = await ensureExitRecordStamp(rawLiveItem)
       if (isOfflineProgressSupersededByConfirmed(liveItem)) {
         await removeOfflineProgress(
           liveItem.sourceId,
@@ -1273,7 +1276,7 @@ export const api = {
         )
         return null
       }
-      if (isItemSupersededByInMemoryEntry(liveItem)) {
+      if (isItemSupersededByInMemoryEntry(liveItem) || isInMemoryEntrySupersededByPersistedSlot(liveItem)) {
         return null
       }
       try {
@@ -1333,7 +1336,7 @@ export const api = {
       updatedAt: now,
     }
     // 页面退出同步兜底：按独立 exitId 键同步写入，常规路径经由 18 字符头指针哨兵零扫描链接前驱
-    const { exitId, prevExitId, extraPrevExitIds, startAt } = writeSyncExitProgress(baseProgressItem)
+    const { exitId, prevExitId, extraPrevExitIds, startAt, observedConfirmNonce } = writeSyncExitProgress(baseProgressItem)
     // 将整笔保存（登记 + 在线 PUT）登记到本书在飞保存表，确保存储不可写时快速重开也能等待在飞 PUT 完成
     const saveOperation = (async () => {
       // 阶段 1：直接申请跨标签页 FIFO 短时存储锁，在操作发生当下完成定序与单键原子落盘（同时持久化 originExitId）
@@ -1364,6 +1367,7 @@ export const api = {
                 prevExitId,
                 extraPrevExitIds,
                 saveStartAt: startAt,
+                observedConfirmNonce,
               },
             )
             return { stamp, eventId, persisted, exitRetained, supersededEventIds }
