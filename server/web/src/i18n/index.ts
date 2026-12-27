@@ -75,12 +75,6 @@ i18n
     },
   })
 
-export async function changeAppLanguage(locale: SupportedLocale): Promise<SupportedLocale> {
-  await i18n.changeLanguage(locale)
-  if (typeof document !== 'undefined' && document.documentElement) document.documentElement.lang = locale
-  return locale
-}
-
 export function getCurrentLocale(): SupportedLocale {
   return DEFAULT_LOCALE
 }

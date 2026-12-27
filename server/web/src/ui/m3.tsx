@@ -23,7 +23,6 @@ import {
   Dialog,
   Divider,
   ExtendedFab,
-  Fab,
   IconButton,
   List,
   ListItem,
@@ -256,47 +255,6 @@ export function M3IconButton({
       slot={slot}
       onClick={event => {
         if (isDisabled) return
-        onClick?.(event)
-      }}
-    />
-  )
-}
-
-export interface M3FabProps {
-  variant?: 'primary' | 'secondary' | 'tertiary' | 'surface'
-  size?: 'small' | 'default' | 'large'
-  icon: ReactNode
-  disabled?: boolean
-  onClick?: MouseEventHandler<HTMLElement>
-  title?: string
-  'aria-label'?: string
-  className?: string
-  style?: CSSProperties
-}
-
-export function M3Fab({
-  variant = 'primary',
-  size = 'default',
-  icon,
-  disabled = false,
-  onClick,
-  title,
-  'aria-label': ariaLabel,
-  className,
-  style,
-}: M3FabProps) {
-  return (
-    <Fab
-      variant={variant}
-      size={size}
-      icon={renderIconHtml(icon)}
-      disabled={disabled || undefined}
-      title={title}
-      aria-label={ariaLabel ?? title}
-      className={className}
-      style={style}
-      onClick={event => {
-        if (disabled) return
         onClick?.(event)
       }}
     />
@@ -1817,68 +1775,6 @@ export function M3ChipSet({
         />
       ))}
     </Chips>
-  )
-}
-
-export interface M3ChipProps {
-  value?: string
-  variant?: 'assist' | 'filter' | 'input' | 'suggestion'
-  selected?: boolean
-  selectable?: boolean
-  deletable?: boolean
-  elevated?: boolean
-  disabled?: boolean
-  icon?: ReactNode
-  endIcon?: ReactNode
-  onClick?: () => void
-  onDelete?: () => void
-  className?: string
-  style?: CSSProperties
-  title?: string
-  children: ReactNode
-}
-
-export function M3Chip({
-  value,
-  variant = 'filter',
-  selected = false,
-  selectable,
-  deletable = false,
-  elevated = false,
-  disabled = false,
-  icon,
-  endIcon,
-  onClick,
-  onDelete,
-  className,
-  style,
-  title,
-  children,
-}: M3ChipProps) {
-  const itemKey = value ?? (flattenChipLabel(children) || 'item')
-  return (
-    <M3ChipSet
-      selection="single"
-      className={['m3-chips-single', className || ''].filter(Boolean).join(' ')}
-      style={style}
-      items={[
-        {
-          key: itemKey,
-          label: children,
-          variant,
-          selected,
-          selectable,
-          deletable,
-          elevated,
-          disabled,
-          icon,
-          endIcon,
-          title,
-          onClick,
-          onDelete,
-        },
-      ]}
-    />
   )
 }
 

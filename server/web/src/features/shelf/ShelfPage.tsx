@@ -25,7 +25,7 @@ import { cleanAuthor, cleanTitle } from '../../searchFilters'
 import { ClearCacheScope, stepsForScope } from '../../shelfClearCache'
 import { ShelfKindTag } from '../../ShelfKindTag'
 import { SHELF_MODAL_SHELF, shelfItemKey, shelfModalReducer } from '../../shelfModalStack'
-import { SourceSwitchModal } from '../../SourceSwitchModal'
+import { SourceSwitchModal } from '../../sourceSwitch'
 import { toast } from '../../Toast'
 import {
   M3Alert,

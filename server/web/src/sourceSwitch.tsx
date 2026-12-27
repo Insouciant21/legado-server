@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { api, BookDetails, Chapter, SearchResult, SearchStreamEvent, streamSearch } from './api'
 import { Icon } from './icons'
-import { cleanAuthor, cleanTitle, isSourceSwitchBookMatch } from './searchFilters'
+import { isSourceSwitchBookMatch } from './searchFilters'
 import { matchBestChapter, normalizeChapterTitle, remapChapterAfterSourceSwitch } from './sourceSwitchRemap'
 import { toast } from './Toast'
 import { M3Button, M3Card, M3Checkbox, M3Dialog, M3EmptyState, M3IconButton, M3Progress, M3Tag } from './ui/m3'
@@ -557,97 +557,6 @@ export function SourceSwitchModal({
       </div>
     </M3Dialog>
   )
-}
-
-export type SwitchBookSourceChosen = {
-  result: SearchResult
-  chapters: Chapter[]
-  targetChapterIndex: number
-}
-
-export type SourceSwitchBook = {
-  details: BookDetails
-  bookUrl: string
-  bookKind?: string
-}
-
-export type SwitchBookSourceResult = {
-  book: SourceSwitchBook & { chapters: Chapter[] }
-  targetChapterIndex: number
-  previous: { sourceId: string; bookUrl: string }
-}
-
-export async function switchBookSource(
-  current: SourceSwitchBook,
-  chosen: SwitchBookSourceChosen,
-  unknownName: string,
-): Promise<SwitchBookSourceResult> {
-  const previous = { sourceId: current.details.sourceId, bookUrl: current.bookUrl }
-  const details = await api.details(chosen.result.sourceId, chosen.result.bookUrl, {
-    name: chosen.result.name || current.details.name,
-    author: chosen.result.author || current.details.author,
-    tocUrl: chosen.result.tocUrl,
-    bookKind: chosen.result.bookKind || current.bookKind,
-    variables: current.details.variables,
-  })
-  const fallbackCover = details.coverUrl?.trim() ||
-    chosen.result.coverUrl?.trim() ||
-    current.details.coverUrl?.trim() ||
-    current.details.alternateSources?.find(s => s.coverUrl?.trim())?.coverUrl?.trim()
-
-  const safeDetails: BookDetails = {
-    ...details,
-    name: cleanTitle(details.name?.trim() || current.details.name || unknownName) || current.details.name,
-    author: cleanAuthor(details.author?.trim() || current.details.author) || current.details.author,
-    coverUrl: fallbackCover || undefined,
-    intro: details.intro || current.details.intro,
-    kind: details.kind || chosen.result.kind || current.details.kind,
-    wordCount: details.wordCount || chosen.result.wordCount || current.details.wordCount,
-    lastChapter: details.lastChapter || chosen.result.lastChapter || current.details.lastChapter,
-    bookKind: details.bookKind || chosen.result.bookKind || current.bookKind,
-    alternateSources: current.details.alternateSources,
-  }
-
-  const chapters = await api.chapters(safeDetails.sourceId, chosen.result.bookUrl, safeDetails.tocUrl, {
-    name: safeDetails.name,
-    author: safeDetails.author,
-    tocUrl: safeDetails.tocUrl,
-    bookKind: safeDetails.bookKind,
-    variables: safeDetails.variables,
-  })
-
-  await api.switchBookshelfSource({
-    oldSourceId: previous.sourceId,
-    oldBookUrl: previous.bookUrl,
-    book: {
-      sourceId: safeDetails.sourceId,
-      bookUrl: chosen.result.bookUrl,
-      name: safeDetails.name,
-      author: safeDetails.author,
-      tocUrl: safeDetails.tocUrl,
-      coverUrl: safeDetails.coverUrl,
-    },
-    alternateSources: current.details.alternateSources,
-  })
-
-  return {
-    book: {
-      details: safeDetails,
-      bookUrl: chosen.result.bookUrl,
-      chapters,
-      bookKind: safeDetails.bookKind,
-    },
-    targetChapterIndex: chosen.targetChapterIndex,
-    previous,
-  }
-}
-
-export function notifySourceSwitchFallback(
-  remapped: { matched: boolean },
-  t: (key: string, options?: Record<string, unknown>) => string,
-): void {
-  if (remapped.matched) return
-  toast.info(t('reader.switchSourceNearestPosition', { defaultValue: '新书源目录没有同名章节，已定位到最接近的位置' }))
 }
 
 export { matchBestChapter, normalizeChapterTitle, remapChapterAfterSourceSwitch }

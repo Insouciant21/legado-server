@@ -12,23 +12,6 @@ export interface SearchBoxProps {
   onStop: () => void
 }
 
-export function clearSearchInput(
-  input: { current: Pick<HTMLInputElement, 'focus'> | null },
-  onChange: (keyword: string) => void,
-): void {
-  onChange('')
-  input.current?.focus()
-}
-
-export function handleSearchKeyDown(
-  event: Pick<React.KeyboardEvent<HTMLInputElement>, 'key' | 'preventDefault'>,
-  onClear: () => void,
-): void {
-  if (event.key !== 'Escape') return
-  event.preventDefault()
-  onClear()
-}
-
 export function SearchBox({ keyword, loading, onChange, onSubmit, onStop }: SearchBoxProps) {
   const { t } = useTranslation()
   const searchRef = useRef<HTMLElement | null>(null)
