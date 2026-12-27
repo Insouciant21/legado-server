@@ -3,6 +3,8 @@ import {
   getOfflineChapter,
   saveShelfSnapshot,
   getShelfSnapshot,
+} from './offlineCache'
+import {
   enqueueOfflineProgressLocked,
   confirmOfflineProgressSubmitted,
   pruneOfflineProgressBefore,

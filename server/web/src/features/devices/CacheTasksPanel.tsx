@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api, ApiRequestError, type BookshelfItem } from '../../api'
 import { Icon } from '../../icons'
 import { isLocalBook } from '../../localBook'
-import { getShelfSnapshot } from '../../offlineStorage'
+import { getShelfSnapshot } from '../../offlineCache'
 import { toast } from '../../Toast'
 import {
   M3Button,
