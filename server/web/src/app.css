@@ -2432,6 +2432,7 @@ m-select::part(list) {
 /* Card inner surface & padding (host stays bare so there is never an outer white moat) */
 .m3-card::part(card) {
   border-radius: var(--legado-card-radius, var(--mtrl-sys-shape-corner-large));
+  height: 100%;
 }
 .m3-card[style*="--legado-card-bg"]::part(card) {
   background-color: var(--legado-card-bg);

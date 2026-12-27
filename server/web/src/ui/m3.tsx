@@ -2244,6 +2244,7 @@ export function M3Card({
     <Card
       variant={effectiveVariant}
       clickable={clickable || undefined}
+      promoteChildActions={clickable || undefined}
       fullWidth
       className={['m3-card', `m3-card-${effectiveVariant}`, selected ? 'm3-card-selected' : '', className || ''].filter(Boolean).join(' ')}
       style={hostStyle}
