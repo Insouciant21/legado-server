@@ -133,8 +133,8 @@ class CoverCache(
         contentType: String = "image/jpeg",
         book: CoverBookRef? = null,
     ): Pair<String, String> {
-        val body = decompressIfNeeded(bytes)
-        require(body.size <= MAX_BYTES) { "封面超过 5 MiB 限制" }
+        val body = ImageBytes.decompressIfNeeded(bytes, maxBytes = MAX_BYTES, throwOnOversize = true)
+        require(body.isNotEmpty() && body.size <= MAX_BYTES) { "封面为空或超过 5 MiB 限制" }
         val key = sha256Bytes(body)
         val actualType = realContentType(body, contentType)
         if (knownRelative(key) == null) {

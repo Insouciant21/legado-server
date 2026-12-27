@@ -19,7 +19,9 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.IdentityHashMap
+import java.util.LinkedHashMap
 import java.util.UUID
+import java.util.concurrent.Semaphore
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipInputStream
@@ -74,6 +76,10 @@ object LocalBookParser {
         }
     }
 
+    /** 限制高内存电子书解析并发（独立于 16 路异步任务队列），防止多本大 EPUB/MOBI/UMD 同时展开打爆堆内存。 */
+    private val heavyParseSemaphore = Semaphore(4, true)
+    private const val MAX_EPUB_CACHE_RESIDENT_BYTES = 16L * 1024 * 1024
+
     /**
      * 基于磁盘文件的解析入口：大文件（EPUB/MOBI/AZW3/PDF/CBZ/CBR）无需整文件读入内存。
      */
@@ -81,20 +87,25 @@ object LocalBookParser {
         val ext = LocalBookFormats.normalizeExtension(filename)
             ?: LocalBookFormats.normalizeExtension(file.fileName.toString())
             ?: throw IllegalArgumentException("不支持的格式（仅支持 ${LocalBookFormats.SUPPORTED_FORMATS_LABEL}）：$filename")
-        return when (ext) {
-            "epub" -> parseEpubFile(filename, file)
-            "txt" -> {
-                val size = Files.size(file)
-                require(size <= LocalBookFormats.MAX_TEXT_BYTES) {
-                    "TXT 文件超过 ${LocalBookFormats.MAX_TEXT_BYTES / 1024 / 1024} MiB 上限"
+        heavyParseSemaphore.acquire()
+        return try {
+            when (ext) {
+                "epub" -> parseEpubFile(filename, file)
+                "txt" -> {
+                    val size = Files.size(file)
+                    require(size <= LocalBookFormats.MAX_TEXT_BYTES) {
+                        "TXT 文件超过 ${LocalBookFormats.MAX_TEXT_BYTES / 1024 / 1024} MiB 上限"
+                    }
+                    parseTxt(filename, Files.readAllBytes(file))
                 }
-                parseTxt(filename, Files.readAllBytes(file))
+                "mobi", "azw", "azw3" -> LocalBookExtendedParsers.parseMobi(filename, file)
+                "umd" -> LocalBookExtendedParsers.parseUmd(filename, file)
+                "pdf" -> LocalBookExtendedParsers.parsePdf(filename, file)
+                "cbz", "cbr" -> LocalBookExtendedParsers.parseComicArchive(filename, file, ext)
+                else -> throw IllegalArgumentException("不支持的格式（仅支持 ${LocalBookFormats.SUPPORTED_FORMATS_LABEL}）：$filename")
             }
-            "mobi", "azw", "azw3" -> LocalBookExtendedParsers.parseMobi(filename, file)
-            "umd" -> LocalBookExtendedParsers.parseUmd(filename, file)
-            "pdf" -> LocalBookExtendedParsers.parsePdf(filename, file)
-            "cbz", "cbr" -> LocalBookExtendedParsers.parseComicArchive(filename, file, ext)
-            else -> throw IllegalArgumentException("不支持的格式（仅支持 ${LocalBookFormats.SUPPORTED_FORMATS_LABEL}）：$filename")
+        } finally {
+            heavyParseSemaphore.release()
         }
     }
 
@@ -189,7 +200,10 @@ object LocalBookParser {
                 }
             }
             var totalExpanded = 0L
-            val entryCache = HashMap<String, ByteArray>()
+            val countedEntries = hashSetOf<String>()
+            var cacheResidentBytes = 0L
+            // 仅保留最多 16 MiB 的有界 LRU 字节缓存，避免整本 512 MiB EPUB 原始字节常驻内存叠加 DOM 与章节字符串
+            val entryCache = LinkedHashMap<String, ByteArray>(16, 0.75f, true)
             val reader: (String) -> ByteArray? = { targetPath ->
                 val norm = normalizeZipPath(targetPath)
                 val entry = indexByPath[norm] ?: indexByLower[norm.lowercase()]
@@ -198,11 +212,21 @@ object LocalBookParser {
                 } else {
                     entryCache[entry.name] ?: zip.getInputStream(entry).use { input ->
                         val bytes = LocalBookExtendedParsers.readBoundedBytes(input, LocalBookFormats.MAX_ZIP_SINGLE_ENTRY_BYTES)
-                        totalExpanded += bytes.size
-                        require(totalExpanded <= LocalBookFormats.MAX_ZIP_EXPANDED_BYTES) {
-                            "EPUB 解压体积超出安全限制（${LocalBookFormats.MAX_ZIP_EXPANDED_BYTES / 1024 / 1024} MiB）"
+                        if (countedEntries.add(entry.name)) {
+                            totalExpanded += bytes.size
+                            require(totalExpanded <= LocalBookFormats.MAX_ZIP_EXPANDED_BYTES) {
+                                "EPUB 解压体积超出安全限制（${LocalBookFormats.MAX_ZIP_EXPANDED_BYTES / 1024 / 1024} MiB）"
+                            }
                         }
-                        entryCache[entry.name] = bytes
+                        if (bytes.size.toLong() <= MAX_EPUB_CACHE_RESIDENT_BYTES) {
+                            while (cacheResidentBytes + bytes.size.toLong() > MAX_EPUB_CACHE_RESIDENT_BYTES && entryCache.isNotEmpty()) {
+                                val eldestKey = entryCache.keys.first()
+                                val removed = entryCache.remove(eldestKey)
+                                if (removed != null) cacheResidentBytes -= removed.size.toLong()
+                            }
+                            entryCache[entry.name] = bytes
+                            cacheResidentBytes += bytes.size.toLong()
+                        }
                         bytes
                     }
                 }
@@ -305,8 +329,25 @@ object LocalBookParser {
         }
 
         // 5. 提取目录 (NCX 或 Nav 或 Spine)
-        // 支持同一 XHTML 文件内多个 #anchor 目录项：每个文件仅解析一次，单遍遍历按锚点切分，杜绝重复正文与超限误报。
+        // 所有提取路径共用同一正文预算；支持同一 XHTML 文件内多个 #anchor 目录项，保留首锚点前序言文本，
+        // 预先构建锚点索引避免 O(N^2)，并在某个文件的全部目录项提取完毕后立即释放临时切分缓存。
         data class EpubTocItem(val label: String, val path: String, val fragment: String?)
+        data class SplitDocumentResult(
+            val preambleTitle: String,
+            val preambleText: String?,
+            val slices: Map<Int, String>,
+        )
+
+        var totalExtractedBytes = 0L
+        fun appendBoundedChapter(target: MutableList<ParsedChapter>, label: String, text: String) {
+            val cleaned = text.trim()
+            if (cleaned.isEmpty()) return
+            totalExtractedBytes += cleaned.length.toLong() * 2L
+            require(totalExtractedBytes <= LocalBookFormats.MAX_TEXT_BYTES) {
+                "EPUB 提取正文超出安全大小限制（${LocalBookFormats.MAX_TEXT_BYTES / 1024 / 1024} MiB）"
+            }
+            target.add(ParsedChapter(label, cleaned))
+        }
 
         fun decodeHrefPathAndFragment(baseDir: String, rawHref: String): Pair<String, String?>? {
             val trimmed = rawHref.trim()
@@ -322,50 +363,65 @@ object LocalBookParser {
         fun extractChaptersFromToc(tocItems: List<EpubTocItem>): List<ParsedChapter> {
             if (tocItems.isEmpty()) return emptyList()
             val result = mutableListOf<ParsedChapter>()
-            var totalExtractedBytes = 0L
-            fun addChapter(label: String, text: String) {
-                val cleaned = text.trim()
-                if (cleaned.isEmpty()) return
-                totalExtractedBytes += cleaned.length.toLong() * 2L
-                require(totalExtractedBytes <= LocalBookFormats.MAX_TEXT_BYTES) {
-                    "EPUB 提取正文超出安全大小限制（${LocalBookFormats.MAX_TEXT_BYTES / 1024 / 1024} MiB）"
-                }
-                result.add(ParsedChapter(label, cleaned))
-            }
 
-            // 去重完全相同的 (path, fragment) 条目并按连续同文件分组，保持原始目录顺序
-            val deduped = mutableListOf<EpubTocItem>()
+            // 去重完全相同的 (path, fragment) 条目并预先记录每条在同文件内的 O(1) 序号
+            val deduped = mutableListOf<Pair<EpubTocItem, Int>>()
             val seenTargets = hashSetOf<Pair<String, String?>>()
+            val itemsByPath = HashMap<String, MutableList<EpubTocItem>>()
             for (item in tocItems) {
                 if (seenTargets.add(item.path to item.fragment)) {
-                    deduped.add(item)
+                    val list = itemsByPath.getOrPut(item.path) { mutableListOf() }
+                    val indexInPath = list.size
+                    list.add(item)
+                    deduped.add(item to indexInPath)
                 }
             }
 
-            val itemsByPath = deduped.groupBy { it.path }
+            val remainingByPath = itemsByPath.mapValuesTo(HashMap()) { it.value.size }
             val extractedWholePaths = hashSetOf<String>()
-            val splitCacheByPath = HashMap<String, Map<Int, String>>()
+            val preambleEmittedPaths = hashSetOf<String>()
+            val splitCacheByPath = HashMap<String, SplitDocumentResult>()
             val blockTags = setOf("p", "div", "br", "h1", "h2", "h3", "h4", "h5", "h6", "li", "tr", "blockquote", "section", "article")
 
-            for (item in deduped) {
+            for ((item, indexInPath) in deduped) {
                 val samePathItems = itemsByPath[item.path].orEmpty()
                 val hasDistinctFragments = samePathItems.size > 1 && samePathItems.any { !it.fragment.isNullOrBlank() }
                 if (!hasDistinctFragments) {
-                    if (!extractedWholePaths.add(item.path)) continue
-                    val htmlBytes = readEntry(item.path) ?: continue
-                    val content = extractHtmlContent(htmlBytes)
-                    if (content.isNotBlank()) {
-                        addChapter(item.label, content)
+                    if (extractedWholePaths.add(item.path)) {
+                        val htmlBytes = readEntry(item.path)
+                        if (htmlBytes != null) {
+                            val content = extractHtmlContent(htmlBytes)
+                            if (content.isNotBlank()) {
+                                appendBoundedChapter(result, item.label, content)
+                            }
+                        }
                     }
                     continue
                 }
 
-                // 同一 XHTML 有多个锚点：一次性 O(N) 遍历按锚点切分所有桶并缓存
-                val splitMap = splitCacheByPath.getOrPut(item.path) {
-                    val htmlBytes = readEntry(item.path) ?: return@getOrPut emptyMap()
+                // 同一 XHTML 有多个锚点：一次性 O(N) 构建 id/name 索引并单遍切分
+                val splitResult = splitCacheByPath.getOrPut(item.path) {
+                    val htmlBytes = readEntry(item.path)
+                        ?: return@getOrPut SplitDocumentResult("卷首", null, emptyMap())
                     val doc = Jsoup.parse(String(htmlBytes, StandardCharsets.UTF_8))
+                    val docHeading = doc.select("h1, h2, title").firstOrNull()?.text()?.trim()?.take(40)?.ifBlank { null } ?: "卷首"
                     doc.select("script, style, title").remove()
-                    val body = doc.body() ?: return@getOrPut emptyMap()
+                    val body = doc.body()
+                    val idMap = HashMap<String, Element>()
+                    val nameMap = HashMap<String, Element>()
+                    NodeTraversor.traverse(object : NodeVisitor {
+                        override fun head(node: Node, depth: Int) {
+                            if (node is Element) {
+                                val idVal = node.id()
+                                if (idVal.isNotEmpty()) idMap.putIfAbsent(idVal, node)
+                                val nameVal = node.attr("name")
+                                if (nameVal.isNotEmpty()) nameMap.putIfAbsent(nameVal, node)
+                            }
+                        }
+
+                        override fun tail(node: Node, depth: Int) = Unit
+                    }, body)
+
                     val anchorToIdx = IdentityHashMap<Element, Int>()
                     var defaultBucket = -1
                     samePathItems.forEachIndexed { idx, entry ->
@@ -373,55 +429,76 @@ object LocalBookParser {
                         if (frag.isNullOrBlank()) {
                             if (defaultBucket == -1) defaultBucket = idx
                         } else {
-                            val targetEl = doc.getElementById(frag)
-                                ?: body.select("[name]").firstOrNull { it.attr("name") == frag }
+                            val targetEl = idMap[frag] ?: nameMap[frag]
                             if (targetEl != null && !anchorToIdx.containsKey(targetEl)) {
                                 anchorToIdx[targetEl] = idx
                             }
                         }
                     }
                     if (anchorToIdx.isEmpty()) {
-                        // 锚点未在文档中找到时，仅对首项提取一次整文，避免重复放大
                         val full = htmlToText(doc)
-                        return@getOrPut if (full.isNotBlank()) mapOf(0 to full) else emptyMap()
+                        return@getOrPut SplitDocumentResult(
+                            docHeading,
+                            null,
+                            if (full.isNotBlank()) mapOf(0 to full) else emptyMap(),
+                        )
                     }
+                    val preambleBuilder = StringBuilder()
                     val builders = Array(samePathItems.size) { StringBuilder() }
                     var activeBucket = defaultBucket
                     NodeTraversor.traverse(object : NodeVisitor {
                         override fun head(node: Node, depth: Int) {
                             if (node is Element) {
                                 anchorToIdx[node]?.let { activeBucket = it }
-                                if (activeBucket >= 0 && node.normalName() == "br") {
-                                    builders[activeBucket].append('\n')
+                                if (node.normalName() == "br") {
+                                    if (activeBucket >= 0) builders[activeBucket].append('\n')
+                                    else preambleBuilder.append('\n')
                                 }
-                            } else if (node is TextNode && activeBucket >= 0) {
+                            } else if (node is TextNode) {
                                 val t = node.text()
-                                if (t.isNotEmpty()) builders[activeBucket].append(t)
+                                if (t.isNotEmpty()) {
+                                    if (activeBucket >= 0) builders[activeBucket].append(t)
+                                    else preambleBuilder.append(t)
+                                }
                             }
                         }
 
                         override fun tail(node: Node, depth: Int) {
-                            if (node is Element && activeBucket >= 0 && node.normalName() in blockTags) {
-                                val sb = builders[activeBucket]
+                            if (node is Element && node.normalName() in blockTags) {
+                                val sb = if (activeBucket >= 0) builders[activeBucket] else preambleBuilder
                                 if (sb.isNotEmpty() && sb.last() != '\n') sb.append('\n')
                             }
                         }
                     }, body)
-                    buildMap {
+
+                    fun normalizeLines(sb: StringBuilder): String =
+                        sb.toString().lines().map { it.trim() }.filter { it.isNotEmpty() }.joinToString("\n\n")
+
+                    val preambleText = if (defaultBucket == -1) normalizeLines(preambleBuilder).ifEmpty { null } else null
+                    val slices = buildMap {
                         for (idx in builders.indices) {
-                            val text = builders[idx].toString()
-                                .lines()
-                                .map { it.trim() }
-                                .filter { it.isNotEmpty() }
-                                .joinToString("\n\n")
+                            val text = normalizeLines(builders[idx])
                             if (text.isNotEmpty()) put(idx, text)
                         }
                     }
+                    SplitDocumentResult(docHeading, preambleText, slices)
                 }
-                val itemIdx = samePathItems.indexOf(item)
-                val slice = splitMap[itemIdx]
+
+                if (splitResult.preambleText != null && preambleEmittedPaths.add(item.path)) {
+                    appendBoundedChapter(result, splitResult.preambleTitle, splitResult.preambleText)
+                }
+                val slice = splitResult.slices[indexInPath]
                 if (!slice.isNullOrBlank()) {
-                    addChapter(item.label, slice)
+                    appendBoundedChapter(result, item.label, slice)
+                }
+
+                // 该 XHTML 的全部目录项已消费完毕，立即释放切分缓存降低内存峰值
+                val left = (remainingByPath[item.path] ?: 1) - 1
+                if (left <= 0) {
+                    remainingByPath.remove(item.path)
+                    splitCacheByPath.remove(item.path)
+                } else {
+                    remainingByPath[item.path] = left
                 }
             }
             return result
@@ -450,7 +527,7 @@ object LocalBookParser {
             }
         }
 
-        // 若 NCX 解析为空，尝试 EPUB 3 Nav
+        // 若 NCX 解析为空，尝试 EPUB 3 Nav：严格优先限定 epub:type="toc" 导航，避免误把 page-list/landmarks 当章节
         if (chapters.isEmpty()) {
             val navItem = manifest.values.firstOrNull { it.properties.contains("nav") }
             if (navItem != null) {
@@ -458,7 +535,19 @@ object LocalBookParser {
                 if (navBytes != null) {
                     val navBaseDir = if (navItem.href.contains('/')) navItem.href.substringBeforeLast('/') + "/" else ""
                     val navDoc = Jsoup.parse(String(navBytes, StandardCharsets.UTF_8))
-                    val links = navDoc.select("nav[epub|type=toc] a, nav a")
+                    val tocNavLinks = navDoc.select("nav").filter { nav ->
+                        val epubType = (nav.attr("epub:type") + " " + nav.attr("type")).lowercase()
+                        epubType.split(Regex("\\s+")).any { it == "toc" }
+                    }.flatMap { it.select("a") }
+                    val links = if (tocNavLinks.isNotEmpty()) {
+                        tocNavLinks
+                    } else {
+                        navDoc.select("nav").filterNot { nav ->
+                            val epubType = (nav.attr("epub:type") + " " + nav.attr("type")).lowercase()
+                            val tokens = epubType.split(Regex("\\s+")).toSet()
+                            "page-list" in tokens || "landmarks" in tokens || "loi" in tokens || "lot" in tokens
+                        }.flatMap { it.select("a") }
+                    }
                     val tocItems = links.mapNotNull { a ->
                         val label = a.text().trim().ifBlank { "章节" }
                         val rawHref = a.attr("href")
@@ -470,17 +559,19 @@ object LocalBookParser {
             }
         }
 
-        // 若仍为空，按 Spine 线性顺序读取
+        // 若仍为空，按 Spine 线性顺序读取（去重重复路径并共用全书正文预算）
         if (chapters.isEmpty()) {
             val itemrefs = opfDoc.select("spine > itemref")
+            val seenSpinePaths = hashSetOf<String>()
             var idx = 1
             for (itemref in itemrefs) {
                 val idref = itemref.attr("idref")
                 val item = manifest[idref] ?: continue
+                if (!seenSpinePaths.add(item.href)) continue
                 val htmlBytes = readEntry(item.href) ?: continue
                 val (extractedTitle, content) = extractHtmlTitleAndContent(htmlBytes, idx)
                 if (content.isNotBlank()) {
-                    chapters.add(ParsedChapter(extractedTitle, content))
+                    appendBoundedChapter(chapters, extractedTitle, content)
                     idx++
                 }
             }

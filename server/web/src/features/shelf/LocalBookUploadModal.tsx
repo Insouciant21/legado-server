@@ -141,7 +141,11 @@ export function LocalBookUploadModal({ open, initialFiles, onClose, onImported }
     } else if (status.duplicated > 0 && status.failed === 0) {
       toast.info(`检测到 ${status.duplicated} 本重复文件，已跳过`)
     }
-    if (status.failed > 0) {
+    if (status.state === 'failed') {
+      const msg = status.error || '导入任务执行失败，请检查文件后重试'
+      setError(msg)
+      toast.error(msg)
+    } else if (status.failed > 0) {
       toast.error(`${status.failed} 个文件导入失败，请查看详情`)
     }
   }
@@ -236,6 +240,7 @@ export function LocalBookUploadModal({ open, initialFiles, onClose, onImported }
         deliveryMode,
         duplicateAction: 'replace',
         replaceBookUrl: item.existingBookUrl || item.bookUrl,
+        expectedReplaceSha256: item.existingSha256 || item.sha256,
       })
       if (!mountedRef.current || generationRef.current !== gen) return
       const updatedItem = resp.results[0]

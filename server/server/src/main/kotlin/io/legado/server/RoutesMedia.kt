@@ -92,6 +92,14 @@ internal fun Route.registerMediaRoutes(ctx: ApiRouteContext) {
         post("/books/chapters") {
             if (auth.requireSession(call, true) == null) return@post
             val request = call.receive<BookRequest>()
+            if (request.sourceId == LocalBookParser.LOC_BOOK_SOURCE_ID && !request.expectedLocalFileSha256.isNullOrBlank()) {
+                val shelf = database.getBookshelf(request.sourceId, request.bookUrl)
+                val currentSha = shelf?.localFileSha256?.trim()?.lowercase()
+                if (currentSha == null || currentSha != request.expectedLocalFileSha256.trim().lowercase()) {
+                    call.respond(HttpStatusCode.Conflict, ApiError("local_file_version_mismatch", "本地书籍已更新，请刷新书架后重新打开"))
+                    return@post
+                }
+            }
             val requestTocUrlHint = request.tocUrl?.takeIf { it.isNotBlank() && it != request.bookUrl }
             val cachedToc = if (requestTocUrlHint != null) {
                 database.getTocCache(request.sourceId, requestTocUrlHint)
@@ -159,6 +167,14 @@ internal fun Route.registerMediaRoutes(ctx: ApiRouteContext) {
             val cached = bookUrl?.let { database.cachedContent(request.sourceId, it, request.chapterUrl) }
 
             if (request.sourceId == LocalBookParser.LOC_BOOK_SOURCE_ID) {
+                if (!request.expectedLocalFileSha256.isNullOrBlank() && bookUrl != null) {
+                    val shelf = database.getBookshelf(request.sourceId, bookUrl)
+                    val currentSha = shelf?.localFileSha256?.trim()?.lowercase()
+                    if (currentSha == null || currentSha != request.expectedLocalFileSha256.trim().lowercase()) {
+                        call.respond(HttpStatusCode.Conflict, ApiError("local_file_version_mismatch", "本地书籍已更新，请刷新页面后重新阅读"))
+                        return@post
+                    }
+                }
                 if (cached != null) {
                     val rules = database.getEnabledReplaceRulesForScope(bookName, "local://")
                     val jsSandbox = JsSandbox(runner)

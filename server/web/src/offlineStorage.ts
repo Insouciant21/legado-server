@@ -60,8 +60,11 @@ function openDb(): Promise<IDBDatabase> {
   return dbPromise
 }
 
-function makeChapterKey(sourceId: string, bookUrl: string, chapterUrl: string): string {
-  return `${sourceId}::${bookUrl}::${chapterUrl}`
+function makeChapterKey(sourceId: string, bookUrl: string, chapterUrl: string, version?: string): string {
+  const cleanVersion = version?.trim().toLowerCase()
+  return cleanVersion
+    ? `${sourceId}::${bookUrl}::v:${cleanVersion}::${chapterUrl}`
+    : `${sourceId}::${bookUrl}::${chapterUrl}`
 }
 
 /**
@@ -72,10 +75,11 @@ export async function putOfflineChapter(
   bookUrl: string,
   chapterUrl: string,
   title: string | null,
-  content: string
+  content: string,
+  version?: string,
 ): Promise<void> {
   const db = await openDb()
-  const key = makeChapterKey(sourceId, bookUrl, chapterUrl)
+  const key = makeChapterKey(sourceId, bookUrl, chapterUrl, version)
   const byteSize = new Blob([content]).size
   const record: OfflineChapterRecord = {
     key,
@@ -119,10 +123,11 @@ export async function putOfflineChapter(
 export async function getOfflineChapter(
   sourceId: string,
   bookUrl: string,
-  chapterUrl: string
+  chapterUrl: string,
+  version?: string,
 ): Promise<{ title: string | null; content: string } | null> {
   const db = await openDb()
-  const key = makeChapterKey(sourceId, bookUrl, chapterUrl)
+  const key = makeChapterKey(sourceId, bookUrl, chapterUrl, version)
 
   return new Promise((resolve, reject) => {
     try {
@@ -149,9 +154,12 @@ export async function getOfflineChapter(
  */
 export async function getOfflineChaptersSet(
   sourceId: string,
-  bookUrl: string
+  bookUrl: string,
+  version?: string,
 ): Promise<Set<string>> {
   const db = await openDb()
+  const cleanVersion = version?.trim().toLowerCase()
+  const expectedPrefix = cleanVersion ? `${sourceId}::${bookUrl}::v:${cleanVersion}::` : `${sourceId}::${bookUrl}::`
 
   return new Promise((resolve, reject) => {
     try {
@@ -167,7 +175,12 @@ export async function getOfflineChaptersSet(
         if (cursor) {
           const record = cursor.value as OfflineChapterRecord
           if (record && record.chapterUrl) {
-            result.add(record.chapterUrl)
+            const matchesVersion = cleanVersion
+              ? record.key.startsWith(expectedPrefix)
+              : !record.key.startsWith(`${sourceId}::${bookUrl}::v:`)
+            if (matchesVersion) {
+              result.add(record.chapterUrl)
+            }
           }
           cursor.continue()
         } else {
@@ -346,6 +359,7 @@ export function getShelfSnapshot(): any[] | null {
  * Offline Reading Progress Queue
  */
 export interface OfflineProgressItem {
+  eventId?: string
   sourceId: string
   bookUrl: string
   chapterUrl: string
@@ -358,40 +372,66 @@ export interface OfflineProgressItem {
   expectedLocalFileSha256?: string
 }
 
-export function enqueueOfflineProgress(progress: OfflineProgressItem): void {
+function readOfflineProgressQueue(): OfflineProgressItem[] {
   try {
     const raw = localStorage.getItem(OFFLINE_PROGRESS_QUEUE_KEY)
-    const queue: OfflineProgressItem[] = raw ? JSON.parse(raw) : []
-    // Remove older entries for same book
-    const filtered = queue.filter(
-      (item) => !(item.sourceId === progress.sourceId && item.bookUrl === progress.bookUrl)
-    )
-    filtered.push(progress)
-    localStorage.setItem(OFFLINE_PROGRESS_QUEUE_KEY, JSON.stringify(filtered))
+    return raw ? (JSON.parse(raw) as OfflineProgressItem[]) : []
+  } catch {
+    return []
+  }
+}
+
+function writeOfflineProgressQueue(queue: OfflineProgressItem[]): void {
+  try {
+    if (queue.length > 0) {
+      localStorage.setItem(OFFLINE_PROGRESS_QUEUE_KEY, JSON.stringify(queue))
+    } else {
+      localStorage.removeItem(OFFLINE_PROGRESS_QUEUE_KEY)
+    }
   } catch {
     // ignore
   }
+}
+
+export function enqueueOfflineProgress(progress: OfflineProgressItem): string {
+  const eventId = progress.eventId || `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+  const entry: OfflineProgressItem = { ...progress, eventId }
+  const normSha = entry.expectedLocalFileSha256?.trim().toLowerCase() || ''
+  try {
+    const queue = readOfflineProgressQueue()
+    // 仅去重同一本书且同一本地文件版本的旧待发事件，绝不用旧版本事件删掉新版本事件
+    const filtered = queue.filter((item) => {
+      if (item.sourceId !== entry.sourceId || item.bookUrl !== entry.bookUrl) return true
+      const itemSha = item.expectedLocalFileSha256?.trim().toLowerCase() || ''
+      return itemSha !== normSha
+    })
+    filtered.push(entry)
+    writeOfflineProgressQueue(filtered)
+  } catch {
+    // ignore
+  }
+  return eventId
 }
 
 export function removeOfflineProgress(
   sourceId: string,
   bookUrl: string,
   expectedLocalFileSha256?: string,
+  eventId?: string,
 ): void {
   try {
-    const raw = localStorage.getItem(OFFLINE_PROGRESS_QUEUE_KEY)
-    if (!raw) return
-    const queue: OfflineProgressItem[] = JSON.parse(raw)
+    const queue = readOfflineProgressQueue()
+    if (!queue.length) return
+    const normSha = expectedLocalFileSha256?.trim().toLowerCase() || ''
     const filtered = queue.filter((item) => {
+      if (eventId && item.eventId) {
+        return item.eventId !== eventId
+      }
       if (item.sourceId !== sourceId || item.bookUrl !== bookUrl) return true
-      if (expectedLocalFileSha256 && item.expectedLocalFileSha256 !== expectedLocalFileSha256) return true
-      return false
+      const itemSha = item.expectedLocalFileSha256?.trim().toLowerCase() || ''
+      return itemSha !== normSha
     })
-    if (filtered.length > 0) {
-      localStorage.setItem(OFFLINE_PROGRESS_QUEUE_KEY, JSON.stringify(filtered))
-    } else {
-      localStorage.removeItem(OFFLINE_PROGRESS_QUEUE_KEY)
-    }
+    writeOfflineProgressQueue(filtered)
   } catch {
     // ignore
   }
@@ -401,31 +441,23 @@ export async function flushOfflineProgress(
   sendProgressApi: (item: OfflineProgressItem) => Promise<any>
 ): Promise<number> {
   try {
-    const raw = localStorage.getItem(OFFLINE_PROGRESS_QUEUE_KEY)
-    if (!raw) return 0
-    const queue: OfflineProgressItem[] = JSON.parse(raw)
-    if (!queue.length) return 0
+    const snapshot = readOfflineProgressQueue()
+    if (!snapshot.length) return 0
 
     let flushedCount = 0
-    const remaining: OfflineProgressItem[] = []
-
-    for (const item of queue) {
+    for (const item of snapshot) {
       try {
         await sendProgressApi(item)
         flushedCount++
+        // 仅从当前最新队列中移除这一条已确认事件，避免覆盖异步发送期间新入队的进度
+        removeOfflineProgress(item.sourceId, item.bookUrl, item.expectedLocalFileSha256, item.eventId)
       } catch (err) {
-        // 409 (如 local_file_version_mismatch) 代表服务端已替换版本，丢弃陈旧队列项避免反复覆盖或死循环
+        // 409 (如 local_file_version_mismatch) 代表服务端已替换版本，仅丢弃当前陈旧事件
         const status = (err as { status?: number } | null)?.status
-        if (status !== 409) {
-          remaining.push(item)
+        if (status === 409) {
+          removeOfflineProgress(item.sourceId, item.bookUrl, item.expectedLocalFileSha256, item.eventId)
         }
       }
-    }
-
-    if (remaining.length > 0) {
-      localStorage.setItem(OFFLINE_PROGRESS_QUEUE_KEY, JSON.stringify(remaining))
-    } else {
-      localStorage.removeItem(OFFLINE_PROGRESS_QUEUE_KEY)
     }
 
     return flushedCount
@@ -443,9 +475,10 @@ export async function downloadChaptersToOffline(
   chapters: Array<{ index: number; title: string; url: string }>,
   fetchChapterContent: (chapterUrl: string) => Promise<{ title?: string | null; content: string }>,
   onProgress?: (completed: number, total: number) => void,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  version?: string,
 ): Promise<{ successful: number; failed: number }> {
-  const existingSet = await getOfflineChaptersSet(sourceId, bookUrl)
+  const existingSet = await getOfflineChaptersSet(sourceId, bookUrl, version)
   const remaining = chapters.filter((c) => !existingSet.has(c.url))
   const total = remaining.length
 
@@ -469,7 +502,7 @@ export async function downloadChaptersToOffline(
       try {
         const result = await fetchChapterContent(item.url)
         if (result && result.content) {
-          await putOfflineChapter(sourceId, bookUrl, item.url, result.title || item.title, result.content)
+          await putOfflineChapter(sourceId, bookUrl, item.url, result.title || item.title, result.content, version)
           successful++
         } else {
           failed++

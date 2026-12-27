@@ -86,6 +86,18 @@ class KF8Book(
         return sections.getOrNull(index)
     }
 
+    /** 提取 `href` 所在 section 中位于 `href` 之前的前置正文，覆盖跨 section 章节与首目录项前的文本。 */
+    fun getTextBeforeHref(href: String): String {
+        val targetPos = parsePosURI(href) ?: return ""
+        if (targetPos.offset < 0) return ""
+        val index = getIndexByFID(targetPos.fid)
+        if (index !in sections.indices) return ""
+        val section = sections[index]
+        val firstFrag = section.frags.firstOrNull() ?: return ""
+        if (targetPos.fid == firstFrag.index && targetPos.offset == 0) return ""
+        return getTextByHref(makePosURI(firstFrag.index, 0), href)
+    }
+
     private fun getIndexByHref(href: String): Int {
         val pos = parsePosURI(href) ?: return -1
         return getIndexByFID(pos.fid)

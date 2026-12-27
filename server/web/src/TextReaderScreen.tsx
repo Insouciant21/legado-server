@@ -145,6 +145,7 @@ export function TextReaderScreen({ openBook, startIndex, onClose, onBookChange, 
     tocUrl: openBook.details.tocUrl,
     bookKind: openBook.bookKind || openBook.details.bookKind,
     variables: openBook.details.variables,
+    expectedLocalFileSha256: openBook.localFileSha256,
   }), [openBook])
 
   useEffect(() => {

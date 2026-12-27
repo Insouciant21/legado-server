@@ -504,6 +504,7 @@ export type LocalBookImportItem = {
   deliveryMode?: string
   existingBookUrl?: string
   existingName?: string
+  existingSha256?: string
 }
 export type LocalBookImportResponse = {
   total: number
@@ -529,6 +530,7 @@ export type LocalBookUploadOptions = {
   deliveryMode?: 'raw_file' | 'parsed_epub'
   duplicateAction?: 'skip' | 'replace' | 'keep_both'
   replaceBookUrl?: string
+  expectedReplaceSha256?: string
   onProgress?: (loaded: number, total: number, percent: number) => void
 }
 export type LocalComicPage = {
@@ -566,6 +568,7 @@ export type BookRequestContext = {
   tocUrl?: string
   bookKind?: string
   variables?: Record<string, string>
+  expectedLocalFileSha256?: string
 }
 
 export type BatchSourceAction = 'enable' | 'disable' | 'delete' | 'set_group'
@@ -932,6 +935,7 @@ function uploadMultipartWithProgress<T>(
   if (options?.deliveryMode) formData.append('deliveryMode', options.deliveryMode)
   if (options?.duplicateAction) formData.append('duplicateAction', options.duplicateAction)
   if (options?.replaceBookUrl) formData.append('replaceBookUrl', options.replaceBookUrl)
+  if (options?.expectedReplaceSha256) formData.append('expectedReplaceSha256', options.expectedReplaceSha256)
   for (const file of files) {
     formData.append('file', file, file.name)
   }
@@ -1164,6 +1168,7 @@ export const api = {
   chapters: (sourceId: string, bookUrl: string, tocUrl?: string, context?: BookRequestContext, signal?: AbortSignal) =>
     request<Chapter[]>('/api/books/chapters', { method: 'POST', body: JSON.stringify({ sourceId, bookUrl, tocUrl, ...context }), signal }),
   content: async (sourceId: string, chapterUrl: string, bookUrl?: string, signal?: AbortSignal, context?: BookRequestContext) => {
+    const version = context?.expectedLocalFileSha256
     try {
       const res = await request<{ title?: string; content: string }>('/api/books/content', {
         method: 'POST',
@@ -1175,16 +1180,21 @@ export const api = {
           bookAuthor: context?.author,
           bookKind: context?.bookKind,
           variables: context?.variables,
+          expectedLocalFileSha256: version,
         }),
         signal,
       })
       if (res?.content && bookUrl) {
-        void putOfflineChapter(sourceId, bookUrl, chapterUrl, res.title || null, res.content)
+        void putOfflineChapter(sourceId, bookUrl, chapterUrl, res.title || null, res.content, version)
       }
       return res
     } catch (err) {
+      // 版本冲突 (409) 时严禁回退到其他版本的离线缓存
+      if (err instanceof ApiRequestError && err.status === 409) {
+        throw err
+      }
       if (bookUrl) {
-        const offline = await getOfflineChapter(sourceId, bookUrl, chapterUrl)
+        const offline = await getOfflineChapter(sourceId, bookUrl, chapterUrl, version)
         if (offline && offline.content) {
           return { title: offline.title ?? undefined, content: offline.content }
         }
@@ -1213,6 +1223,32 @@ export const api = {
       signal,
     }),
   progress: (sourceId: string, bookUrl: string, signal?: AbortSignal) => request<ReadingProgress | undefined>(`/api/reading-progress?sourceId=${encodeURIComponent(sourceId)}&bookUrl=${encodeURIComponent(bookUrl)}`, { signal }),
+  /** 直接提交单条离线进度（不吞网络异常，供离线队列 flush 判断成功或 409 丢弃）。 */
+  submitOfflineProgress: (item: {
+    sourceId: string
+    bookUrl: string
+    chapterUrl: string
+    chapterIndex: number
+    scrollPosition: number
+    chapterTitle?: string
+    positionMs?: number
+    bookKind?: string
+    expectedLocalFileSha256?: string
+  }) =>
+    request<ReadingProgress>('/api/reading-progress', {
+      method: 'PUT',
+      body: JSON.stringify({
+        sourceId: item.sourceId,
+        bookUrl: item.bookUrl,
+        chapterUrl: item.chapterUrl,
+        chapterIndex: item.chapterIndex,
+        scrollPosition: item.scrollPosition,
+        chapterTitle: item.chapterTitle,
+        positionMs: item.positionMs,
+        bookKind: item.bookKind,
+        expectedLocalFileSha256: item.expectedLocalFileSha256,
+      }),
+    }),
   saveProgress: async (
     sourceId: string,
     bookUrl: string,
@@ -1239,7 +1275,7 @@ export const api = {
     const queueKey = `${sourceId}\u0000${bookUrl}`
     const previous = progressSaveQueues.get(queueKey) ?? Promise.resolve()
     const operation = previous.catch(() => undefined).then(async () => {
-      enqueueOfflineProgress(progressItem)
+      const eventId = enqueueOfflineProgress(progressItem)
       try {
         // chapterTitle 一并提交，服务端写 bookProgress 进度文件时直接用，免去回查目录缓存；
         // positionMs 只在有声书里带（服务端 `position_ms`，与手机端 durChapterPos 同语义）；
@@ -1259,14 +1295,12 @@ export const api = {
             expectedLocalFileSha256,
           }),
         })
-        removeOfflineProgress(sourceId, bookUrl, expectedLocalFileSha256)
-        void flushOfflineProgress(async (item) => {
-          await request<ReadingProgress>('/api/reading-progress', { method: 'PUT', body: JSON.stringify(item) })
-        })
+        removeOfflineProgress(sourceId, bookUrl, expectedLocalFileSha256, eventId)
+        void flushOfflineProgress(item => api.submitOfflineProgress(item))
         return res
       } catch (err) {
         if (err instanceof ApiRequestError && err.status === 409) {
-          removeOfflineProgress(sourceId, bookUrl, expectedLocalFileSha256)
+          removeOfflineProgress(sourceId, bookUrl, expectedLocalFileSha256, eventId)
           throw err
         }
         return { sourceId, bookUrl, chapterUrl, chapterIndex, scrollPosition, positionMs, bookKind, updatedAt: progressItem.updatedAt }
@@ -1447,7 +1481,7 @@ export const api = {
     }
     return response.json() as Promise<CoverUploadResponse>
   },
-  mergeProgress: (data: { sourceId: string; bookUrl: string; chapters: Chapter[]; bookKind?: string }) =>
+  mergeProgress: (data: { sourceId: string; bookUrl: string; chapters: Chapter[]; bookKind?: string; expectedLocalFileSha256?: string }) =>
     request<ProgressMergeResponse>('/api/progress-sync/merge', { method: 'POST', body: JSON.stringify(data) }),
 
   // 订阅源（RSS）接口

@@ -167,22 +167,25 @@ local function valid_finite_number(value)
     return type(value) == "number" and value == value and value ~= math.huge and value ~= -math.huge
 end
 
+local function valid_integer_number(value)
+    return valid_finite_number(value) and math.floor(value) == value
+end
+
 local function valid_page_number(value, page_count)
-    if not valid_finite_number(value) then return nil end
-    local floored = math.floor(value)
-    if floored < 1 then return nil end
-    if page_count and floored > page_count then return nil end
-    return floored
+    if not valid_integer_number(value) then return nil end
+    if not valid_integer_number(page_count) or page_count < 1 then return nil end
+    if value < 1 or value > page_count then return nil end
+    return value
 end
 
 function Reader:_current_page_and_count()
     local document = self.ui and self.ui.document
     if not document then return nil, nil end
     local count_ok, raw_page_count = pcall(document.getPageCount, document)
-    if not count_ok or not valid_finite_number(raw_page_count) or raw_page_count < 1 then
+    if not count_ok or not valid_integer_number(raw_page_count) or raw_page_count < 1 then
         return nil, nil
     end
-    local page_count = math.floor(raw_page_count)
+    local page_count = raw_page_count
     local raw_page
     if self.ui.view and type(self.ui.view.state) == "table" and type(self.ui.view.state.page) == "number" then
         raw_page = self.ui.view.state.page
@@ -299,9 +302,10 @@ function Reader:_epub_measure(session)
             page_called, page = pcall(document.getPageFromXPointer, document, anchor)
         end
         local current_page, page_count = self:_current_page_and_count()
-        local valid_range = range and valid_finite_number(range.start_page) and valid_finite_number(range.end_page)
+        local valid_range = page_count ~= nil and range
+            and valid_integer_number(range.start_page) and valid_integer_number(range.end_page)
             and range.start_page >= 1 and range.end_page > range.start_page
-            and (not page_count or range.end_page <= page_count + 1)
+            and range.end_page <= page_count + 1
         local normalized_page = page_called and valid_page_number(page, page_count) or nil
         local valid_page = normalized_page ~= nil and valid_range
             and normalized_page >= range.start_page and normalized_page < range.end_page
@@ -349,10 +353,11 @@ function Reader:_restore_epub(session, restore)
         end
         if type(local_position.page) == "number" then
             local current_page, page_count = self:_current_page_and_count()
-            -- For reflowable documents, only trust an absolute page number if
-            -- total pagination has not changed (e.g. same font/margin layout).
-            local page_safe = session.fixed_layout == true
-                or (page_count ~= nil and local_position.page_count == page_count)
+            -- Always require a known valid page_count before trusting an absolute page number;
+            -- for reflowable documents, also require total pagination to remain unchanged.
+            local page_safe = page_count ~= nil and (
+                session.fixed_layout == true or local_position.page_count == page_count
+            )
             local target = page_safe and valid_page_number(local_position.page, page_count) or nil
             if target then
                 self.ui:handleEvent(self.event:new("GotoPage", target))
@@ -389,11 +394,12 @@ function Reader:_restore_epub(session, restore)
         end
         local range = toc_pos and self:_epub_chapter_range(entries, toc_pos) or nil
         local current_page, page_count = self:_current_page_and_count()
-        if range and valid_finite_number(range.start_page) and valid_finite_number(range.end_page)
+        if page_count ~= nil and range
+                and valid_integer_number(range.start_page) and valid_integer_number(range.end_page)
                 and range.start_page >= 1 and range.end_page > range.start_page
-                and (not page_count or range.end_page <= page_count + 1) then
+                and range.end_page <= page_count + 1 then
             local span = range.end_page - range.start_page
-            local upper_bound = page_count and math.min(page_count, range.end_page - 1) or (range.end_page - 1)
+            local upper_bound = math.min(page_count, range.end_page - 1)
             local target = range.start_page + math.floor(ratio * span + 0.5)
             target = math.max(range.start_page, math.min(upper_bound, target))
             self.ui:handleEvent(self.event:new("GotoPage", target))

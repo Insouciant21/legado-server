@@ -180,9 +180,10 @@ fun Database.importLocalBook(
         } else null
 
         val conflictUpdate = if (preserveUserMetadata) {
+            // 显式/重复替换时严格保留用户已设置的书名、作者与自定义封面，仅在原书缺少封面时才填入新封面
             """
                 toc_url = excluded.toc_url,
-                cover_key = coalesce(excluded.cover_key, book_shelf.cover_key),
+                cover_key = coalesce(book_shelf.cover_key, excluded.cover_key),
                 book_kind = excluded.book_kind,
                 catalog_chapters = excluded.catalog_chapters,
                 local_file_sha256 = coalesce(excluded.local_file_sha256, book_shelf.local_file_sha256),
@@ -249,34 +250,7 @@ fun Database.importLocalBook(
 
         // 6. 替换时将旧阅读进度重映射到新目录（唯一标题优先，否则钳位到有效章数，确保不指向不存在章节）
         if (previousProgress != null && parsed.chapters.isNotEmpty()) {
-            val oldChapterTitle = previousToc.getOrNull(previousProgress.chapterIndex)?.title?.trim()?.lowercase()
-            val newTitleCounts = parsed.chapters.groupingBy { it.title.trim().lowercase() }.eachCount()
-            val mappedIndex = if (!oldChapterTitle.isNullOrEmpty() && newTitleCounts[oldChapterTitle] == 1) {
-                parsed.chapters.indexOfFirst { it.title.trim().lowercase() == oldChapterTitle }
-                    .takeIf { it >= 0 }
-                    ?: previousProgress.chapterIndex.coerceIn(0, parsed.chapters.lastIndex)
-            } else {
-                previousProgress.chapterIndex.coerceIn(0, parsed.chapters.lastIndex)
-            }
-            val mappedUrl = "local://$bookId/chapter_${mappedIndex + 1}"
-            val mappedScroll = if (mappedIndex == previousProgress.chapterIndex || !oldChapterTitle.isNullOrEmpty() && newTitleCounts[oldChapterTitle] == 1) {
-                previousProgress.scrollPosition.coerceIn(0.0, 1.0)
-            } else {
-                0.0
-            }
-            db.prepareStatement("""
-                update reading_progress
-                set chapter_url = ?, chapter_index = ?, scroll_position = ?, updated_at = ?
-                where source_id = ? and book_url = ?
-            """.trimIndent()).use { stmt ->
-                stmt.setString(1, mappedUrl)
-                stmt.setInt(2, mappedIndex)
-                stmt.setDouble(3, mappedScroll)
-                stmt.setLong(4, now)
-                stmt.setString(5, sourceId)
-                stmt.setString(6, bookUrl)
-                stmt.executeUpdate()
-            }
+            remapLocalReadingProgress(db, bookId, previousToc, previousProgress, parsed, now)
         }
 
         val imported = getBookshelf(db, sourceId, bookUrl)!!
@@ -289,6 +263,49 @@ fun Database.importLocalBook(
         throw e
     } finally {
         db.autoCommit = true
+    }
+}
+
+internal fun Database.remapLocalReadingProgress(
+    db: Connection,
+    bookId: String,
+    previousToc: List<Chapter>,
+    previousProgress: ReadingProgress,
+    parsed: ParsedBook,
+    now: Long,
+) {
+    if (parsed.chapters.isEmpty()) return
+    val sourceId = LocalBookParser.LOC_BOOK_SOURCE_ID
+    val bookUrl = "local://$bookId"
+    val oldChapterTitle = previousToc.getOrNull(previousProgress.chapterIndex)?.title?.trim()?.lowercase()
+    val newTitleCounts = parsed.chapters.groupingBy { it.title.trim().lowercase() }.eachCount()
+    val mappedIndex = if (!oldChapterTitle.isNullOrEmpty() && newTitleCounts[oldChapterTitle] == 1) {
+        parsed.chapters.indexOfFirst { it.title.trim().lowercase() == oldChapterTitle }
+            .takeIf { it >= 0 }
+            ?: previousProgress.chapterIndex.coerceIn(0, parsed.chapters.lastIndex)
+    } else {
+        previousProgress.chapterIndex.coerceIn(0, parsed.chapters.lastIndex)
+    }
+    val mappedUrl = "local://$bookId/chapter_${mappedIndex + 1}"
+    val mappedScroll = if (mappedIndex == previousProgress.chapterIndex ||
+        (!oldChapterTitle.isNullOrEmpty() && newTitleCounts[oldChapterTitle] == 1)
+    ) {
+        previousProgress.scrollPosition.coerceIn(0.0, 1.0)
+    } else {
+        0.0
+    }
+    db.prepareStatement("""
+        update reading_progress
+        set chapter_url = ?, chapter_index = ?, scroll_position = ?, updated_at = ?
+        where source_id = ? and book_url = ?
+    """.trimIndent()).use { stmt ->
+        stmt.setString(1, mappedUrl)
+        stmt.setInt(2, mappedIndex)
+        stmt.setDouble(3, mappedScroll)
+        stmt.setLong(4, now)
+        stmt.setString(5, sourceId)
+        stmt.setString(6, bookUrl)
+        stmt.executeUpdate()
     }
 }
 
@@ -421,14 +438,42 @@ fun Database.replaceLocalBookCache(
             db.rollback()
             0
         } else {
-            val count = writeLocalBookCaches(db, bookId, parsed, System.currentTimeMillis())
+            val now = System.currentTimeMillis()
+            val previousToc = db.prepareStatement("select chapters_json from book_toc_cache where source_id=? and toc_url=?").use { stmt ->
+                stmt.setString(1, sourceId); stmt.setString(2, "local://$bookId/toc")
+                stmt.executeQuery().use { rs ->
+                    if (rs.next()) runCatching { Json.decodeFromString<List<Chapter>>(rs.getString(1)) }.getOrDefault(emptyList())
+                    else emptyList()
+                }
+            }
+            val previousProgress = db.prepareStatement("select chapter_url, chapter_index, scroll_position, position_started, position_ms from reading_progress where source_id=? and book_url=?").use { stmt ->
+                stmt.setString(1, sourceId); stmt.setString(2, bookUrl)
+                stmt.executeQuery().use { rs ->
+                    if (rs.next()) {
+                        ReadingProgress(
+                            sourceId = sourceId,
+                            bookUrl = bookUrl,
+                            chapterUrl = rs.getString(1),
+                            chapterIndex = rs.getInt(2),
+                            scrollPosition = rs.getDouble(3),
+                            positionStarted = rs.getInt(4) != 0,
+                            updatedAt = now,
+                            positionMs = (rs.getObject(5) as? Number)?.toLong(),
+                        )
+                    } else null
+                }
+            }
+            val count = writeLocalBookCaches(db, bookId, parsed, now)
+            if (previousProgress != null && parsed.chapters.isNotEmpty()) {
+                remapLocalReadingProgress(db, bookId, previousToc, previousProgress, parsed, now)
+            }
             val normExt = LocalBookFormats.normalizeExtension(fileExt ?: existing.localFileExt)
             val resolvedMode = existing.localDeliveryMode?.takeIf { it.isNotBlank() }
                 ?: LocalBookFormats.defaultDeliveryMode(normExt)
             db.prepareStatement("""
                 update book_shelf
                 set catalog_chapters = ?,
-                    local_file_sha256 = coalesce(?, local_file_sha256),
+                    local_file_sha256 = coalesce(local_file_sha256, ?),
                     local_file_ext = coalesce(?, local_file_ext),
                     local_file_size = coalesce(?, local_file_size),
                     local_delivery_mode = coalesce(local_delivery_mode, ?),

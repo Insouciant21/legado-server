@@ -385,6 +385,7 @@ data class SourceLoginStateRecord(
     val author: String? = null,
     val bookKind: String? = null,
     val variables: Map<String, String> = emptyMap(),
+    val expectedLocalFileSha256: String? = null,
 )
 @Serializable data class BookDetails(
     val sourceId: String,
@@ -438,6 +439,7 @@ data class SourceLoginStateRecord(
     val bookAuthor: String? = null,
     val bookKind: String? = null,
     val variables: Map<String, String> = emptyMap(),
+    val expectedLocalFileSha256: String? = null,
 )
 @Serializable data class ChapterContent(
     val title: String? = null,
@@ -712,6 +714,8 @@ enum class SourceStateKind {
     val chapters: List<Chapter> = emptyList(),
     /** 书籍类别（`novel` / `audio` / `comic` / `local` 等），用于精准匹配 WebDAV 进度文件。 */
     val bookKind: String? = null,
+    /** 可选：本地书声明当前客户端持有的原件 SHA-256，防止合并旧目录进度到新替换版本。 */
+    val expectedLocalFileSha256: String? = null,
 )
 @Serializable data class ProgressMergeResponse(
     /** `file` = 采用了进度文件；`database` = 采用数据库（文件不存在/更旧）。 */
@@ -1435,6 +1439,7 @@ data class LocalBookImportItem(
     val deliveryMode: String? = null,
     val existingBookUrl: String? = null,
     val existingName: String? = null,
+    val existingSha256: String? = null,
 )
 
 /** 本地图书导入批量响应 */

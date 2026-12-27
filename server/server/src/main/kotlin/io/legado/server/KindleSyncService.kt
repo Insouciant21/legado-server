@@ -87,6 +87,7 @@ data class KindleDeviceCapabilities(
     val localDeliveryMode: String? = null,
     val localFileExt: String? = null,
     val localFileSha256: String? = null,
+    val localParsedFingerprint: String? = null,
 )
 @Serializable private data class KindleStoredBook(
     val binding: KindleDraftEntry, val book: KindleBook, val chapterUrls: Map<String, String>,
@@ -105,12 +106,14 @@ data class KindleDeviceCapabilities(
     val localDeliveryMode: String? = null,
     val localFileExt: String? = null,
     val localFileSha256: String? = null,
+    val localParsedFingerprint: String? = null,
 )
 @Serializable private data class KindleStoredSyncBook(
     val sourceId: String,
     val bookUrl: String,
     val book: KindleBook,
     val localFileSha256: String? = null,
+    val localParsedFingerprint: String? = null,
 )
 @Serializable private data class KindleStoredChapterUrls(val urls: Map<String, String>)
 @Serializable private data class KindleStoredPublicationRequest(val fingerprint: String, val response: KindlePublication)
@@ -785,10 +788,40 @@ class KindleSyncService(
             localDeliveryMode = value.localDeliveryMode,
             localFileExt = value.localFileExt,
             localFileSha256 = value.localFileSha256,
+            localParsedFingerprint = value.localParsedFingerprint,
         )
 
     private fun KindleStoredBook.toSyncBook(): KindleStoredSyncBook =
-        KindleStoredSyncBook(binding.sourceId, binding.bookUrl, book.forKindleWire(), binding.localFileSha256)
+        KindleStoredSyncBook(
+            binding.sourceId,
+            binding.bookUrl,
+            book.forKindleWire(),
+            binding.localFileSha256,
+            binding.localParsedFingerprint,
+        )
+
+    /**
+     * 计算本地书当前解析结果（目录结构 + 正文统计）指纹，用于识别同 SHA 重解析或跨格式解析语义变化。
+     */
+    private fun localParsedFingerprint(db: Connection, sourceId: String, bookUrl: String, tocUrl: String): String? {
+        if (!isLocalBinding(sourceId, bookUrl)) return null
+        val tocJson = db.prepareStatement("select chapters_json from book_toc_cache where source_id=? and toc_url=?").use { stmt ->
+            stmt.setString(1, sourceId); stmt.setString(2, tocUrl)
+            stmt.executeQuery().use { rs -> if (rs.next()) rs.getString(1) else null }
+        } ?: db.prepareStatement("select chapters_json from book_toc_cache where source_id=? and toc_url=?").use { stmt ->
+            stmt.setString(1, sourceId); stmt.setString(2, bookUrl)
+            stmt.executeQuery().use { rs -> if (rs.next()) rs.getString(1) else null }
+        } ?: ""
+        val contentSummary = db.prepareStatement(
+            "select count(*), coalesce(sum(length(content)), 0), coalesce(max(updated_at), 0) from book_content_cache where source_id=? and book_url=?"
+        ).use { stmt ->
+            stmt.setString(1, sourceId); stmt.setString(2, bookUrl)
+            stmt.executeQuery().use { rs ->
+                if (rs.next()) "${rs.getInt(1)}:${rs.getLong(2)}:${rs.getLong(3)}" else "0:0:0"
+            }
+        }
+        return sha("$tocJson\u0000$contentSummary")
+    }
 
     private fun resolveLocalFileInfo(shelf: BookshelfItem): Triple<String?, String?, String?> {
         if (!isLocalBinding(shelf.sourceId, shelf.bookUrl)) return Triple(null, null, null)
@@ -821,12 +854,14 @@ class KindleSyncService(
                     sourceFingerprint(sourceRecord?.json).also { sourceFingerprints[shelf.sourceId] = it }
                 }
                 val (localMode, localExt, localSha) = resolveLocalFileInfo(shelf)
+                val parsedFp = localParsedFingerprint(db, shelf.sourceId, shelf.bookUrl, shelf.tocUrl)
                 KindleDraftEntry(
                     bookId, shelf.name, shelf.author, shelf.sourceId, shelf.bookUrl, shelf.tocUrl,
                     sourceRecord?.json, fingerprint, coverRef(shelf),
                     localDeliveryMode = localMode,
                     localFileExt = localExt,
                     localFileSha256 = localSha,
+                    localParsedFingerprint = parsedFp,
                 )
             }
             .sortedBy { it.bookId }
@@ -845,6 +880,7 @@ class KindleSyncService(
                 draft.localDeliveryMode != null && previous.localDeliveryMode != draft.localDeliveryMode -> "update_book"
                 draft.localFileExt != null && previous.localFileExt != draft.localFileExt -> "update_book"
                 draft.localFileSha256 != null && previous.localFileSha256 != draft.localFileSha256 -> "update_book"
+                draft.localParsedFingerprint != null && previous.localParsedFingerprint != draft.localParsedFingerprint -> "update_book"
                 else -> null
             }
             operation?.let { KindleDraftChange(it, draft.bookId, draft.title) }
@@ -852,7 +888,14 @@ class KindleSyncService(
             .map { KindleDraftChange("delete_book", it.bookId, it.title) }
         val head = db.read<KindlePublication>("meta", "publication")?.publicationId
         val version = "draft_" + sha(json.encodeToString(listOf(head) + fingerprinted.flatMap {
-            listOf(it.second, it.first.coverRef, it.first.localDeliveryMode, it.first.localFileExt, it.first.localFileSha256)
+            listOf(
+                it.second,
+                it.first.coverRef,
+                it.first.localDeliveryMode,
+                it.first.localFileExt,
+                it.first.localFileSha256,
+                it.first.localParsedFingerprint,
+            )
         }))
         return KindleDraftResponse(version, head, changes.sortedBy { it.bookId })
     }
@@ -957,10 +1000,13 @@ class KindleSyncService(
                 val previous = db.read<KindleStoredBook>("published-book", entry.bookId)
                 previousVersions[entry.bookId] = previous?.book?.tocVersion
                 val changed = previous == null || bindingFingerprint(previous.binding) != bindingFingerprint(entry)
-                val localFileChanged = previous != null && isLocalBinding(entry) &&
-                    previous.binding.localFileSha256 != entry.localFileSha256
-                // 本地文件被替换时同步递增 bindingVersion，防止旧版未上传的 Kindle 进度事件跨版本污染新目录，
-                // 并让 adoptNativeProgress 重新采纳已按新目录重映射的本地进度。
+                val localFileChanged = previous != null && isLocalBinding(entry) && (
+                    previous.binding.localFileSha256 != entry.localFileSha256 ||
+                        previous.binding.localFileExt != entry.localFileExt ||
+                        previous.binding.localParsedFingerprint != entry.localParsedFingerprint
+                    )
+                // 本地文件被替换、扩展名变化或同 SHA 重解析改变目录/正文时同步递增 bindingVersion 并刷新 frozenToc，
+                // 禁止复用旧目录与旧正文，并让 adoptNativeProgress 重新采纳已重映射的本地进度。
                 val version = if (changed || localFileChanged) id("binding_") else previous.book.bindingVersion
                 val updated = materialize(
                     entry, previous, version, bindingChanged = changed,
@@ -1369,6 +1415,7 @@ class KindleSyncService(
                 previous.binding.localDeliveryMode == binding.localDeliveryMode &&
                 previous.binding.localFileExt == binding.localFileExt &&
                 previous.binding.localFileSha256 == binding.localFileSha256 &&
+                previous.binding.localParsedFingerprint == binding.localParsedFingerprint &&
                 descriptor.sourceHash == artifactSourceHash(binding, book) &&
                 descriptor.bindingVersion == book.bindingVersion &&
                 descriptor.tocVersion == book.tocVersion &&
@@ -1381,8 +1428,8 @@ class KindleSyncService(
     }
 
     /**
-     * 校验本地书在书架中的最新原件 SHA 是否仍与当前已发布快照一致。
-     * 在「本地文件替换提交」与「Kindle 重新上架」之间的窗口期内，若原件 SHA 已变化，
+     * 校验本地书在书架中的最新原件 SHA 与解析指纹是否仍与当前已发布快照一致。
+     * 在「本地文件替换/重解析提交」与「Kindle 重新上架」之间的窗口期内，若原件 SHA 或解析目录指纹已变化，
      * 必须暂停双向进度同步（不采纳新目录进度到旧快照，也不允许旧 Kindle 覆盖新书进度）。
      */
     private fun isLocalPublishedCurrent(
@@ -1391,13 +1438,22 @@ class KindleSyncService(
         sourceId: String,
         bookUrl: String,
         publishedLocalSha: String? = null,
+        publishedParsedFp: String? = null,
     ): Boolean {
         if (!isLocalBinding(sourceId, bookUrl)) return true
         val currentShelf = database.getBookshelf(db, sourceId, bookUrl) ?: return false
+        val summary = if (publishedLocalSha == null || publishedParsedFp == null) {
+            db.read<KindlePublishedSummary>("published-summary", bookId)
+        } else null
         val currentSha = currentShelf.localFileSha256?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
-        val pubSha = (publishedLocalSha ?: db.read<KindlePublishedSummary>("published-summary", bookId)?.localFileSha256)
+        val pubSha = (publishedLocalSha ?: summary?.localFileSha256)
             ?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
         if (currentSha != null && currentSha != pubSha) return false
+        val pubParsedFp = (publishedParsedFp ?: summary?.localParsedFingerprint)?.takeIf { it.isNotBlank() }
+        if (pubParsedFp != null) {
+            val currentParsedFp = localParsedFingerprint(db, sourceId, bookUrl, currentShelf.tocUrl)
+            if (currentParsedFp != pubParsedFp) return false
+        }
         return true
     }
 
@@ -1407,8 +1463,9 @@ class KindleSyncService(
         bookUrl: String,
         book: KindleBook,
         publishedLocalSha: String? = null,
+        publishedParsedFp: String? = null,
     ): Boolean {
-        if (!isLocalPublishedCurrent(db, book.bookId, sourceId, bookUrl, publishedLocalSha)) return false
+        if (!isLocalPublishedCurrent(db, book.bookId, sourceId, bookUrl, publishedLocalSha, publishedParsedFp)) return false
         val canonical = db.read<KindleCanonicalProgress>("progress", book.bookId)
         val native = database.getProgress(db, sourceId, bookUrl) ?: return false
         val sameBinding = canonical != null && canonical.bindingVersion == book.bindingVersion
@@ -1433,7 +1490,14 @@ class KindleSyncService(
     }
 
     private fun adoptNativeProgress(db: Connection, stored: KindleStoredBook) =
-        adoptNativeProgress(db, stored.binding.sourceId, stored.binding.bookUrl, stored.book, stored.binding.localFileSha256)
+        adoptNativeProgress(
+            db,
+            stored.binding.sourceId,
+            stored.binding.bookUrl,
+            stored.book,
+            stored.binding.localFileSha256,
+            stored.binding.localParsedFingerprint,
+        )
 
     /**
      * Import only WebUI/Android progress that has changed since the canonical
@@ -1445,14 +1509,21 @@ class KindleSyncService(
             .associateBy { it.sourceId + "\u0000" + it.bookUrl }
         for (native in database.listReadingAnchors()) {
             val summary = summariesByBook[native.sourceId + "\u0000" + native.bookUrl] ?: continue
-            if (!isLocalPublishedCurrent(db, summary.bookId, native.sourceId, native.bookUrl, summary.localFileSha256)) continue
+            if (!isLocalPublishedCurrent(db, summary.bookId, native.sourceId, native.bookUrl, summary.localFileSha256, summary.localParsedFingerprint)) continue
             val canonical = db.read<KindleCanonicalProgress>("progress", summary.bookId)
             if (canonical != null &&
                 canonical.bindingVersion == summary.bindingVersion &&
                 canonical.nativeUpdatedAt == native.updatedAt
             ) continue
             val stored = db.read<KindleStoredSyncBook>("sync-book", summary.bookId) ?: continue
-            adoptNativeProgress(db, native.sourceId, native.bookUrl, stored.book, stored.localFileSha256 ?: summary.localFileSha256)
+            adoptNativeProgress(
+                db,
+                native.sourceId,
+                native.bookUrl,
+                stored.book,
+                stored.localFileSha256 ?: summary.localFileSha256,
+                stored.localParsedFingerprint ?: summary.localParsedFingerprint,
+            )
         }
     }
 
@@ -1464,7 +1535,7 @@ class KindleSyncService(
             if (!capabilities.supports(stored.book.epub)) return@mapNotNull null
             // Published books are immutable complete snapshots. Cache refreshes commit
             // a replacement only after every chapter and its EPUB are ready.
-            adoptNativeProgress(db, stored.sourceId, stored.bookUrl, stored.book, stored.localFileSha256)
+            adoptNativeProgress(db, stored.sourceId, stored.bookUrl, stored.book, stored.localFileSha256, stored.localParsedFingerprint)
             val progress = db.read<KindleCanonicalProgress>("progress", stored.book.bookId)
                 ?.takeIf { it.bindingVersion == stored.book.bindingVersion }
                 ?.position?.copy(bindingVersion = stored.book.bindingVersion)
@@ -2296,12 +2367,26 @@ class KindleSyncService(
                 val deleted = db.read<KindleDeletedBook>("deleted-book", event.bookId) != null
                 KindleProgressResult(event.eventId, "rejected", errorCode = if (deleted) "book_deleted" else "book_not_published")
             } else if (published.book.bindingVersion != event.bindingVersion ||
-                !isLocalPublishedCurrent(db, published.book.bookId, published.sourceId, published.bookUrl, published.localFileSha256)
+                !isLocalPublishedCurrent(
+                    db,
+                    published.book.bookId,
+                    published.sourceId,
+                    published.bookUrl,
+                    published.localFileSha256,
+                    published.localParsedFingerprint,
+                )
             ) {
-                // 书籍已换源、已重新上架，或本地原件已替换但尚未重新上架：拒绝旧版本进度写入，避免污染新目录
+                // 书籍已换源、已重新上架，或本地原件已替换/重解析但尚未重新上架：拒绝旧版本进度写入，避免污染新目录
                 KindleProgressResult(event.eventId, "rejected", errorCode = "binding_version_mismatch")
             } else {
-                adoptNativeProgress(db, published.sourceId, published.bookUrl, published.book, published.localFileSha256)
+                adoptNativeProgress(
+                    db,
+                    published.sourceId,
+                    published.bookUrl,
+                    published.book,
+                    published.localFileSha256,
+                    published.localParsedFingerprint,
+                )
                 val chapter = published.book.chapters.singleOrNull { it.chapterId == event.chapterId }
                 val current = db.read<KindleCanonicalProgress>("progress", event.bookId)
                 val candidate = KindleProgressPosition(chapterId = event.chapterId, chapterIndex = event.chapterIndex,
@@ -2439,6 +2524,7 @@ class KindleSyncService(
             published.binding.sourceId,
             published.binding.bookUrl,
             published.binding.localFileSha256,
+            published.binding.localParsedFingerprint,
         )
         if ((bindingMismatch || localFileStale) && request.resolution == "kindle") {
             fail(409, "conflict_stale", "书籍版本已变化，不能将旧版 Kindle 位置应用到当前目录，请选择保留服务端进度")

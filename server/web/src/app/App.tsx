@@ -130,19 +130,8 @@ export default function App() {
 
   useEffect(() => {
     const handleOnline = () => {
-      void flushOfflineProgress(async item => {
-        await api.saveProgress(
-          item.sourceId,
-          item.bookUrl,
-          item.chapterUrl,
-          item.chapterIndex,
-          item.scrollPosition,
-          item.chapterTitle,
-          item.positionMs,
-          item.bookKind,
-          item.expectedLocalFileSha256,
-        )
-      })
+      // 使用不吞网络异常的 submitOfflineProgress，确保网络仍不可达时不误删待提交队列项
+      void flushOfflineProgress(item => api.submitOfflineProgress(item))
     }
     window.addEventListener('online', handleOnline)
     return () => window.removeEventListener('online', handleOnline)
@@ -350,6 +339,7 @@ export default function App() {
           tocUrl: safeDetails.tocUrl,
           bookKind: safeDetails.bookKind,
           variables: safeDetails.variables,
+          expectedLocalFileSha256: item.localFileSha256,
         }),
         api.progress(safeDetails.sourceId, item.bookUrl).catch(() => undefined),
       ])
@@ -361,6 +351,7 @@ export default function App() {
           bookUrl: item.bookUrl,
           chapters,
           bookKind: item.bookKind,
+          expectedLocalFileSha256: item.localFileSha256,
         })
         if (merged?.progress) mergedProgress = merged.progress
       } catch {

@@ -24,8 +24,10 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.locks.ReentrantLock
+import java.util.concurrent.locks.ReentrantReadWriteLock
 import kotlin.concurrent.withLock
+
+class LocalReplaceConflictException(message: String) : IllegalStateException(message)
 
 /**
  * 本地电子书流式落盘、安全校验、并发串行化、内容寻址原件与异步导入服务。
@@ -50,7 +52,7 @@ class LocalBookImportService(
     private val runningJobs = ConcurrentHashMap<String, Job>()
     private val activeStagedFiles = ConcurrentHashMap.newKeySet<Path>()
     private val activeJobCount = AtomicInteger(0)
-    private val localLock = ReentrantLock(true)
+    private val localLock = ReentrantReadWriteLock(true)
     private val started = AtomicBoolean(false)
     private val stopping = AtomicBoolean(false)
 
@@ -83,7 +85,27 @@ class LocalBookImportService(
     }
 
     /** 协调所有本地原件写操作（上传/WebDAV/重解析/单删/批删），保证磁盘与 SQLite 一致。 */
-    fun <T> withLocalLock(block: () -> T): T = localLock.withLock(block)
+    fun <T> withLocalLock(block: () -> T): T = localLock.writeLock().withLock(block)
+
+    /** 本地原件并发读锁：多个下载/漫画读请求并发执行，同时阻止并发替换在打开句柄前删除目标文件。 */
+    fun <T> withLocalReadLock(block: () -> T): T = localLock.readLock().withLock(block)
+
+    /** 统一幂等回收整批暂存结果与任何额外临时路径，并同步注销 `activeStagedFiles`。 */
+    fun cleanupStagedResults(
+        results: Collection<StageResult>,
+        extraTempFiles: Collection<Path> = emptyList(),
+    ) {
+        for (result in results) {
+            if (result is StageResult.Ok) {
+                result.staged.cleanup()
+            }
+        }
+        for (path in extraTempFiles) {
+            val normalized = path.toAbsolutePath().normalize()
+            runCatching { Files.deleteIfExists(normalized) }
+            activeStagedFiles.remove(normalized)
+        }
+    }
 
     /** 删除指定本地书在 `local_books/` 下的全部原件（调用方应在 `withLocalLock` 内或紧随 DB 删除调用）。 */
     fun deleteLocalBookFiles(bookId: String) {
@@ -375,10 +397,12 @@ class LocalBookImportService(
         replaceBookUrl: String? = null,
         isSingleFileBatch: Boolean = true,
         checkCancelled: () -> Unit = {},
+        expectedReplaceSha256: String? = null,
     ): LocalBookImportItem {
         val action = LocalBookFormats.normalizeDuplicateAction(duplicateAction)
         val deliveryMode = LocalBookFormats.resolveDeliveryMode(staged.ext, requestedDeliveryMode)
         val cleanReplaceUrl = replaceBookUrl?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanExpectedReplaceSha = expectedReplaceSha256?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
 
         return try {
             checkCancelled()
@@ -411,8 +435,15 @@ class LocalBookImportService(
                 if (stopping.get()) throw CancellationException("服务正在关闭")
                 val replaceTarget: BookshelfItem? = when {
                     cleanReplaceUrl != null -> {
-                        database.getBookshelf(LocalBookParser.LOC_BOOK_SOURCE_ID, cleanReplaceUrl)
+                        val target = database.getBookshelf(LocalBookParser.LOC_BOOK_SOURCE_ID, cleanReplaceUrl)
                             ?: return@withLocalLock failedItem(staged, deliveryMode, "目标本地书籍不存在或已被删除，无法替换")
+                        if (cleanExpectedReplaceSha != null) {
+                            val currentSha = target.localFileSha256?.trim()?.lowercase()
+                            if (currentSha == null || currentSha != cleanExpectedReplaceSha) {
+                                throw LocalReplaceConflictException("目标书籍已被其他操作更新，请刷新书架后再确认替换")
+                            }
+                        }
+                        target
                     }
                     action == LocalBookFormats.DUPLICATE_SKIP -> {
                         val dup = database.findLocalBookBySha256(staged.sha256)
@@ -429,8 +460,9 @@ class LocalBookImportService(
                 val bookId = replaceTarget?.let { LocalBookFormats.extractBookId(it.bookUrl) }
                     ?: UUID.randomUUID().toString().replace("-", "")
 
-                // 先以纯内容哈希暂存封面（book=null，不覆盖/破坏旧封面路径），返回实际 key 与真实 MIME
-                val savedCover = saveCoverByContentHash(parsed)
+                // 替换且目标已有封面时严格保留用户现有封面（含手动上传封面），避免被自动生成的 SVG 或新书封面覆盖并删除
+                val preserveExistingCover = replacing && !replaceTarget?.coverKey.isNullOrBlank()
+                val savedCover = if (preserveExistingCover) null else saveCoverByContentHash(parsed)
 
                 // 内容寻址目标路径：<bookId>-<sha256>.<ext>，不覆盖旧版本文件；
                 // 若同 SHA 目标已存在但长度或哈希异常（磁盘截断/损坏），使用本次已校验的暂存文件原子修复。
@@ -514,6 +546,8 @@ class LocalBookImportService(
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
+        } catch (conflict: LocalReplaceConflictException) {
+            throw conflict
         } catch (error: Exception) {
             failedItem(staged, deliveryMode, error.message ?: "解析失败")
         } finally {
@@ -563,6 +597,7 @@ class LocalBookImportService(
             deliveryMode = existing.localDeliveryMode ?: deliveryMode,
             existingBookUrl = existing.bookUrl,
             existingName = existing.name,
+            existingSha256 = existing.localFileSha256 ?: staged.sha256,
             error = "书架中已存在相同文件：《${existing.name}》",
         )
 
@@ -595,10 +630,11 @@ class LocalBookImportService(
         requestedDeliveryMode: String? = null,
         duplicateAction: String = LocalBookFormats.DUPLICATE_SKIP,
         replaceBookUrl: String? = null,
+        expectedReplaceSha256: String? = null,
     ): LocalBookImportJobStatus? {
         pruneOldJobs()
         if (stopping.get()) {
-            stagedItems.forEach { if (it is StageResult.Ok) it.staged.cleanup() }
+            cleanupStagedResults(stagedItems)
             return null
         }
         val jobId = "import_" + UUID.randomUUID().toString().replace("-", "").take(16)
@@ -608,7 +644,7 @@ class LocalBookImportService(
             return done
         }
         if (!tryAcquireJobPermit()) {
-            stagedItems.forEach { if (it is StageResult.Ok) it.staged.cleanup() }
+            cleanupStagedResults(stagedItems)
             return null
         }
 
@@ -635,14 +671,23 @@ class LocalBookImportService(
                     if (stopping.get()) throw CancellationException("服务正在关闭")
                     val item = when (stageResult) {
                         is StageResult.Failed -> stageResult.item
-                        is StageResult.Ok -> importStagedFile(
-                            staged = stageResult.staged,
-                            requestedDeliveryMode = requestedDeliveryMode,
-                            duplicateAction = duplicateAction,
-                            replaceBookUrl = replaceBookUrl,
-                            isSingleFileBatch = isSingleFile,
-                            checkCancelled = { ensureActive() },
-                        )
+                        is StageResult.Ok -> try {
+                            importStagedFile(
+                                staged = stageResult.staged,
+                                requestedDeliveryMode = requestedDeliveryMode,
+                                duplicateAction = duplicateAction,
+                                replaceBookUrl = replaceBookUrl,
+                                isSingleFileBatch = isSingleFile,
+                                checkCancelled = { ensureActive() },
+                                expectedReplaceSha256 = expectedReplaceSha256,
+                            )
+                        } catch (conflict: LocalReplaceConflictException) {
+                            failedItem(
+                                stageResult.staged,
+                                LocalBookFormats.resolveDeliveryMode(stageResult.staged.ext, requestedDeliveryMode),
+                                conflict.message ?: "目标书籍版本已变更，请刷新后重试",
+                            )
+                        }
                     }
                     results.add(item)
                     when (item.status) {

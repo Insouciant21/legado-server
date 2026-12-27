@@ -172,12 +172,16 @@ object LocalBookExtendedParsers {
                     }
                 }
                 val sortedUniqueOffsets = resolvedEntries.map { it.startOffset }.distinct().sorted()
+                val nextOffsetByStart = HashMap<Int, Int>(sortedUniqueOffsets.size)
+                for (j in 0 until sortedUniqueOffsets.lastIndex) {
+                    nextOffsetByStart[sortedUniqueOffsets[j]] = sortedUniqueOffsets[j + 1]
+                }
                 val seenSpans = hashSetOf<Pair<Int, Int>>()
                 for (i in resolvedEntries.indices) {
                     val entry = resolvedEntries[i]
                     val nextEntryOffset = resolvedEntries.getOrNull(i + 1)?.startOffset
                     if (entry.isVolume && nextEntryOffset == entry.startOffset) continue
-                    val nextStrictOffset = sortedUniqueOffsets.firstOrNull { it > entry.startOffset } ?: totalBytes
+                    val nextStrictOffset = nextOffsetByStart[entry.startOffset] ?: totalBytes
                     val endOffset = if (nextEntryOffset != null && nextEntryOffset > entry.startOffset) {
                         minOf(nextEntryOffset, nextStrictOffset)
                     } else {
@@ -225,39 +229,89 @@ object LocalBookExtendedParsers {
         }
 
         if (flatToc.isNotEmpty()) {
-            if (book.sectionIdMap[0] == null) {
-                book.sections.firstOrNull { it.href.isNotEmpty() }?.let { firstSection ->
-                    val html = book.getSectionText(firstSection)
-                    val doc = Jsoup.parse(html)
+            // 完整解析并验证所有 NCX 目录项；若任一项无法定位或顺序不可信则整体回退到全线性 section 提取，
+            // 绝不静默跳过章节或丢失首项前、跨 section 中段或末项后的正文。
+            data class ResolvedKf8Entry(
+                val label: String,
+                val href: String,
+                val isVolume: Boolean,
+                val sectionIndex: Int,
+                val fid: Int,
+                val offset: Int,
+            )
+
+            var tocReliable = true
+            val resolved = mutableListOf<ResolvedKf8Entry>()
+            for (entry in flatToc) {
+                val pos = book.parsePosURI(entry.href)
+                val sec = if (pos != null) book.getSectionByHref(entry.href) else null
+                if (pos == null || pos.offset < 0 || sec == null) {
+                    tocReliable = false
+                    break
+                }
+                resolved.add(ResolvedKf8Entry(entry.label, entry.href, entry.isVolume, sec.index, pos.fid, pos.offset))
+            }
+
+            if (tocReliable && resolved.isNotEmpty()) {
+                // 校验目录位置按 (sectionIndex, fid, offset) 单调非递减，乱序目录直接整体回退全线性提取
+                for (i in 1 until resolved.size) {
+                    val prev = resolved[i - 1]
+                    val curr = resolved[i]
+                    val ordered = curr.sectionIndex > prev.sectionIndex ||
+                        (curr.sectionIndex == prev.sectionIndex &&
+                            (curr.fid > prev.fid || (curr.fid == prev.fid && curr.offset >= prev.offset)))
+                    if (!ordered) {
+                        tocReliable = false
+                        break
+                    }
+                }
+            }
+
+            if (tocReliable && resolved.isNotEmpty()) {
+                // 1. 首项之前的所有线性 section + 首项所在 section 中位于首项之前的前置正文
+                val first = resolved.first()
+                val preambleSb = StringBuilder()
+                for (secIdx in 0 until first.sectionIndex) {
+                    val sec = book.sections[secIdx]
+                    if (sec.linear) preambleSb.append(book.getSectionText(sec))
+                }
+                preambleSb.append(book.getTextBeforeHref(first.href))
+                if (preambleSb.isNotEmpty()) {
+                    val doc = Jsoup.parse(preambleSb.toString())
                     val text = LocalBookParser.htmlToText(doc)
                     if (text.isNotBlank()) {
                         val title = doc.select("title, h1, h2").firstOrNull()?.text()?.trim()?.take(40)?.ifBlank { null } ?: "卷首"
                         appendChapter(title, text)
                     }
                 }
-            }
-            for (i in flatToc.indices) {
-                val entry = flatToc[i]
-                val nextHref = flatToc.getOrNull(i + 1)?.href
-                if (entry.isVolume && entry.href == nextHref) continue
-                var section = book.getSectionByHref(entry.href) ?: continue
-                val nextPos = nextHref?.let { book.parsePosURI(it) }
-                val sb = StringBuilder()
-                sb.append(book.getTextByHref(entry.href, nextHref))
-                var guard = 0
-                while (guard++ < 10_000) {
-                    if (nextPos != null && section.frags.any { it.index == nextPos.fid }) break
-                    section = section.next ?: break
-                    if (!section.linear) continue
-                    if (nextHref != null && section.href == nextHref) break
-                    if (book.sectionIdMap[section.index] != null) break
-                    sb.append(book.getSectionText(section))
-                }
-                val doc = Jsoup.parse(sb.toString())
-                doc.select("title, [style*=display:none]").remove()
-                val text = LocalBookParser.htmlToText(doc)
-                if (text.isNotBlank()) {
-                    appendChapter(entry.label, text)
+
+                // 2. 逐项按精确连续区间 [curr, next) 提取（完整覆盖同 section、跨多 section 与下一 section 中段前置正文）
+                for (i in resolved.indices) {
+                    val curr = resolved[i]
+                    val next = resolved.getOrNull(i + 1)
+                    if (next != null && curr.sectionIndex == next.sectionIndex && curr.fid == next.fid && curr.offset == next.offset) {
+                        continue
+                    }
+                    val sb = StringBuilder()
+                    if (next != null && curr.sectionIndex == next.sectionIndex) {
+                        sb.append(book.getTextByHref(curr.href, next.href))
+                    } else {
+                        sb.append(book.getTextByHref(curr.href, null))
+                        val endSecExclusive = next?.sectionIndex ?: book.sections.size
+                        for (secIdx in (curr.sectionIndex + 1) until endSecExclusive) {
+                            val sec = book.sections[secIdx]
+                            if (sec.linear) sb.append(book.getSectionText(sec))
+                        }
+                        if (next != null) {
+                            sb.append(book.getTextBeforeHref(next.href))
+                        }
+                    }
+                    val doc = Jsoup.parse(sb.toString())
+                    doc.select("title, [style*=display:none]").remove()
+                    val text = LocalBookParser.htmlToText(doc)
+                    if (text.isNotBlank()) {
+                        appendChapter(curr.label, text)
+                    }
                 }
             }
         }
@@ -584,8 +638,15 @@ object LocalBookExtendedParsers {
      * 4. 若文档加密或存在无法解压的对象流导致无法确认总页数，则返回 `null`（页数未知）而非输出局部截断值。
      */
     private fun countPdfPages(file: Path): Int? {
-        val pagesRegex = Regex("""/Type\s*/Pages\b[^>]{0,2048}?/Count\s+(\d+)|/Count\s+(\d+)[^>]{0,2048}?/Type\s*/Pages\b""")
+        // 负向前瞻排除间接对象引用（如 `/Count 12 0 R`），避免把对象编号误当作总页数
+        val pagesRegex = Regex(
+            """/Type\s*/Pages\b[^>]{0,4096}?/Count\s+(\d+)(?!\s+\d+\s+R\b)|/Count\s+(\d+)(?!\s+\d+\s+R\b)[^>]{0,4096}?/Type\s*/Pages\b""",
+        )
+        val indirectCountRegex = Regex(
+            """/Type\s*/Pages\b[^>]{0,4096}?/Count\s+\d+\s+\d+\s+R\b|/Count\s+\d+\s+\d+\s+R\b[^>]{0,4096}?/Type\s*/Pages\b""",
+        )
         val pageLeafRegex = Regex("""/Type\s*/Page(?![a-zA-Z])""")
+        val eofRegex = Regex("""%%EOF""")
         val fileSize = runCatching { Files.size(file) }.getOrDefault(0L)
         if (fileSize <= 0L) return null
 
@@ -595,7 +656,10 @@ object LocalBookExtendedParsers {
         var unreadableObjStmCount = 0
         var objStmTruncated = false
         var sawEncrypt = false
+        var sawIndirectCount = false
+        var eofCount = 0
         var lastCountedGlobalEnd = -1L
+        var lastEofGlobalEnd = -1L
 
         val chunkBuf = ByteArray(256 * 1024)
         var overlap = ""
@@ -613,6 +677,9 @@ object LocalBookExtendedParsers {
 
                 if (!sawEncrypt && chunk.contains("/Encrypt")) {
                     sawEncrypt = true
+                }
+                if (!sawIndirectCount && indirectCountRegex.containsMatchIn(chunk)) {
+                    sawIndirectCount = true
                 }
 
                 // 1. 全文件扫描 /Type /Pages /Count（取最大值的幂等操作不怕重叠）
@@ -638,7 +705,7 @@ object LocalBookExtendedParsers {
                     }
                 }
 
-                // 3. 精确全局偏移去重统计 /Type /Page 叶子，非 EOF 时保留最后 1 字节给下一块以保证 lookahead 准确
+                // 3. 精确全局偏移去重统计 /Type /Page 叶子与 %%EOF 次数
                 val safeLastExclusive = if (isEof) chunk.length else (chunk.length - 1).coerceAtLeast(0)
                 pageLeafRegex.findAll(chunk).forEach { match ->
                     if (match.range.last < safeLastExclusive) {
@@ -647,6 +714,13 @@ object LocalBookExtendedParsers {
                             plainLeafCount++
                             lastCountedGlobalEnd = globalEnd
                         }
+                    }
+                }
+                eofRegex.findAll(chunk).forEach { match ->
+                    val globalEnd = chunkGlobalStart + match.range.last.toLong()
+                    if (globalEnd > lastEofGlobalEnd) {
+                        eofCount++
+                        lastEofGlobalEnd = globalEnd
                     }
                 }
 
@@ -689,6 +763,9 @@ object LocalBookExtendedParsers {
                         unreadableObjStmCount++
                         continue
                     }
+                    if (!sawIndirectCount && indirectCountRegex.containsMatchIn(inflated)) {
+                        sawIndirectCount = true
+                    }
                     pagesRegex.findAll(inflated).forEach { match ->
                         val count = (match.groupValues[1].ifEmpty { match.groupValues[2] }).toIntOrNull() ?: 0
                         if (count in 1..100_000 && count > maxPagesCount) maxPagesCount = count
@@ -699,12 +776,15 @@ object LocalBookExtendedParsers {
         }
 
         val totalLeaves = plainLeafCount + objStmLeafCount
-        // 只要文档加密、存在未能解压的对象流或对象流数量超过扫描上限，就无法确认根页面树总页数，
-        // 统一返回 null（页数未知），避免把局部子树计数当成全书总页数。
-        if (sawEncrypt || unreadableObjStmCount > 0 || objStmTruncated) {
+        // 存在加密、间接 /Count 引用、不可读 /ObjStm 或 /ObjStm 截断时统一返回 null（页数未知）
+        if (sawEncrypt || sawIndirectCount || unreadableObjStmCount > 0 || objStmTruncated) {
             return null
         }
-        if (maxPagesCount > 0) return maxPagesCount
+        if (maxPagesCount > 0) {
+            // 非增量 PDF 中若观测到的叶子数明显超过最大 /Count，说明根页面树可能未被完整捕获，宁可返回页数未知
+            if (eofCount <= 1 && totalLeaves > maxPagesCount) return null
+            return maxPagesCount
+        }
         return totalLeaves.takeIf { it > 0 }
     }
 
@@ -857,13 +937,26 @@ object LocalBookExtendedParsers {
                     ZipFile(file.toFile()).use { zip ->
                         val list = mutableListOf<String>()
                         var count = 0
+                        var totalDeclaredExpanded = 0L
                         val enumeration = zip.entries()
                         while (enumeration.hasMoreElements()) {
                             val entry = enumeration.nextElement()
                             count++
                             require(count <= LocalBookFormats.MAX_ZIP_ENTRIES) { "归档条目数超过安全上限" }
-                            if (!entry.isDirectory && isComicImageName(entry.name)) {
-                                list.add(entry.name)
+                            if (!entry.isDirectory) {
+                                val declaredSize = entry.size
+                                if (declaredSize >= 0L) {
+                                    require(declaredSize <= LocalBookFormats.MAX_ZIP_SINGLE_ENTRY_BYTES) {
+                                        "CBZ 单页图片体积超出安全上限（${LocalBookFormats.MAX_ZIP_SINGLE_ENTRY_BYTES / 1024 / 1024} MiB）"
+                                    }
+                                    totalDeclaredExpanded += declaredSize
+                                    require(totalDeclaredExpanded <= LocalBookFormats.MAX_ZIP_EXPANDED_BYTES) {
+                                        "CBZ 归档解压总体积超出安全上限（${LocalBookFormats.MAX_ZIP_EXPANDED_BYTES / 1024 / 1024} MiB）"
+                                    }
+                                }
+                                if (isComicImageName(entry.name)) {
+                                    list.add(entry.name)
+                                }
                             }
                         }
                         list.sortedWith(NATURAL_PATH_COMPARATOR)
@@ -872,12 +965,28 @@ object LocalBookExtendedParsers {
                     Archive(file.toFile()).use { archive ->
                         val list = mutableListOf<String>()
                         var count = 0
+                        var totalDeclaredExpanded = 0L
                         for (header in archive.fileHeaders) {
                             count++
                             require(count <= LocalBookFormats.MAX_ZIP_ENTRIES) { "归档条目数超过安全上限" }
-                            val name = header.fileName
-                            if (!header.isDirectory && isComicImageName(name)) {
-                                list.add(name)
+                            if (header.isEncrypted) {
+                                error("不支持加密的 CBR 漫画归档")
+                            }
+                            if (!header.isDirectory) {
+                                val declaredSize = header.fullUnpackSize
+                                if (declaredSize > 0L) {
+                                    require(declaredSize <= LocalBookFormats.MAX_ZIP_SINGLE_ENTRY_BYTES) {
+                                        "CBR 单页图片体积超出安全上限（${LocalBookFormats.MAX_ZIP_SINGLE_ENTRY_BYTES / 1024 / 1024} MiB）"
+                                    }
+                                    totalDeclaredExpanded += declaredSize
+                                    require(totalDeclaredExpanded <= LocalBookFormats.MAX_ZIP_EXPANDED_BYTES) {
+                                        "CBR 归档解压总体积超出安全上限（${LocalBookFormats.MAX_ZIP_EXPANDED_BYTES / 1024 / 1024} MiB）"
+                                    }
+                                }
+                                val name = header.fileName
+                                if (isComicImageName(name)) {
+                                    list.add(name)
+                                }
                             }
                         }
                         list.sortedWith(NATURAL_PATH_COMPARATOR)
