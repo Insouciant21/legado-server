@@ -8,7 +8,9 @@ import {
   pruneOfflineProgressBefore,
   writeSyncExitProgress,
   clearSyncExitProgress,
+  withBookNetworkLock,
   withBookStorageLock,
+  trackBookRegistration,
   getOfflineProgressById,
   isOfflineProgressSupersededInMemory,
   nextProgressClientStamp,
@@ -238,47 +240,12 @@ export type KindleConflictResolutionResponse = {
 }
 
 // Safari momentum scrolling can schedule several saves while a production request is still in flight.
-// Network submission queues are decoupled from short storage-lock operations (`withBookStorageLock`).
-const progressSaveQueues = new Map<string, Promise<void>>()
+// Network submission lock (`withBookNetworkLock`) is shared with orphan exit promotion so both follow
+// the strict lock order: `legado-progress:<book>` (outer) -> `legado-progress-reg:<book>` (inner).
 const latestProgressSeqByBook = new Map<string, number>()
 
-async function serializeBookQueue<T>(
-  queues: Map<string, Promise<void>>,
-  lockPrefix: string,
-  sourceId: string,
-  bookUrl: string,
-  task: () => Promise<T>,
-): Promise<T> {
-  const queueKey = `${sourceId}\u0000${bookUrl}`
-  const locks = typeof navigator !== 'undefined'
-    ? (navigator as Navigator & { locks?: { request?: <R>(name: string, cb: () => Promise<R>) => Promise<R> } }).locks
-    : undefined
-  // 支持 Web Locks 时直接提交跨标签页 FIFO 锁申请，不先在页内 Promise 排队，防止同页多次操作落后于其他标签页后来的操作。
-  if (locks && typeof locks.request === 'function') {
-    let taskStarted = false
-    try {
-      return await locks.request(`${lockPrefix}:${queueKey}`, async () => {
-        taskStarted = true
-        return task()
-      })
-    } catch (lockErr) {
-      if (taskStarted) throw lockErr
-    }
-  }
-  // 降级路径（无 Web Locks 或锁申请被浏览器拒绝）：使用页内按书串行 Promise 队列
-  const previous = queues.get(queueKey) ?? Promise.resolve()
-  const operation = previous.catch(() => undefined).then(task)
-  const marker = operation.then(() => undefined, () => undefined)
-  queues.set(queueKey, marker)
-  try {
-    return await operation
-  } finally {
-    if (queues.get(queueKey) === marker) queues.delete(queueKey)
-  }
-}
-
 function serializeBookProgress<T>(sourceId: string, bookUrl: string, task: () => Promise<T>): Promise<T> {
-  return serializeBookQueue(progressSaveQueues, 'legado-progress', sourceId, bookUrl, task)
+  return withBookNetworkLock(sourceId, bookUrl, task)
 }
 
 function localContentCacheVersion(context?: BookRequestContext): string | undefined {
@@ -1371,9 +1338,9 @@ export const api = {
       expectedLocalParsedVersion,
       updatedAt: now,
     }
-    // 页面退出同步兜底：在进入异步存储锁前同步写入独立 `exit:` 槽位（记录 observedSlotEventId，绝不触碰主槽位）
-    const exitId = writeSyncExitProgress(baseProgressItem)
-    // 阶段 1：直接申请跨标签页 FIFO 短时存储锁，在操作发生当下完成定序、单键原子落盘并快照被取代的旧事件/退出记录 ID
+    // 页面退出同步兜底：按独立 exitId 键同步写入，同时记录此刻观察到的主槽位与前驱 exitId 列表
+    const { exitId, observedExitIds } = writeSyncExitProgress(baseProgressItem)
+    // 阶段 1：直接申请跨标签页 FIFO 短时存储锁（并登记到本书在飞登记表供开书等待），在操作发生当下完成定序与单键原子落盘
     let registered: {
       stamp: ReturnType<typeof nextProgressClientStamp>
       eventId: string
@@ -1382,18 +1349,27 @@ export const api = {
       supersededEventIds: string[]
     }
     try {
-      registered = await withBookStorageLock(sourceId, bookUrl, () => {
-        const stamp = nextProgressClientStamp(sourceId, bookUrl)
-        const progressItem: OfflineProgressItem = {
-          ...baseProgressItem,
-          clientId: stamp.clientId,
-          clientSeq: stamp.clientSeq,
-        }
-        const { eventId, persisted, exitRetained, supersededEventIds } = enqueueOfflineProgressLocked(progressItem, stamp, exitId)
-        return { stamp, eventId, persisted, exitRetained, supersededEventIds }
-      })
+      registered = await trackBookRegistration(
+        sourceId,
+        bookUrl,
+        withBookStorageLock(sourceId, bookUrl, async () => {
+          const stamp = nextProgressClientStamp(sourceId, bookUrl)
+          const progressItem: OfflineProgressItem = {
+            ...baseProgressItem,
+            clientId: stamp.clientId,
+            clientSeq: stamp.clientSeq,
+          }
+          const { eventId, persisted, exitRetained, supersededEventIds } = await enqueueOfflineProgressLocked(
+            progressItem,
+            stamp,
+            exitId,
+            observedExitIds,
+          )
+          return { stamp, eventId, persisted, exitRetained, supersededEventIds }
+        }),
+      )
     } catch (regErr) {
-      await clearSyncExitProgress(sourceId, bookUrl, expectedLocalFileSha256, expectedLocalParsedVersion, exitId)
+      await clearSyncExitProgress(sourceId, bookUrl, exitId)
       throw regErr
     }
     const { stamp, eventId, persisted, exitRetained, supersededEventIds } = registered

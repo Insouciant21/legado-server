@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import '../ui/m3Boot'
-import { api, ApiRequestError, BookDetails, BookshelfItem, Chapter, setCsrfToken, SourceSummary } from '../api'
+import { api, ApiRequestError, BookDetails, BookshelfItem, Chapter, ReadingProgress, setCsrfToken, SourceSummary } from '../api'
 import { AppHeader } from '../AppHeader'
 import {
   deviceTaskTabFromLocation,
@@ -20,7 +20,7 @@ import { parseBookVariables } from '../lib/bookVariables'
 import { Login } from '../Login'
 import { isLocalBook } from '../localBook'
 import type { OpenBook } from '../openBook'
-import { flushOfflineProgress, flushOfflineProgressForBook, getShelfSnapshot } from '../offlineStorage'
+import { flushOfflineProgress, flushOfflineProgressForBook, getPendingLocalProgressForBook, getShelfSnapshot } from '../offlineStorage'
 import { PwaManager } from '../PwaManager'
 import { loadMediaReaderState, loadReaderSettings, ReaderSettings, saveReaderSettings } from '../readerSettings'
 import { cleanAuthor, cleanTitle } from '../searchFilters'
@@ -345,12 +345,19 @@ export default function App() {
     }
 
     try {
-      // 打开书籍前先完成本书待同步/退出记录恢复，防止读回旧服务端进度并在下一次保存时覆盖退出记录
+      // 打开书籍前先等待本书在飞登记并尝试补发待同步/退出记录；
+      // 若补发因临时网络故障（如 503）未能提交，仍保留本地同版本未提交进度并优先用其恢复阅读，防止旧服务端进度覆盖它。
       await flushOfflineProgressForBook(
         safeDetails.sourceId,
         item.bookUrl,
         entry => api.submitOfflineProgress(entry),
       ).catch(() => 0)
+      const pendingLocal = getPendingLocalProgressForBook(
+        safeDetails.sourceId,
+        item.bookUrl,
+        item.localFileSha256,
+        item.localParsedVersion,
+      )
       const [chapters, progress] = await Promise.all([
         api.chapters(safeDetails.sourceId, item.bookUrl, safeDetails.tocUrl, {
           name: safeDetails.name,
@@ -361,25 +368,38 @@ export default function App() {
           expectedLocalFileSha256: item.localFileSha256,
           expectedLocalParsedVersion: item.localParsedVersion,
         }),
-        api.progress(safeDetails.sourceId, item.bookUrl).catch(() => undefined),
+        pendingLocal ? Promise.resolve(undefined) : api.progress(safeDetails.sourceId, item.bookUrl).catch(() => undefined),
       ])
 
-      let mergedProgress = progress
-      try {
-        const merged = await api.mergeProgress({
-          sourceId: safeDetails.sourceId,
-          bookUrl: item.bookUrl,
-          chapters,
-          bookKind: item.bookKind,
-          expectedLocalFileSha256: item.localFileSha256,
-          expectedLocalParsedVersion: item.localParsedVersion,
-        })
-        if (merged?.progress) mergedProgress = merged.progress
-      } catch (mergeErr) {
-        if (mergeErr instanceof ApiRequestError && mergeErr.status === 409) {
-          throw mergeErr
+      let mergedProgress: ReadingProgress | undefined = pendingLocal
+        ? {
+            sourceId: pendingLocal.sourceId,
+            bookUrl: pendingLocal.bookUrl,
+            chapterUrl: pendingLocal.chapterUrl,
+            chapterIndex: pendingLocal.chapterIndex,
+            scrollPosition: pendingLocal.scrollPosition,
+            positionMs: pendingLocal.positionMs,
+            bookKind: pendingLocal.bookKind,
+            updatedAt: pendingLocal.updatedAt,
+          }
+        : progress
+      if (!pendingLocal) {
+        try {
+          const merged = await api.mergeProgress({
+            sourceId: safeDetails.sourceId,
+            bookUrl: item.bookUrl,
+            chapters,
+            bookKind: item.bookKind,
+            expectedLocalFileSha256: item.localFileSha256,
+            expectedLocalParsedVersion: item.localParsedVersion,
+          })
+          if (merged?.progress) mergedProgress = merged.progress
+        } catch (mergeErr) {
+          if (mergeErr instanceof ApiRequestError && mergeErr.status === 409) {
+            throw mergeErr
+          }
+          // ignore transient merge errors
         }
-        // ignore transient merge errors
       }
 
       const resumeIdx = mergedProgress?.chapterIndex ?? item.chapterIndex ?? 0
@@ -408,9 +428,20 @@ export default function App() {
         setDataRefreshVersion(v => v + 1)
         return
       }
-      const resumeIdx = item.chapterIndex ?? 0
+      const fallbackPending = getPendingLocalProgressForBook(
+        safeDetails.sourceId,
+        item.bookUrl,
+        item.localFileSha256,
+        item.localParsedVersion,
+      )
+      const resumeIdx = fallbackPending?.chapterIndex ?? item.chapterIndex ?? 0
+      const fallbackUrl = fallbackPending?.chapterUrl || item.tocUrl
       const fallbackChapters: Chapter[] = [
-        { index: resumeIdx, title: t('shelf.chapterAt', '第 {{count}} 章', { count: resumeIdx + 1 }), url: item.tocUrl },
+        {
+          index: resumeIdx,
+          title: fallbackPending?.chapterTitle || t('shelf.chapterAt', '第 {{count}} 章', { count: resumeIdx + 1 }),
+          url: fallbackUrl,
+        },
       ]
       openReader({
         details: safeDetails,
@@ -419,10 +450,11 @@ export default function App() {
         progress: {
           sourceId: item.sourceId,
           bookUrl: item.bookUrl,
-          chapterUrl: item.tocUrl,
+          chapterUrl: fallbackUrl,
           chapterIndex: resumeIdx,
-          scrollPosition: item.scrollPosition ?? 0,
-          updatedAt: item.lastReadAt,
+          scrollPosition: fallbackPending?.scrollPosition ?? item.scrollPosition ?? 0,
+          positionMs: fallbackPending?.positionMs,
+          updatedAt: fallbackPending?.updatedAt ?? item.lastReadAt,
         },
         bookKind: item.bookKind,
         localFileExt: item.localFileExt,
