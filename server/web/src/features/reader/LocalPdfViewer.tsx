@@ -54,6 +54,7 @@ export function LocalPdfViewer({ openBook, onClose, onBookChange }: Props) {
   const saveTimerRef = useRef<number | null>(null)
   const pendingPageRef = useRef<PendingPdfSave | null>(null)
   const versionConflictNotifiedRef = useRef(false)
+  const unpersistedNotifiedRef = useRef(false)
 
   useEffect(() => {
     mountedRef.current = true
@@ -95,6 +96,10 @@ export function LocalPdfViewer({ openBook, onClose, onBookChange }: Props) {
       pending.localFileSha256,
       pending.localParsedVersion,
     ).then(saved => {
+      if (saved?.unpersisted && !unpersistedNotifiedRef.current) {
+        unpersistedNotifiedRef.current = true
+        toast.warning('当前网络不可用且浏览器本地存储空间不足，本次阅读进度未能保存')
+      }
       if (
         mountedRef.current &&
         openBookRef.current.bookUrl === pending.bookUrl &&

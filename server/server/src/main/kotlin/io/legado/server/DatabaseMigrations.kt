@@ -66,6 +66,29 @@ internal fun Database.migrateReadingProgress(db: Connection) {
             """.trimIndent(),
         )
     }
+    // 幂等迁移历史 reading_progress.last_client_id / last_client_seq 水位到独立序号表，冲突时保留较大序号
+    db.createStatement().use {
+        it.executeUpdate(
+            """
+            insert into reading_progress_client_seq(source_id, book_url, client_id, last_seq, updated_at)
+            select source_id, book_url, trim(last_client_id), last_client_seq, updated_at
+            from reading_progress
+            where last_client_id is not null
+              and trim(last_client_id) != ''
+              and last_client_seq is not null
+              and last_client_seq > 0
+            on conflict(source_id, book_url, client_id) do update set
+              last_seq = case
+                when excluded.last_seq > reading_progress_client_seq.last_seq then excluded.last_seq
+                else reading_progress_client_seq.last_seq
+              end,
+              updated_at = case
+                when excluded.last_seq > reading_progress_client_seq.last_seq then excluded.updated_at
+                else reading_progress_client_seq.updated_at
+              end
+            """.trimIndent(),
+        )
+    }
     db.createStatement().use {
         it.executeUpdate(
             """

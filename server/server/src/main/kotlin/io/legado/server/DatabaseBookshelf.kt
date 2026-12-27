@@ -45,90 +45,109 @@ fun Database.saveProgressWithResult(
 ): Pair<ReadingProgress, Boolean> = write { db ->
     val expectedSha = progress.expectedLocalFileSha256?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
     val expectedParsedVer = progress.expectedLocalParsedVersion?.trim()?.takeIf { it.isNotEmpty() }
-    if ((requireLocalVersion || expectedSha != null || expectedParsedVer != null) && BookKind.isLocalRef(progress.sourceId, progress.bookUrl)) {
-        val current = db.prepareStatement("select local_file_sha256, local_parsed_version from book_shelf where source_id=? and book_url=?").use {
-            it.setString(1, progress.sourceId); it.setString(2, progress.bookUrl)
-            it.executeQuery().use { rs ->
-                if (rs.next()) {
-                    rs.getString(1)?.trim()?.lowercase()?.takeIf { v -> v.isNotEmpty() } to
-                        rs.getString(2)?.trim()?.takeIf { v -> v.isNotEmpty() }
-                } else null
-            }
-        }
-        if (current == null) {
-            throw LocalFileVersionMismatchException("本地书籍不存在，忽略旧版本进度写入")
-        }
-        if (requireLocalVersion) {
-            if (current.first != null && expectedSha != current.first) {
-                throw LocalFileVersionMismatchException("本地书籍版本已更新或缺少版本标识，忽略旧版本进度写入")
-            }
-            if (current.second != null && expectedParsedVer != current.second) {
-                throw LocalFileVersionMismatchException("本地书籍目录解析版本已更新或缺少版本标识，忽略旧版本进度写入")
-            }
-        } else {
-            if (expectedSha != null && (current.first == null || current.first != expectedSha)) {
-                throw LocalFileVersionMismatchException("本地书籍版本已更新或不存在，忽略旧版本进度写入")
-            }
-            if (expectedParsedVer != null && current.second != expectedParsedVer) {
-                throw LocalFileVersionMismatchException("本地书籍目录解析版本已更新，忽略旧版本进度写入")
-            }
-        }
+    val startedTx = db.autoCommit
+    if (startedTx) {
+        db.autoCommit = false
     }
-    val cleanClientId = progress.clientId?.trim()?.takeIf { it.isNotEmpty() && it.length <= 128 }
-    val clientSeq = progress.clientSeq?.takeIf { it > 0L }
-    if (cleanClientId != null && clientSeq != null) {
-        val existingClientSeq = db.prepareStatement(
-            "select last_seq from reading_progress_client_seq where source_id=? and book_url=? and client_id=?",
-        ).use {
-            it.setString(1, progress.sourceId)
-            it.setString(2, progress.bookUrl)
-            it.setString(3, cleanClientId)
-            it.executeQuery().use { rs ->
-                if (rs.next()) (rs.getObject(1) as? Number)?.toLong() else null
+    try {
+        if ((requireLocalVersion || expectedSha != null || expectedParsedVer != null) && BookKind.isLocalRef(progress.sourceId, progress.bookUrl)) {
+            val current = db.prepareStatement("select local_file_sha256, local_parsed_version from book_shelf where source_id=? and book_url=?").use {
+                it.setString(1, progress.sourceId); it.setString(2, progress.bookUrl)
+                it.executeQuery().use { rs ->
+                    if (rs.next()) {
+                        rs.getString(1)?.trim()?.lowercase()?.takeIf { v -> v.isNotEmpty() } to
+                            rs.getString(2)?.trim()?.takeIf { v -> v.isNotEmpty() }
+                    } else null
+                }
+            }
+            if (current == null) {
+                throw LocalFileVersionMismatchException("本地书籍不存在，忽略旧版本进度写入")
+            }
+            if (requireLocalVersion) {
+                if (current.first != null && expectedSha != current.first) {
+                    throw LocalFileVersionMismatchException("本地书籍版本已更新或缺少版本标识，忽略旧版本进度写入")
+                }
+                if (current.second != null && expectedParsedVer != current.second) {
+                    throw LocalFileVersionMismatchException("本地书籍目录解析版本已更新或缺少版本标识，忽略旧版本进度写入")
+                }
+            } else {
+                if (expectedSha != null && (current.first == null || current.first != expectedSha)) {
+                    throw LocalFileVersionMismatchException("本地书籍版本已更新或不存在，忽略旧版本进度写入")
+                }
+                if (expectedParsedVer != null && current.second != expectedParsedVer) {
+                    throw LocalFileVersionMismatchException("本地书籍目录解析版本已更新，忽略旧版本进度写入")
+                }
             }
         }
-        if (existingClientSeq != null && clientSeq <= existingClientSeq) {
-            // 同浏览器实例的旧序号或相等序号慢请求晚于新请求到达：忽略覆盖，保留当前进度
-            val currentProgress = getProgress(db, progress.sourceId, progress.bookUrl) ?: progress
-            return@write currentProgress to false
-        }
-    }
-    val now = System.currentTimeMillis()
-    val positionStarted = progress.positionStarted || progress.scrollPosition > 0.0 || (progress.positionMs ?: 0L) > 0L
-    // `position_ms` 用 `coalesce(excluded, ...)` 而不是直接覆盖：
-    // 小说/漫画的写入路径从不带这个字段（null），绝不能因为一次文本阅读把音频的毫秒进度抹掉。
-    db.prepareStatement("""insert into reading_progress(source_id,book_url,chapter_url,chapter_index,position_started,scroll_position,position_ms,updated_at,last_client_id,last_client_seq) values(?,?,?,?,?,?,?,?,?,?)
-        on conflict(source_id,book_url) do update set chapter_url=excluded.chapter_url,chapter_index=excluded.chapter_index,position_started=excluded.position_started,scroll_position=excluded.scroll_position,position_ms=coalesce(excluded.position_ms,reading_progress.position_ms),updated_at=excluded.updated_at,last_client_id=excluded.last_client_id,last_client_seq=excluded.last_client_seq""").use {
-        it.setString(1, progress.sourceId); it.setString(2, progress.bookUrl); it.setString(3, progress.chapterUrl); it.setInt(4, progress.chapterIndex)
-        it.setInt(5, if (positionStarted) 1 else 0); it.setDouble(6, progress.scrollPosition)
-        progress.positionMs?.let { value -> it.setLong(7, value) } ?: it.setNull(7, java.sql.Types.INTEGER)
-        it.setLong(8, now)
+        val cleanClientId = progress.clientId?.trim()?.takeIf { it.isNotEmpty() && it.length <= 128 }
+        val clientSeq = progress.clientSeq?.takeIf { it > 0L }
         if (cleanClientId != null && clientSeq != null) {
-            it.setString(9, cleanClientId)
-            it.setLong(10, clientSeq)
-        } else {
-            it.setNull(9, java.sql.Types.VARCHAR)
-            it.setNull(10, java.sql.Types.INTEGER)
+            val existingClientSeq = db.prepareStatement(
+                "select last_seq from reading_progress_client_seq where source_id=? and book_url=? and client_id=?",
+            ).use {
+                it.setString(1, progress.sourceId)
+                it.setString(2, progress.bookUrl)
+                it.setString(3, cleanClientId)
+                it.executeQuery().use { rs ->
+                    if (rs.next()) (rs.getObject(1) as? Number)?.toLong() else null
+                }
+            }
+            if (existingClientSeq != null && clientSeq <= existingClientSeq) {
+                // 同浏览器实例的旧序号或相等序号慢请求晚于新请求到达：忽略覆盖，保留当前进度
+                val currentProgress = getProgress(db, progress.sourceId, progress.bookUrl) ?: progress
+                if (startedTx) db.rollback()
+                return@write currentProgress to false
+            }
         }
-        it.executeUpdate()
-    }
-    if (cleanClientId != null && clientSeq != null) {
-        db.prepareStatement(
-            """insert into reading_progress_client_seq(source_id,book_url,client_id,last_seq,updated_at) values(?,?,?,?,?)
-               on conflict(source_id,book_url,client_id) do update set last_seq=excluded.last_seq,updated_at=excluded.updated_at""",
-        ).use {
-            it.setString(1, progress.sourceId)
-            it.setString(2, progress.bookUrl)
-            it.setString(3, cleanClientId)
-            it.setLong(4, clientSeq)
-            it.setLong(5, now)
+        val now = System.currentTimeMillis()
+        val positionStarted = progress.positionStarted || progress.scrollPosition > 0.0 || (progress.positionMs ?: 0L) > 0L
+        // `position_ms` 用 `coalesce(excluded, ...)` 而不是直接覆盖：
+        // 小说/漫画的写入路径从不带这个字段（null），绝不能因为一次文本阅读把音频的毫秒进度抹掉。
+        db.prepareStatement("""insert into reading_progress(source_id,book_url,chapter_url,chapter_index,position_started,scroll_position,position_ms,updated_at,last_client_id,last_client_seq) values(?,?,?,?,?,?,?,?,?,?)
+            on conflict(source_id,book_url) do update set chapter_url=excluded.chapter_url,chapter_index=excluded.chapter_index,position_started=excluded.position_started,scroll_position=excluded.scroll_position,position_ms=coalesce(excluded.position_ms,reading_progress.position_ms),updated_at=excluded.updated_at,last_client_id=excluded.last_client_id,last_client_seq=excluded.last_client_seq""").use {
+            it.setString(1, progress.sourceId); it.setString(2, progress.bookUrl); it.setString(3, progress.chapterUrl); it.setInt(4, progress.chapterIndex)
+            it.setInt(5, if (positionStarted) 1 else 0); it.setDouble(6, progress.scrollPosition)
+            progress.positionMs?.let { value -> it.setLong(7, value) } ?: it.setNull(7, java.sql.Types.INTEGER)
+            it.setLong(8, now)
+            if (cleanClientId != null && clientSeq != null) {
+                it.setString(9, cleanClientId)
+                it.setLong(10, clientSeq)
+            } else {
+                it.setNull(9, java.sql.Types.VARCHAR)
+                it.setNull(10, java.sql.Types.INTEGER)
+            }
             it.executeUpdate()
         }
+        if (cleanClientId != null && clientSeq != null) {
+            db.prepareStatement(
+                """insert into reading_progress_client_seq(source_id,book_url,client_id,last_seq,updated_at) values(?,?,?,?,?)
+                   on conflict(source_id,book_url,client_id) do update set last_seq=excluded.last_seq,updated_at=excluded.updated_at""",
+            ).use {
+                it.setString(1, progress.sourceId)
+                it.setString(2, progress.bookUrl)
+                it.setString(3, cleanClientId)
+                it.setLong(4, clientSeq)
+                it.setLong(5, now)
+                it.executeUpdate()
+            }
+        }
+        db.prepareStatement("update book_shelf set last_read_at=? where source_id=? and book_url=?").use {
+            it.setLong(1, now); it.setString(2, progress.sourceId); it.setString(3, progress.bookUrl); it.executeUpdate()
+        }
+        if (startedTx) {
+            db.commit()
+        }
+        progress.copy(updatedAt = now) to true
+    } catch (error: Throwable) {
+        if (startedTx) {
+            runCatching { db.rollback() }
+        }
+        throw error
+    } finally {
+        if (startedTx) {
+            db.autoCommit = true
+        }
     }
-    db.prepareStatement("update book_shelf set last_read_at=? where source_id=? and book_url=?").use {
-        it.setLong(1, now); it.setString(2, progress.sourceId); it.setString(3, progress.bookUrl); it.executeUpdate()
-    }
-    progress.copy(updatedAt = now) to true
 }
 fun Database.getProgress(sourceId: String, bookUrl: String): ReadingProgress? = connect { db -> getProgress(db, sourceId, bookUrl) }
 internal fun Database.getProgress(db: Connection, sourceId: String, bookUrl: String): ReadingProgress? = db.prepareStatement("select source_id,book_url,chapter_url,chapter_index,scroll_position,updated_at,position_ms,position_started from reading_progress where source_id=? and book_url=?").use {

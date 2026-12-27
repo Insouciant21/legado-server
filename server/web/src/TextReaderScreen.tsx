@@ -133,8 +133,10 @@ export function TextReaderScreen({ openBook, startIndex, onClose, onBookChange, 
   const refreshedChapter = useRef<{ url: string; content: NonNullable<SourceLoginBookRefresh['content']> } | null>(null)
   const scrollSaveTimer = useRef<number | null>(null)
   const versionConflictNotifiedRef = useRef(false)
+  const unpersistedNotifiedRef = useRef(false)
   useEffect(() => {
     versionConflictNotifiedRef.current = false
+    unpersistedNotifiedRef.current = false
   }, [openBook.bookUrl, openBook.localFileSha256, openBook.localParsedVersion])
   const restorePosition = useRef<number | null>(
     openBook.progress?.chapterIndex === initial
@@ -219,7 +221,12 @@ export function TextReaderScreen({ openBook, startIndex, onClose, onBookChange, 
       openBook.bookKind || openBook.details.bookKind,
       openBook.localFileSha256,
       openBook.localParsedVersion,
-    ).catch(err => {
+    ).then(saved => {
+      if (saved?.unpersisted && !unpersistedNotifiedRef.current) {
+        unpersistedNotifiedRef.current = true
+        toast.warning('当前网络不可用且浏览器本地存储空间不足，本次阅读进度未能保存')
+      }
+    }).catch(err => {
       if (err instanceof ApiRequestError && err.status === 409 && !versionConflictNotifiedRef.current) {
         versionConflictNotifiedRef.current = true
         toast.warning(err.message || '本地书籍已更新，当前阅读进度未能保存，请返回书架重新打开')

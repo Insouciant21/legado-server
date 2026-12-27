@@ -6,8 +6,7 @@ import {
   enqueueOfflineProgress,
   removeOfflineProgress,
   pruneOfflineProgressBefore,
-  updatePersistedOfflineProgressStamp,
-  isOfflineProgressPending,
+  getOfflineProgressById,
   isOfflineProgressSupersededInMemory,
   nextProgressClientStamp,
   flushOfflineProgress,
@@ -70,7 +69,7 @@ export type Chapter = {
   tag?: string
   wordCount?: string
 }
-export type ReadingProgress = { sourceId: string; bookUrl: string; chapterUrl: string; chapterIndex: number; scrollPosition: number; positionStarted?: boolean; updatedAt: number; positionMs?: number | null; bookKind?: string }
+export type ReadingProgress = { sourceId: string; bookUrl: string; chapterUrl: string; chapterIndex: number; scrollPosition: number; positionStarted?: boolean; updatedAt: number; positionMs?: number | null; bookKind?: string; unpersisted?: boolean }
 /** 手机端进度文件（bookProgress/*.json）同步配置 */
 
 export type ProgressMergeResponse = { source: 'file' | 'database'; progress?: ReadingProgress; fileFound: boolean; alignedIndex?: number }
@@ -236,37 +235,56 @@ export type KindleConflictResolutionResponse = {
 }
 
 // Safari momentum scrolling can schedule several saves while a production request is still in flight.
-// Serialize both direct saves and offline flushes per book (and across tabs via Web Locks when available).
+// Separate fast order-registration queues (no network I/O) from network submission queues so user
+// actions across tabs always receive strictly ordered clientSeq at action time.
+const progressRegisterQueues = new Map<string, Promise<void>>()
 const progressSaveQueues = new Map<string, Promise<void>>()
 const latestProgressSeqByBook = new Map<string, number>()
 
-async function serializeBookProgress<T>(sourceId: string, bookUrl: string, task: () => Promise<T>): Promise<T> {
-  const queueKey = `${sourceId}\u0000${bookUrl}`
-  const previous = progressSaveQueues.get(queueKey) ?? Promise.resolve()
-  const runWithCrossTabLock = async (): Promise<T> => {
-    const locks = typeof navigator !== 'undefined' ? (navigator as Navigator & { locks?: { request?: <R>(name: string, cb: () => Promise<R>) => Promise<R> } }).locks : undefined
-    if (locks && typeof locks.request === 'function') {
-      let taskStarted = false
-      try {
-        return await locks.request(`legado-progress:${queueKey}`, async () => {
-          taskStarted = true
-          return task()
-        })
-      } catch (lockErr) {
-        // 仅当浏览器拒绝锁申请（task 尚未执行）时降级为页内串行执行；task 自身抛出的异常原样传播，绝不重复发包
-        if (taskStarted) throw lockErr
-      }
+async function withCrossTabLock<T>(lockName: string, task: () => Promise<T>): Promise<T> {
+  const locks = typeof navigator !== 'undefined'
+    ? (navigator as Navigator & { locks?: { request?: <R>(name: string, cb: () => Promise<R>) => Promise<R> } }).locks
+    : undefined
+  if (locks && typeof locks.request === 'function') {
+    let taskStarted = false
+    try {
+      return await locks.request(lockName, async () => {
+        taskStarted = true
+        return task()
+      })
+    } catch (lockErr) {
+      // 仅当浏览器拒绝锁申请（task 尚未执行）时降级为页内串行执行；task 自身抛出的异常原样传播，绝不重复发包
+      if (taskStarted) throw lockErr
     }
-    return task()
   }
-  const operation = previous.catch(() => undefined).then(runWithCrossTabLock)
+  return task()
+}
+
+async function serializeBookQueue<T>(
+  queues: Map<string, Promise<void>>,
+  lockPrefix: string,
+  sourceId: string,
+  bookUrl: string,
+  task: () => Promise<T>,
+): Promise<T> {
+  const queueKey = `${sourceId}\u0000${bookUrl}`
+  const previous = queues.get(queueKey) ?? Promise.resolve()
+  const operation = previous.catch(() => undefined).then(() => withCrossTabLock(`${lockPrefix}:${queueKey}`, task))
   const marker = operation.then(() => undefined, () => undefined)
-  progressSaveQueues.set(queueKey, marker)
+  queues.set(queueKey, marker)
   try {
     return await operation
   } finally {
-    if (progressSaveQueues.get(queueKey) === marker) progressSaveQueues.delete(queueKey)
+    if (queues.get(queueKey) === marker) queues.delete(queueKey)
   }
+}
+
+function serializeBookRegistration<T>(sourceId: string, bookUrl: string, task: () => Promise<T>): Promise<T> {
+  return serializeBookQueue(progressRegisterQueues, 'legado-progress-reg', sourceId, bookUrl, task)
+}
+
+function serializeBookProgress<T>(sourceId: string, bookUrl: string, task: () => Promise<T>): Promise<T> {
+  return serializeBookQueue(progressSaveQueues, 'legado-progress', sourceId, bookUrl, task)
 }
 
 function localContentCacheVersion(context?: BookRequestContext): string | undefined {
@@ -1268,19 +1286,20 @@ export const api = {
       signal,
     }),
   progress: (sourceId: string, bookUrl: string, signal?: AbortSignal) => request<ReadingProgress | undefined>(`/api/reading-progress?sourceId=${encodeURIComponent(sourceId)}&bookUrl=${encodeURIComponent(bookUrl)}`, { signal }),
-  /** 直接提交单条离线进度（与 saveProgress 共用按书籍串行队列，在锁内复核 eventId 与内存淘汰状态并在成功/409 后原子移出队列）。 */
+  /** 直接提交单条离线进度（在按书锁内按 eventId 重读完整最新事件，确保复用持久化的 clientId/clientSeq，并在成功/409 后原子移出队列）。 */
   submitOfflineProgress: (item: OfflineProgressItem): Promise<ReadingProgress | null> =>
     serializeBookProgress(item.sourceId, item.bookUrl, async () => {
-      if (item.eventId && !isOfflineProgressPending(item.eventId)) {
+      const liveItem = item.eventId ? getOfflineProgressById(item.eventId) : item
+      if (!liveItem) {
         return null
       }
-      if (isOfflineProgressSupersededInMemory(item)) {
+      if (isOfflineProgressSupersededInMemory(liveItem)) {
         removeOfflineProgress(
-          item.sourceId,
-          item.bookUrl,
-          item.expectedLocalFileSha256,
-          item.eventId,
-          item.expectedLocalParsedVersion,
+          liveItem.sourceId,
+          liveItem.bookUrl,
+          liveItem.expectedLocalFileSha256,
+          liveItem.eventId,
+          liveItem.expectedLocalParsedVersion,
         )
         return null
       }
@@ -1288,36 +1307,36 @@ export const api = {
         const res = await request<ReadingProgress>('/api/reading-progress', {
           method: 'PUT',
           body: JSON.stringify({
-            sourceId: item.sourceId,
-            bookUrl: item.bookUrl,
-            chapterUrl: item.chapterUrl,
-            chapterIndex: item.chapterIndex,
-            scrollPosition: item.scrollPosition,
-            chapterTitle: item.chapterTitle,
-            positionMs: item.positionMs,
-            bookKind: item.bookKind,
-            expectedLocalFileSha256: item.expectedLocalFileSha256,
-            expectedLocalParsedVersion: item.expectedLocalParsedVersion,
-            clientId: item.clientId,
-            clientSeq: item.clientSeq,
+            sourceId: liveItem.sourceId,
+            bookUrl: liveItem.bookUrl,
+            chapterUrl: liveItem.chapterUrl,
+            chapterIndex: liveItem.chapterIndex,
+            scrollPosition: liveItem.scrollPosition,
+            chapterTitle: liveItem.chapterTitle,
+            positionMs: liveItem.positionMs,
+            bookKind: liveItem.bookKind,
+            expectedLocalFileSha256: liveItem.expectedLocalFileSha256,
+            expectedLocalParsedVersion: liveItem.expectedLocalParsedVersion,
+            clientId: liveItem.clientId,
+            clientSeq: liveItem.clientSeq,
           }),
         })
         removeOfflineProgress(
-          item.sourceId,
-          item.bookUrl,
-          item.expectedLocalFileSha256,
-          item.eventId,
-          item.expectedLocalParsedVersion,
+          liveItem.sourceId,
+          liveItem.bookUrl,
+          liveItem.expectedLocalFileSha256,
+          liveItem.eventId,
+          liveItem.expectedLocalParsedVersion,
         )
         return res
       } catch (err) {
         if (err instanceof ApiRequestError && err.status === 409) {
           removeOfflineProgress(
-            item.sourceId,
-            item.bookUrl,
-            item.expectedLocalFileSha256,
-            item.eventId,
-            item.expectedLocalParsedVersion,
+            liveItem.sourceId,
+            liveItem.bookUrl,
+            liveItem.expectedLocalFileSha256,
+            liveItem.eventId,
+            liveItem.expectedLocalParsedVersion,
           )
         }
         throw err
@@ -1339,29 +1358,34 @@ export const api = {
     const memSeq = (latestProgressSeqByBook.get(queueKey) ?? 0) + 1
     latestProgressSeqByBook.set(queueKey, memSeq)
     const now = Date.now()
-    const progressItem: OfflineProgressItem = {
-      sourceId,
-      bookUrl,
-      chapterUrl,
-      chapterIndex,
-      scrollPosition,
-      chapterTitle,
-      positionMs,
-      bookKind,
-      expectedLocalFileSha256,
-      expectedLocalParsedVersion,
-      updatedAt: now,
-    }
-    // 独立按事件 key 落盘离线兜底（不触碰其他书籍的 key）；绝不因存储事件消失而跳过直接在线提交。
-    const { eventId, persisted } = enqueueOfflineProgress(progressItem)
+    // 阶段 1：操作发生当下即在无网络 I/O 的短期跨标签页登记锁内分配 clientId/clientSeq 并原子落盘离线事件，
+    // 确保跨标签页按真实用户操作顺序定序、落盘事件自带完整序号且绝不先删旧事件导致配额满时双丢。
+    const registered = await serializeBookRegistration(sourceId, bookUrl, async () => {
+      const stamp = nextProgressClientStamp(sourceId, bookUrl)
+      const progressItem: OfflineProgressItem = {
+        sourceId,
+        bookUrl,
+        chapterUrl,
+        chapterIndex,
+        scrollPosition,
+        chapterTitle,
+        positionMs,
+        bookKind,
+        expectedLocalFileSha256,
+        expectedLocalParsedVersion,
+        clientId: stamp.clientId,
+        clientSeq: stamp.clientSeq,
+        updatedAt: now,
+      }
+      const { eventId, persisted } = enqueueOfflineProgress(progressItem, stamp)
+      return { stamp, eventId, persisted }
+    })
+    const { stamp, eventId, persisted } = registered
+
+    // 阶段 2：在按书网络提交锁内执行 PUT（绝不因存储事件被他处清理而误跳过直接提交；仅当本页已有更新保存时跳过冗余发包）。
     return serializeBookProgress(sourceId, bookUrl, async () => {
       if ((latestProgressSeqByBook.get(queueKey) ?? 0) > memSeq) {
         return { sourceId, bookUrl, chapterUrl, chapterIndex, scrollPosition, positionMs, bookKind, updatedAt: now }
-      }
-      // 在按书跨标签页互斥锁内原子分配 clientId / clientSeq，并同步写回已持久化的离线事件供断网重试复用。
-      const { clientId, clientSeq } = nextProgressClientStamp(sourceId, bookUrl)
-      if (persisted) {
-        updatePersistedOfflineProgressStamp(eventId, clientId, clientSeq)
       }
       try {
         const res = await request<ReadingProgress>('/api/reading-progress', {
@@ -1377,15 +1401,15 @@ export const api = {
             bookKind,
             expectedLocalFileSha256,
             expectedLocalParsedVersion,
-            clientId,
-            clientSeq,
+            clientId: stamp.clientId,
+            clientSeq: stamp.clientSeq,
           }),
         })
         if (persisted) {
           removeOfflineProgress(sourceId, bookUrl, expectedLocalFileSha256, eventId, expectedLocalParsedVersion)
         }
-        // 无论本次新事件是否成功持久化（例如配额已满），在线提交成功后一律清理并抑制同书更早的旧离线事件
-        pruneOfflineProgressBefore(sourceId, bookUrl, now, expectedLocalFileSha256, expectedLocalParsedVersion)
+        // 按单调序号水位清理并抑制同书更早的旧离线事件（同毫秒更新序号绝不误删）
+        pruneOfflineProgressBefore(sourceId, bookUrl, stamp, expectedLocalFileSha256, expectedLocalParsedVersion)
         void flushOfflineProgress(item => api.submitOfflineProgress(item))
         return res
       } catch (err) {
@@ -1393,10 +1417,20 @@ export const api = {
           if (persisted) {
             removeOfflineProgress(sourceId, bookUrl, expectedLocalFileSha256, eventId, expectedLocalParsedVersion)
           }
-          pruneOfflineProgressBefore(sourceId, bookUrl, now, expectedLocalFileSha256, expectedLocalParsedVersion)
+          pruneOfflineProgressBefore(sourceId, bookUrl, stamp, expectedLocalFileSha256, expectedLocalParsedVersion)
           throw err
         }
-        return { sourceId, bookUrl, chapterUrl, chapterIndex, scrollPosition, positionMs, bookKind, updatedAt: now }
+        return {
+          sourceId,
+          bookUrl,
+          chapterUrl,
+          chapterIndex,
+          scrollPosition,
+          positionMs,
+          bookKind,
+          updatedAt: now,
+          unpersisted: !persisted,
+        }
       }
     })
   },

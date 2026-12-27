@@ -38,6 +38,7 @@ export function LocalComicViewer({ openBook, onClose, onBookChange }: Props) {
   const saveTimerRef = useRef<number | null>(null)
   const pendingSaveRef = useRef<PendingComicSave | null>(null)
   const versionConflictNotifiedRef = useRef(false)
+  const unpersistedNotifiedRef = useRef(false)
   const pageRefs = useRef<Array<HTMLDivElement | null>>([])
   const scrollContainerRef = useRef<HTMLElement | null>(null)
   const currentIndexRef = useRef(0)
@@ -77,6 +78,10 @@ export function LocalComicViewer({ openBook, onClose, onBookChange }: Props) {
       pending.localFileSha256,
       pending.localParsedVersion,
     ).then(saved => {
+      if (saved?.unpersisted && !unpersistedNotifiedRef.current) {
+        unpersistedNotifiedRef.current = true
+        toast.warning('当前网络不可用且浏览器本地存储空间不足，本次阅读进度未能保存')
+      }
       if (
         mountedRef.current &&
         openBookRef.current.bookUrl === pending.bookUrl &&
