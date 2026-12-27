@@ -117,10 +117,46 @@ type SharedConfirmedWatermark = {
   x?: string
 }
 
-type BroadcastConfirmMessage = {
-  type: 'confirmed'
+type RemoteUnpersistedNotice = {
   originTabId: string
-  slotKey: string
+  eventId: string
+  clientId?: string
+  clientSeq?: number
+  saveStartAt: number
+  supersededIds: Set<string>
+}
+
+type BroadcastConfirmMessage =
+  | {
+      type: 'confirmed'
+      originTabId: string
+      slotKey: string
+      watermark: SharedConfirmedWatermark
+    }
+  | {
+      type: 'unpersisted'
+      originTabId: string
+      slotKey: string
+      eventId: string
+      clientId?: string
+      clientSeq?: number
+      saveStartAt: number
+      supersededIds: string[]
+    }
+  | {
+      type: 'unpersisted_cleared'
+      originTabId: string
+      slotKey: string
+      eventId?: string
+    }
+
+type PendingSharedWatermarkEntry = {
+  sourceId: string
+  bookUrl: string
+  normSha: string
+  normParsed: string
+  key: string
+  ownHeadKey: string
   watermark: SharedConfirmedWatermark
 }
 
@@ -129,8 +165,10 @@ const lastConfirmedProgressByBookVersion = new Map<string, ConfirmedBookWatermar
 const confirmedSlotKeysByBook = new Map<string, Set<string>>()
 /** 同源活跃标签页间通过 BroadcastChannel 接收的跨标签页确认水位（不依赖 localStorage 配额或存储权限）。 */
 const broadcastConfirmedBySlotKey = new Map<string, SharedConfirmedWatermark>()
-/** 当 localStorage 完全满额且无可淘汰水位键时暂存待落盘的共享确认水位，待后续存储恢复时自动补写。 */
-const pendingSharedWatermarkWrites = new Map<string, { key: string; watermark: SharedConfirmedWatermark }>()
+/** 同源其他活跃标签页已登记但尚未落盘的纯内存进度通知（避免本页为旧退出记录分配更高序号）。 */
+const remoteUnpersistedBySlotKey = new Map<string, RemoteUnpersistedNotice>()
+/** 当 localStorage 完全满额且无可淘汰水位键时暂存待落盘的共享确认水位，待后续在目标书存储锁内按单调性核实后补写。 */
+const pendingSharedWatermarkWrites = new Map<string, PendingSharedWatermarkEntry>()
 let confirmBroadcastChannel: BroadcastChannel | null = null
 let confirmBroadcastInitAttempted = false
 /** 当 localStorage 不可写（禁用/满额）时，按 `(book, version)` 槽位键保留同页内存兜底进度。 */
@@ -667,6 +705,8 @@ type StoredExitProgress = {
   exitId: string
   originTabId: string
   createdAt: number
+  /** 写下退出记录瞬间本地已观测到的本书客户端持久序号（0 表示尚无序号键），用于防止后续补发时给旧退出记录分配高于新登记进度的序号。 */
+  obsSeq?: number
   observedSlotEventId?: string | null
   prevExitId?: string | null
   extraPrevExitIds?: string[]
@@ -752,6 +792,24 @@ function mergeSharedWatermarks(
   return b
 }
 
+function shouldReplaceSharedWatermark(
+  existing: SharedConfirmedWatermark | null | undefined,
+  candidate: { t: number; c?: string; q?: number },
+): boolean {
+  if (!existing) return true
+  const cleanClientId = candidate.c?.trim() || ''
+  const cleanSeq = candidate.q != null && Number.isFinite(candidate.q) && candidate.q > 0 ? candidate.q : undefined
+  const sameClient = Boolean(cleanClientId && existing.c && cleanClientId === existing.c)
+  if (candidate.t < existing.t && !(sameClient && cleanSeq != null && (existing.q ?? 0) < cleanSeq)) {
+    return false
+  }
+  if (candidate.t === existing.t) {
+    if (cleanSeq == null && existing.q != null) return false
+    if (sameClient && cleanSeq != null && existing.q != null && cleanSeq <= existing.q) return false
+  }
+  return true
+}
+
 function ensureConfirmBroadcastChannel(): BroadcastChannel | null {
   if (confirmBroadcastChannel) return confirmBroadcastChannel
   if (confirmBroadcastInitAttempted) return null
@@ -765,26 +823,122 @@ function ensureConfirmBroadcastChannel(): BroadcastChannel | null {
     }
     ch.onmessage = (ev: MessageEvent) => {
       const data = ev?.data as Partial<BroadcastConfirmMessage> | null
-      if (!data || data.type !== 'confirmed' || data.originTabId === currentTabId) return
-      if (
-        typeof data.slotKey !== 'string' ||
-        !data.watermark ||
-        typeof data.watermark.t !== 'number' ||
-        !Number.isFinite(data.watermark.t) ||
-        typeof data.watermark.n !== 'string' ||
-        !data.watermark.n
-      ) {
-        return
+      if (!data || data.originTabId === currentTabId || typeof data.slotKey !== 'string') return
+      if (data.type === 'confirmed') {
+        if (
+          !data.watermark ||
+          typeof data.watermark.t !== 'number' ||
+          !Number.isFinite(data.watermark.t) ||
+          typeof data.watermark.n !== 'string' ||
+          !data.watermark.n
+        ) {
+          return
+        }
+        const prev = broadcastConfirmedBySlotKey.get(data.slotKey)
+        const merged = mergeSharedWatermarks(prev, data.watermark)
+        if (merged) {
+          broadcastConfirmedBySlotKey.set(data.slotKey, merged)
+          const pending = pendingSharedWatermarkWrites.get(data.slotKey)
+          if (pending && !shouldReplaceSharedWatermark(merged, pending.watermark)) {
+            pendingSharedWatermarkWrites.delete(data.slotKey)
+          }
+          const remote = remoteUnpersistedBySlotKey.get(data.slotKey)
+          if (remote) {
+            const sameClientConfirmed = Boolean(
+              remote.clientId && merged.c && remote.clientId === merged.c && remote.clientSeq != null && merged.q != null && remote.clientSeq <= merged.q,
+            )
+            if (sameClientConfirmed || merged.t >= remote.saveStartAt) {
+              remoteUnpersistedBySlotKey.delete(data.slotKey)
+            }
+          }
+        }
+      } else if (data.type === 'unpersisted') {
+        if (typeof data.eventId !== 'string' || typeof data.saveStartAt !== 'number') return
+        const prev = remoteUnpersistedBySlotKey.get(data.slotKey)
+        const supersededSet = new Set<string>(Array.isArray(data.supersededIds) ? data.supersededIds : [])
+        if (!prev || data.saveStartAt >= prev.saveStartAt || (data.clientSeq ?? 0) >= (prev.clientSeq ?? 0)) {
+          if (prev) {
+            for (const sid of prev.supersededIds) supersededSet.add(sid)
+          }
+          remoteUnpersistedBySlotKey.set(data.slotKey, {
+            originTabId: data.originTabId || '',
+            eventId: data.eventId,
+            clientId: data.clientId,
+            clientSeq: data.clientSeq,
+            saveStartAt: data.saveStartAt,
+            supersededIds: supersededSet,
+          })
+        }
+      } else if (data.type === 'unpersisted_cleared') {
+        const prev = remoteUnpersistedBySlotKey.get(data.slotKey)
+        if (prev && prev.originTabId === data.originTabId && (!data.eventId || prev.eventId === data.eventId)) {
+          remoteUnpersistedBySlotKey.delete(data.slotKey)
+        }
       }
-      const prev = broadcastConfirmedBySlotKey.get(data.slotKey)
-      const merged = mergeSharedWatermarks(prev, data.watermark)
-      if (merged) broadcastConfirmedBySlotKey.set(data.slotKey, merged)
     }
     confirmBroadcastChannel = ch
     return ch
   } catch {
     return null
   }
+}
+
+function broadcastUnpersistedNotice(
+  slotKey: string,
+  eventId: string,
+  saveStartAt: number,
+  supersededIds: Iterable<string>,
+  stamp?: ProgressClientStamp,
+): void {
+  try {
+    const ch = ensureConfirmBroadcastChannel()
+    if (!ch) return
+    const msg: BroadcastConfirmMessage = {
+      type: 'unpersisted',
+      originTabId: currentTabId,
+      slotKey,
+      eventId,
+      ...(stamp?.clientId ? { clientId: stamp.clientId } : {}),
+      ...(stamp?.clientSeq && stamp.clientSeq > 0 ? { clientSeq: stamp.clientSeq } : {}),
+      saveStartAt,
+      supersededIds: Array.from(supersededIds),
+    }
+    ch.postMessage(msg)
+  } catch {
+    // ignore broadcast errors
+  }
+}
+
+function broadcastUnpersistedCleared(slotKey: string, eventId?: string): void {
+  try {
+    const ch = ensureConfirmBroadcastChannel()
+    if (!ch) return
+    const msg: BroadcastConfirmMessage = {
+      type: 'unpersisted_cleared',
+      originTabId: currentTabId,
+      slotKey,
+      ...(eventId ? { eventId } : {}),
+    }
+    ch.postMessage(msg)
+  } catch {
+    // ignore broadcast errors
+  }
+}
+
+function isExitShadowedByRemoteUnpersisted(
+  slotKey: string,
+  exitRecord: StoredExitProgress,
+  ancestorExitIds: ReadonlySet<string>,
+  observedSlotEventIds: ReadonlySet<string>,
+): boolean {
+  const remote = remoteUnpersistedBySlotKey.get(slotKey)
+  if (!remote) return false
+  const exitStrictlyAfterRemote =
+    observedSlotEventIds.has(remote.eventId) || ancestorExitIds.has(remote.eventId)
+  if (exitStrictlyAfterRemote) return false
+  if (remote.supersededIds.has(exitRecord.exitId)) return true
+  if (remote.saveStartAt >= (exitRecord.item.updatedAt || 0)) return true
+  return false
 }
 
 function serializeSharedWatermark(wm: SharedConfirmedWatermark, persistedClientId: string): string {
@@ -799,21 +953,34 @@ function serializeSharedWatermark(wm: SharedConfirmedWatermark, persistedClientI
   return JSON.stringify(compact)
 }
 
-function tryFlushPendingSharedWatermarks(): void {
+/**
+ * 在所有书籍锁之外逐条获取目标书籍的 `withBookStorageLock`，重读磁盘与广播最新确认水位并复核单调性后补写待落盘共享水位；
+ * 已被更新确认取代的待补写记录直接丢弃，绝不把旧确认覆盖回磁盘，也不产生跨书锁嵌套。
+ */
+async function flushPendingSharedWatermarks(): Promise<void> {
   if (pendingSharedWatermarkWrites.size === 0) return
-  let persistedClientId = ''
-  try {
-    persistedClientId = localStorage.getItem(PROGRESS_CLIENT_ID_KEY)?.trim() || ''
-  } catch {
-    return
-  }
-  for (const [slotKey, entry] of Array.from(pendingSharedWatermarkWrites.entries())) {
-    try {
-      localStorage.setItem(entry.key, serializeSharedWatermark(entry.watermark, persistedClientId))
-      pendingSharedWatermarkWrites.delete(slotKey)
-    } catch {
-      break
-    }
+  const snapshot = Array.from(pendingSharedWatermarkWrites.entries())
+  for (const [slotKey, entry] of snapshot) {
+    if (pendingSharedWatermarkWrites.get(slotKey) !== entry) continue
+    await withBookStorageLock(entry.sourceId, entry.bookUrl, () => {
+      if (pendingSharedWatermarkWrites.get(slotKey) !== entry) return
+      let persistedClientId = ''
+      try {
+        persistedClientId = localStorage.getItem(PROGRESS_CLIENT_ID_KEY)?.trim() || ''
+      } catch {
+        return
+      }
+      const liveExisting = readSharedConfirmedWatermark(entry.sourceId, entry.bookUrl, entry.normSha, entry.normParsed)
+      if (liveExisting === undefined) return
+      if (!shouldReplaceSharedWatermark(liveExisting, entry.watermark)) {
+        pendingSharedWatermarkWrites.delete(slotKey)
+        return
+      }
+      const serialized = serializeSharedWatermark(entry.watermark, persistedClientId)
+      if (tryWriteSharedWatermarkWithEviction(entry.key, serialized, entry.ownHeadKey)) {
+        pendingSharedWatermarkWrites.delete(slotKey)
+      }
+    })
   }
 }
 
@@ -952,15 +1119,12 @@ function writeSharedConfirmedWatermarkLocked(
   const existing = readSharedConfirmedWatermark(sourceId, bookUrl, normSha, normParsed)
   const cleanClientId = clientId?.trim() || ''
   const cleanSeq = clientSeq != null && Number.isFinite(clientSeq) && clientSeq > 0 ? clientSeq : undefined
-  if (existing) {
-    const sameClient = Boolean(cleanClientId && existing.c && cleanClientId === existing.c)
-    if (confirmedStartAt < existing.t && !(sameClient && cleanSeq != null && (existing.q ?? 0) < cleanSeq)) {
-      return
+  if (!shouldReplaceSharedWatermark(existing, { t: confirmedStartAt, c: cleanClientId || undefined, q: cleanSeq })) {
+    const pending = pendingSharedWatermarkWrites.get(slotKey)
+    if (pending && existing && !shouldReplaceSharedWatermark(existing, pending.watermark)) {
+      pendingSharedWatermarkWrites.delete(slotKey)
     }
-    if (confirmedStartAt === existing.t) {
-      if (cleanSeq == null && existing.q != null) return
-      if (sameClient && cleanSeq != null && existing.q != null && cleanSeq <= existing.q) return
-    }
+    return
   }
   const nonce = Math.random().toString(36).slice(2, 10).padEnd(8, '0').slice(0, 8)
   const cleanEventId = confirmedEventId?.trim() || undefined
@@ -972,6 +1136,15 @@ function writeSharedConfirmedWatermarkLocked(
     ...(cleanSeq != null ? { q: cleanSeq } : {}),
     ...(cleanEventId ? { e: cleanEventId } : {}),
     ...(cleanExitId && cleanExitId !== cleanEventId ? { x: cleanExitId } : {}),
+  }
+  const remote = remoteUnpersistedBySlotKey.get(slotKey)
+  if (remote) {
+    const sameClientConfirmed = Boolean(
+      remote.clientId && cleanClientId && remote.clientId === cleanClientId && remote.clientSeq != null && cleanSeq != null && remote.clientSeq <= cleanSeq,
+    )
+    if (sameClientConfirmed || fullWatermark.t >= remote.saveStartAt) {
+      remoteUnpersistedBySlotKey.delete(slotKey)
+    }
   }
   // 1. 零存储开销：立即通过 BroadcastChannel 通知同源活跃标签页（配额满额或存储禁用时同样生效）
   try {
@@ -988,20 +1161,19 @@ function writeSharedConfirmedWatermarkLocked(
   } catch {
     // ignore broadcast errors
   }
-  // 2. 持久化写入共享确认水位；配额紧张时先淘汰其他书籍的旧确认缓存/空闲头指针，仍失败则登记待补写
+  // 2. 持久化写入共享确认水位；配额紧张时先淘汰其他书籍的旧确认缓存/空闲头指针，仍失败则登记待补写（跨书补写统一在锁外执行）
   let persistedClientId = ''
   try {
     persistedClientId = localStorage.getItem(PROGRESS_CLIENT_ID_KEY)?.trim() || ''
   } catch {
-    pendingSharedWatermarkWrites.set(slotKey, { key, watermark: fullWatermark })
+    pendingSharedWatermarkWrites.set(slotKey, { sourceId, bookUrl, normSha, normParsed, key, ownHeadKey, watermark: fullWatermark })
     return
   }
   const serialized = serializeSharedWatermark(fullWatermark, persistedClientId)
   if (tryWriteSharedWatermarkWithEviction(key, serialized, ownHeadKey)) {
     pendingSharedWatermarkWrites.delete(slotKey)
-    tryFlushPendingSharedWatermarks()
   } else {
-    pendingSharedWatermarkWrites.set(slotKey, { key, watermark: fullWatermark })
+    pendingSharedWatermarkWrites.set(slotKey, { sourceId, bookUrl, normSha, normParsed, key, ownHeadKey, watermark: fullWatermark })
   }
 }
 
@@ -1189,7 +1361,9 @@ export function nextProgressClientStamp(sourceId: string, bookUrl: string): Prog
       localStorage.setItem(PROGRESS_CLIENT_ID_KEY, clientId)
     }
     const timeBase = Date.now() * 1000 + Math.floor(Math.random() * 1000)
-    const nextSeq = Math.max(knownPersistedSeq + 1, prevEphemeralSeq + 1, timeBase)
+    // 常规保存按偶数步进分配严格递增序号，为历史退出记录在后续已产生新序号时保留 `(obsSeq, liveSeq)` 之间的奇数补发槽
+    const rawNext = Math.max(knownPersistedSeq + 2, prevEphemeralSeq + 2, timeBase)
+    const nextSeq = rawNext % 2 === 0 ? rawNext : rawNext + 1
     localStorage.setItem(seqKey, String(nextSeq))
     lastKnownPersistedClientId = clientId
     lastKnownPersistedSeqByBook.set(bookKey, nextSeq)
@@ -1765,10 +1939,14 @@ export function writeSyncExitProgress(progress: OfflineProgressItem): SyncExitWr
   const observedConfirmNonce: string | null | undefined =
     sharedAtStart === undefined ? undefined : (sharedAtStart?.n ?? null)
   let observedSlotEventId: string | null = null
+  let observedClientSeq: number | undefined
   let prevExitId: string | null = null
   let extraPrevExitIds: string[] | undefined
   let scannedUnlinked = false
   try {
+    const seqKey = `${PROGRESS_CLIENT_SEQ_PREFIX}${progressBookKey(progress.sourceId, progress.bookUrl)}`
+    const rawSeq = Number.parseInt(localStorage.getItem(seqKey) || '0', 10)
+    observedClientSeq = Number.isFinite(rawSeq) && rawSeq > 0 ? rawSeq : 0
     const slotKey = progressSlotKey(progress.sourceId, progress.bookUrl, normSha, normParsed)
     const slotRaw = localStorage.getItem(slotKey)
     if (slotRaw) {
@@ -1796,6 +1974,7 @@ export function writeSyncExitProgress(progress: OfflineProgressItem): SyncExitWr
     exitId,
     originTabId: currentTabId,
     createdAt: startAt,
+    ...(observedClientSeq !== undefined ? { obsSeq: observedClientSeq } : {}),
     observedSlotEventId,
     prevExitId,
     ...(extraPrevExitIds ? { extraPrevExitIds } : {}),
@@ -1960,7 +2139,12 @@ function isExitWinnerSupersededByConfirmed(
   const createdAt = winner.record.createdAt || 0
   const watermarks = getConfirmedWatermarksForItem(item)
   for (const confirmed of watermarks) {
-    if (confirmed.pendingRemovalIds.has(winner.record.exitId) || confirmed.supersededEventIds.has(winner.record.exitId)) {
+    if (
+      confirmed.pendingRemovalIds.has(winner.record.exitId) ||
+      confirmed.supersededEventIds.has(winner.record.exitId) ||
+      confirmed.confirmedExitId === winner.record.exitId ||
+      confirmed.confirmedEventId === winner.record.exitId
+    ) {
       return true
     }
     const strictlyAfterConfirmed =
@@ -1976,6 +2160,13 @@ function isExitWinnerSupersededByConfirmed(
     item.expectedLocalParsedVersion,
   )
   if (shared) {
+    // 识别退出记录本身就是已确认事件（避免同步写入后因登记期间存储不可读而残留的自身退出键被新标签页重放）
+    if (
+      (shared.x != null && winner.record.exitId === shared.x) ||
+      (shared.e != null && winner.record.exitId === shared.e)
+    ) {
+      return true
+    }
     const strictlyAfterShared =
       (shared.e != null && (observedSlotEventIds.has(shared.e) || ancestorExitIds.has(shared.e))) ||
       (shared.x != null && ancestorExitIds.has(shared.x))
@@ -1984,6 +2175,44 @@ function isExitWinnerSupersededByConfirmed(
     }
   }
   return false
+}
+
+/**
+ * 在 `withBookStorageLock` 内为当前格式退出记录分配客户端序号：
+ * - 若写下退出记录之后本书持久序号已推进（例如另一标签页在满额时已登记了纯内存回翻），
+ *   则分配严格夹在 `(obsSeq, liveSeq)` 之间的奇数序号，既高于此前已确认序号，又绝不抢占后续更新的更高序号。
+ */
+function allocateExitRecordStampLocked(
+  sourceId: string,
+  bookUrl: string,
+  exitRecord: StoredExitProgress,
+): ProgressClientStamp {
+  const cached = inMemoryStampByExitId.get(exitRecord.exitId)
+  if (cached) return cached
+  const bookKey = progressBookKey(sourceId, bookUrl)
+  const seqKey = `${PROGRESS_CLIENT_SEQ_PREFIX}${bookKey}`
+  try {
+    const persistedClientId = localStorage.getItem(PROGRESS_CLIENT_ID_KEY)?.trim() || ''
+    const rawLiveSeq = Number.parseInt(localStorage.getItem(seqKey) || '0', 10)
+    const liveSeq = Number.isFinite(rawLiveSeq) && rawLiveSeq > 0 ? rawLiveSeq : 0
+    const obsSeq =
+      typeof exitRecord.obsSeq === 'number' && Number.isFinite(exitRecord.obsSeq) && exitRecord.obsSeq >= 0
+        ? exitRecord.obsSeq
+        : undefined
+    if (persistedClientId && obsSeq !== undefined && liveSeq > obsSeq) {
+      const boundedSeq = obsSeq + 1
+      if (boundedSeq < liveSeq) {
+        const stamp: ProgressClientStamp = { clientId: persistedClientId, clientSeq: boundedSeq }
+        inMemoryStampByExitId.set(exitRecord.exitId, stamp)
+        return stamp
+      }
+    }
+  } catch {
+    // fall back to standard allocation
+  }
+  const allocated = nextProgressClientStamp(sourceId, bookUrl)
+  inMemoryStampByExitId.set(exitRecord.exitId, allocated)
+  return allocated
 }
 
 /**
@@ -2084,7 +2313,10 @@ async function promoteOrphanedExitProgress(filterBook?: { sourceId: string; book
           }
 
           const slotKey = progressSlotKey(sourceId, bookUrl, normSha, normParsed)
-          // 同版本存在未确认内存新进度时：跳过提升且保留磁盘退出兜底直至新进度真正确认（200/409）
+          // 同版本存在本页或其他活跃标签页未确认的纯内存新进度时：跳过提升且保留磁盘退出兜底直至新进度真正确认（200/409）
+          if (isExitShadowedByRemoteUnpersisted(slotKey, winner.record, ancestorExitIds, observedSlotEventIds)) {
+            return
+          }
           const memEntry = inMemoryUnpersistedByBookVersion.get(slotKey)
           if (memEntry) {
             const memItem = memEntry.item
@@ -2115,7 +2347,7 @@ async function promoteOrphanedExitProgress(filterBook?: { sourceId: string; book
             }
           }
 
-          const stamp = inMemoryStampByExitId.get(winner.record.exitId) ?? nextProgressClientStamp(sourceId, bookUrl)
+          const stamp = allocateExitRecordStampLocked(sourceId, bookUrl, winner.record)
           const promoted: OfflineProgressItem = {
             ...winner.record.item,
             eventId: winner.record.exitId,
@@ -2313,6 +2545,9 @@ export function prepareOfflineProgressForSubmit(item: OfflineProgressItem): Prom
         discardExitLocked()
         return null
       }
+      if (isExitShadowedByRemoteUnpersisted(slotKey, parsedExit, ancestorExitIds, observedSlotEventIds)) {
+        return null
+      }
       if (memEntry) {
         const memItem = memEntry.item
         const exitStrictlyAfterMem =
@@ -2335,7 +2570,7 @@ export function prepareOfflineProgressForSubmit(item: OfflineProgressItem): Prom
           return null
         }
       }
-      // 核实头指针是否已指向另一条更新的当前格式退出记录
+      // 核实头指针是否已指向另一条更新的当前格式退出记录（沿完整前驱链判定多层传递因果关系）
       try {
         const headKey = progressExitHeadKey(item.sourceId, item.bookUrl, normSha, normParsed)
         const curHead = localStorage.getItem(headKey)
@@ -2349,12 +2584,18 @@ export function prepareOfflineProgressForSubmit(item: OfflineProgressItem): Prom
               headRecord.item &&
               matchesExactBookVersion(headRecord.item, item.sourceId, item.bookUrl, normSha, normParsed)
             ) {
-              const { winner } = selectCausalExitWinner([
-                { key: exitKey, record: parsedExit },
-                { key: headExitKey, record: headRecord },
-              ])
-              if (winner.record.exitId !== parsedExit.exitId) {
+              const headAncestry = collectExitCausalAncestryLocked(headRecord)
+              if (headAncestry.ancestorExitIds.has(parsedExit.exitId)) {
                 return null
+              }
+              if (!ancestorExitIds.has(headRecord.exitId)) {
+                const { winner } = selectCausalExitWinner([
+                  { key: exitKey, record: parsedExit },
+                  { key: headExitKey, record: headRecord },
+                ])
+                if (winner.record.exitId !== parsedExit.exitId) {
+                  return null
+                }
               }
             }
           }
@@ -2362,8 +2603,7 @@ export function prepareOfflineProgressForSubmit(item: OfflineProgressItem): Prom
       } catch {
         // ignore head check errors
       }
-      const stamp = inMemoryStampByExitId.get(parsedExit.exitId) ?? nextProgressClientStamp(item.sourceId, item.bookUrl)
-      inMemoryStampByExitId.set(parsedExit.exitId, stamp)
+      const stamp = allocateExitRecordStampLocked(item.sourceId, item.bookUrl, parsedExit)
       return {
         ...parsedExit.item,
         eventId: parsedExit.exitId,
@@ -2463,6 +2703,7 @@ function readOfflineProgressQueue(filterBook?: { sourceId: string; bookUrl: stri
   for (const [slotKey, entries] of exitGroupsBySlotKey.entries()) {
     const { winner, ancestorExitIds, observedSlotEventIds } = selectCausalExitWinner(entries)
     if (isExitWinnerSupersededByConfirmed(winner, ancestorExitIds, observedSlotEventIds)) continue
+    if (isExitShadowedByRemoteUnpersisted(slotKey, winner.record, ancestorExitIds, observedSlotEventIds)) continue
     const memEntry = inMemoryUnpersistedByBookVersion.get(slotKey)
     if (memEntry) {
       const memItem = memEntry.item
@@ -2780,6 +3021,7 @@ export async function enqueueOfflineProgressLocked(
         unobservedDiskWatermarkPossible: memUnobserved,
         observedConfirmNonce,
       })
+      broadcastUnpersistedNotice(slotKey, eventId, saveStartAt, memSupersededSet, effectiveStamp)
     } else {
       if (ownExitId && effectiveStamp) {
         inMemoryStampByExitId.set(ownExitId, effectiveStamp)
@@ -2788,6 +3030,7 @@ export async function enqueueOfflineProgressLocked(
         const memItem = inMemoryUnpersistedByBookVersion.get(k)?.item
         if (memItem && shouldSupersedeExistingItem(memItem, entry.sourceId, entry.bookUrl, normSha, normParsed, cutoff)) {
           inMemoryUnpersistedByBookVersion.delete(k)
+          broadcastUnpersistedCleared(k, memItem.eventId)
         }
       }
     }
@@ -2799,6 +3042,7 @@ export async function enqueueOfflineProgressLocked(
     const memItem = inMemoryUnpersistedByBookVersion.get(k)?.item
     if (memItem && shouldSupersedeExistingItem(memItem, entry.sourceId, entry.bookUrl, normSha, normParsed, cutoff)) {
       inMemoryUnpersistedByBookVersion.delete(k)
+      broadcastUnpersistedCleared(k, memItem.eventId)
     }
   }
   try {
@@ -2890,6 +3134,9 @@ async function confirmProgressLocked(
   const cleanedExitIds = new Set<string>()
   const ownEventPersisted = opts.ownPersisted ?? false
   const ownExitStillOnDisk = opts.ownExitPersisted ?? false
+  // 只要 writeSyncExitProgress 成功返回非空 ownExitId，即具有明确的磁盘落盘证据；
+  // 若后续异步登记阶段未将主槽位落盘（例如登记时存储临时不可读），自身退出键仍留在盘上，确认时必须清理。
+  const ownExitPossiblyOnDisk = Boolean(ownExitId && (ownExitStillOnDisk || !ownEventPersisted))
 
   const bookSlotKeys = deterministicBookSlotKeys(sourceId, bookUrl, normSha, normParsed)
   for (const k of bookSlotKeys) {
@@ -2903,16 +3150,17 @@ async function confirmProgressLocked(
         }
       }
       inMemoryUnpersistedByBookVersion.delete(k)
+      broadcastUnpersistedCleared(k, staleMem.item.eventId)
     }
   }
 
   try {
-    // 仅对实际可能存在于磁盘的退出键执行删除（绝不对从未落盘的纯内存 ownEventId 或 legacy: 条目尝试删退出键）
+    // 仅对实际可能存在于磁盘的退出键执行删除（排除从未落盘的纯内存 ownEventId 与 legacy: 条目；保留所有非空 ownExitId）
     const exitIdsToClean = new Set<string>()
     for (const id of predecessorIds) {
       if (id && !id.startsWith('legacy:')) exitIdsToClean.add(id)
     }
-    if (ownExitId && (ownExitStillOnDisk || ownEventPersisted)) {
+    if (ownExitId) {
       exitIdsToClean.add(ownExitId)
     }
     for (const exitIdToClean of exitIdsToClean) {
@@ -3053,12 +3301,12 @@ async function confirmProgressLocked(
   const unresolvedPendingIds = new Set<string>()
   if (anyStorageCleanFailed) {
     for (const id of failedDirectExitIds) {
-      if (predecessorIds.has(id) || (ownExitId === id && ownExitStillOnDisk)) {
+      if (predecessorIds.has(id) || (ownExitId === id && ownExitPossiblyOnDisk)) {
         unresolvedPendingIds.add(id)
       }
     }
     for (const id of failedSlotIds) {
-      if (predecessorIds.has(id) || (ownEventId === id && ownEventPersisted) || (ownExitId === id && ownExitStillOnDisk)) {
+      if (predecessorIds.has(id) || (ownEventId === id && ownEventPersisted) || (ownExitId === id && ownExitPossiblyOnDisk)) {
         unresolvedPendingIds.add(id)
       }
     }
@@ -3069,7 +3317,7 @@ async function confirmProgressLocked(
         unresolvedPendingIds.add(id)
       }
     }
-    if (ownExitId && ownExitStillOnDisk && (unknownScanOrSlotFailure || failedDirectExitIds.has(ownExitId))) {
+    if (ownExitId && ownExitPossiblyOnDisk && (unknownScanOrSlotFailure || failedDirectExitIds.has(ownExitId))) {
       unresolvedPendingIds.add(ownExitId)
     }
     if (ownEventId && ownEventPersisted && (unknownScanOrSlotFailure || failedSlotIds.has(ownEventId))) {
@@ -3197,6 +3445,7 @@ export function confirmOfflineProgressSubmitted(item: OfflineProgressItem): Prom
         (item.clientId && item.clientSeq ? { clientId: item.clientId, clientSeq: item.clientSeq } : { clientId: '', clientSeq: 0 })
       const memSuperseded = Array.from(memEntry.supersededIds)
       inMemoryUnpersistedByBookVersion.delete(slotKey)
+      broadcastUnpersistedCleared(slotKey, memEntry.item.eventId)
       await confirmProgressLocked(
         item.sourceId,
         item.bookUrl,
@@ -3305,6 +3554,7 @@ export function confirmOfflineProgressSubmitted(item: OfflineProgressItem): Prom
           if (sid && sid !== item.eventId) inheritedSupersededIds.add(sid)
         }
         inMemoryUnpersistedByBookVersion.delete(k)
+        broadcastUnpersistedCleared(k, staleMem.item.eventId)
       }
     }
     const mergedStamp: ProgressClientStamp = {
@@ -3335,14 +3585,19 @@ export function confirmOfflineProgressSubmitted(item: OfflineProgressItem): Prom
       try {
         const slotRaw = localStorage.getItem(slotKey)
         if (slotRaw) {
+          let parsed: OfflineProgressItem | null = null
           try {
-            const parsed = JSON.parse(slotRaw) as OfflineProgressItem
-            if (parsed?.eventId === item.eventId) {
+            parsed = JSON.parse(slotRaw) as OfflineProgressItem
+          } catch {
+            // corrupted JSON -> ignore
+          }
+          if (parsed?.eventId === item.eventId) {
+            try {
               localStorage.removeItem(slotKey)
               if (parsed.originExitId) markPendingRemovalCleaned(item.sourceId, item.bookUrl, parsed.originExitId, normSha, normParsed)
+            } catch {
+              slotCleanedOk = false
             }
-          } catch {
-            // ignore
           }
         }
       } catch {
@@ -3418,6 +3673,7 @@ export function removeOfflineProgress(
       const memItem = inMemoryUnpersistedByBookVersion.get(slotKey)?.item
       if (memItem?.eventId === eventId) {
         inMemoryUnpersistedByBookVersion.delete(slotKey)
+        broadcastUnpersistedCleared(slotKey, memItem.eventId)
       }
       inMemoryStampByExitId.delete(eventId)
       let slotOk = true
@@ -3425,14 +3681,19 @@ export function removeOfflineProgress(
       try {
         const slotRaw = localStorage.getItem(slotKey)
         if (slotRaw) {
+          let parsed: OfflineProgressItem | null = null
           try {
-            const parsed = JSON.parse(slotRaw) as OfflineProgressItem
-            if (parsed?.eventId === eventId) {
+            parsed = JSON.parse(slotRaw) as OfflineProgressItem
+          } catch {
+            // corrupted JSON -> ignore
+          }
+          if (parsed?.eventId === eventId) {
+            try {
               localStorage.removeItem(slotKey)
               if (parsed.originExitId) markPendingRemovalCleaned(sourceId, bookUrl, parsed.originExitId, normSha, normParsed)
+            } catch {
+              slotOk = false
             }
-          } catch {
-            // ignore
           }
         }
       } catch {
@@ -3587,7 +3848,7 @@ async function runFlushOfflineProgressOnce(
   filterBook?: { sourceId: string; bookUrl: string },
 ): Promise<number> {
   try {
-    tryFlushPendingSharedWatermarks()
+    await flushPendingSharedWatermarks()
     if (filterBook) {
       await waitForBookRegistrations(filterBook.sourceId, filterBook.bookUrl)
       await waitForBookSaves(filterBook.sourceId, filterBook.bookUrl)
