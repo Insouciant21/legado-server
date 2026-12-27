@@ -43,13 +43,6 @@ fun Database.getMangaChapter(sourceId: String, bookUrl: String, chapterUrl: Stri
     }
 }
 
-fun Database.listMangaChaptersForBook(sourceId: String, bookUrl: String): List<MangaChapterRecord> = connect { db ->
-    db.prepareStatement(MANGA_CHAPTER_SELECT + " where source_id=? and book_url=? order by chapter_index asc").use {
-        it.setString(1, sourceId); it.setString(2, bookUrl)
-        it.executeQuery().use { rs -> buildList { while (rs.next()) add(rs.toMangaChapter()) } }
-    }
-}
-
 /**
  * 写入/覆盖某章的清单。
  *
@@ -103,13 +96,6 @@ fun Database.listReadyMangaChapterUrls(sourceId: String, bookUrl: String): List<
     }
 }
 
-fun Database.countMangaChapters(sourceId: String, bookUrl: String): Int = connect { db ->
-    db.prepareStatement("select count(*) from manga_chapter_cache where source_id=? and book_url=?").use {
-        it.setString(1, sourceId); it.setString(2, bookUrl)
-        it.executeQuery().use { rs -> if (rs.next()) rs.getInt(1) else 0 }
-    }
-}
-
 /**
  * 一次查全架：每本书"整章图片全部落盘"的章数（key = "sourceId\u0000bookUrl"）。
  *
@@ -139,13 +125,6 @@ fun Database.readyAudioChapterCountsByBook(): Map<String, Int> = connect { db ->
         ps.executeQuery().use { rs ->
             buildMap { while (rs.next()) put("${rs.getString(1)}\u0000${rs.getString(2)}", rs.getInt(3)) }
         }
-    }
-}
-
-fun Database.countReadyMangaChapters(sourceId: String, bookUrl: String): Int = connect { db ->
-    db.prepareStatement("select count(*) from manga_chapter_cache where source_id=? and book_url=? and state='ready'").use {
-        it.setString(1, sourceId); it.setString(2, bookUrl)
-        it.executeQuery().use { rs -> if (rs.next()) rs.getInt(1) else 0 }
     }
 }
 
@@ -265,14 +244,6 @@ fun Database.markMangaImageFailed(urlHash: String, error: String?) = write { db 
 fun Database.touchMangaImage(urlHash: String, at: Long = System.currentTimeMillis()) = write { db ->
     db.prepareStatement("update manga_image_cache set last_access_at=? where url_hash=?").use {
         it.setLong(1, at); it.setString(2, urlHash); it.executeUpdate()
-    }
-}
-
-/** 引用计数：同一份字节可能被多个上游 URL 引用 ⇒ 删文件前必须先问它。 */
-fun Database.countMangaImageRefs(cacheKey: String): Int = connect { db ->
-    db.prepareStatement("select count(*) from manga_image_cache where cache_key=?").use {
-        it.setString(1, cacheKey)
-        it.executeQuery().use { rs -> if (rs.next()) rs.getInt(1) else 0 }
     }
 }
 

@@ -1040,24 +1040,6 @@ fun Database.saveUseReplaceRule(sourceId: String, bookUrl: String, value: Boolea
     }
 }
 
-/** JS `cache.put` 持久化：saveTime 单位为秒，0 = 不过期（对齐 Android CacheManager）。 */
-
-fun Database.saveBookVariable(sourceId: String, bookUrl: String, raw: String?): Boolean = write { db ->
-    db.prepareStatement("update book_shelf set variable=? where source_id=? and book_url=?").use {
-        it.setString(1, raw?.trim()?.takeIf { value -> value.isNotEmpty() })
-        it.setString(2, sourceId); it.setString(3, bookUrl)
-        it.executeUpdate() > 0
-    }
-}
-
-/** `putCustomVariable(value)`：只为 `custom` 一个键做合并，其余键**原样保留**（对齐 Legado）。 */
-fun Database.saveCustomVariable(sourceId: String, bookUrl: String, value: String?): Boolean {
-    if (value == null) return false
-    val merged = parseBookVariables(getBookVariable(sourceId, bookUrl)).toMutableMap()
-    merged[Database.CUSTOM_VARIABLE_KEY] = value
-    return saveBookVariables(sourceId, bookUrl, merged)
-}
-
 /** 容错解析：非法 JSON / 非字符串值一律丢弃（书源写坏了不能把书架读崩）。 */
 internal fun Database.parseBookVariables(raw: String?): Map<String, String> {
     if (raw.isNullOrBlank()) return emptyMap()

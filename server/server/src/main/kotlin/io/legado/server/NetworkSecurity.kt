@@ -11,12 +11,6 @@ object NetworkSecurity {
     private data class CachedDns(val addresses: Array<InetAddress>, val expiresAt: Long)
     private val dnsCache = ConcurrentHashMap<String, CachedDns>()
 
-    fun clearCache() {
-        dnsCache.clear()
-    }
-
-    fun cacheSize(): Int = dnsCache.size
-
     /**
      * Resolves host IP addresses with in-memory caching and validates that the target
      * is not a local/private network address (preventing SSRF).

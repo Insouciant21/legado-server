@@ -135,13 +135,5 @@ object IllustrationMarkup {
         }
     }
 
-    /** `escapeAttribute` 的逆运算（前端重写代理地址时必须还原，否则 `?a=1&amp;b=2` 会被当成一个参数）。 */
-    fun unescapeAttribute(value: String): String = value
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&amp;", "&")
-
     private val FORBIDDEN_SCHEMES = listOf("javascript:", "data:", "vbscript:", "blob:", "file:", "about:", "chrome:")
 }

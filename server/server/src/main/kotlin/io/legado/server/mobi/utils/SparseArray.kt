@@ -29,18 +29,5 @@ class SparseArray<E> {
 
     fun containsKey(key: Int): Boolean = map.containsKey(key)
 
-    fun indexOfKey(key: Int): Int {
-        var idx = 0
-        for (k in map.keys) {
-            if (k == key) return idx
-            idx++
-        }
-        return -1
-    }
-
-    fun keyAt(index: Int): Int = map.keys.elementAt(index)
-
-    fun valueAt(index: Int): E = map.values.elementAt(index)
-
     fun size(): Int = map.size
 }

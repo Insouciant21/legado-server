@@ -170,10 +170,6 @@ class CoverCache(
         }.getOrDefault(false)
     }
 
-    fun looksLikeImage(bytes: ByteArray): Boolean = ImageBytes.looksLikeImage(bytes)
-
-    fun detectImageContentType(bytes: ByteArray): String? = ImageBytes.detectImageContentType(bytes)
-
     fun sha256(value: String) = ImageBytes.sha256(value)
     private fun sha256Bytes(bytes: ByteArray) = ImageBytes.sha256Bytes(bytes)
 
@@ -295,17 +291,11 @@ class CoverCache(
      */
     internal fun prepareBody(url: String, rawBody: ByteArray, decoder: ImageByteDecoder? = null): ByteArray {
         val decoded = if (decoder == null) rawBody else decoder.decode(url, rawBody) ?: throw IllegalArgumentException("封面二次解密失败")
-        val body = decompressIfNeeded(decoded)
+        val body = ImageBytes.decompressIfNeeded(decoded)
         require(body.size <= MAX_BYTES) { "封面超过 5 MiB 限制" }
-        require(looksLikeImage(body)) { "封面内容不是可解码的图片（可能是未解压的压缩数据）" }
+        require(ImageBytes.looksLikeImage(body)) { "封面内容不是可解码的图片（可能是未解压的压缩数据）" }
         return body
     }
-
-    /**
-     * 按**字节魔数**兜底解压 —— 已收敛到 [ImageBytes.decompressIfNeeded] 这一**唯一收口**，
-     * 漫画图片与有声书音频共用同一份实现（避免「gzip 假图片」类缺陷各修一遍）。
-     */
-    private fun decompressIfNeeded(raw: ByteArray): ByteArray = ImageBytes.decompressIfNeeded(raw)
 
     private fun validate(uri: URI) {
         NetworkSecurity.resolveAndValidateSafeHttpTarget(uri, "封面")

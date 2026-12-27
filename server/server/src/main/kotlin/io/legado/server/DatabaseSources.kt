@@ -704,19 +704,6 @@ fun Database.saveSourceKv(
     }
 }
 
-fun Database.getSourceKv(sourceId: String, key: String, kind: SourceStateKind = SourceStateKind.BOOK): String? = connect { db ->
-    val (table, col) = loginStateTable(kind)
-    db.prepareStatement("select source_kv from $table where $col = ?").use { stmt ->
-        stmt.setString(1, sourceId)
-        stmt.executeQuery().use { rs ->
-            if (rs.next()) {
-                val kvJson = rs.getString(1) ?: return@use null
-                runCatching { Json.decodeFromString<Map<String, String>>(kvJson)[key] }.getOrNull()
-            } else null
-        }
-    }
-}
-
 fun Database.saveSourceCookieJar(sourceId: String, cookies: Map<String, String>, kind: SourceStateKind = SourceStateKind.BOOK): Boolean =
     write { db -> saveSourceCookieJar(db, sourceId, cookies, kind) }
 
@@ -822,16 +809,6 @@ private fun Database.removeSourceCookie(db: Connection, sourceId: String, url: S
 
 private fun Database.sourceCookieHost(url: String): String =
     runCatching { java.net.URI(url).host }.getOrNull()?.lowercase() ?: url
-
-fun Database.clearSourceLoginState(sourceId: String, kind: SourceStateKind = SourceStateKind.BOOK): Boolean = write { db ->
-    val (table, col) = loginStateTable(kind)
-    val removed = db.prepareStatement("delete from $table where $col = ?").use { stmt ->
-        stmt.setString(1, sourceId)
-        stmt.executeUpdate() > 0
-    }
-    if (removed) recordSourceKvInvalidation(kind, sourceId)
-    removed
-}
 
 fun Database.parseCookieString(cookieStr: String): Map<String, String> {
     val trimmed = cookieStr.trim()

@@ -1603,14 +1603,6 @@ function Store:confirm_resolved_progress(book_id, position, binding_version)
     end)
 end
 
-function Store:progress_batch(limit)
-    return checked(function()
-        local data, events = self:_read_progress(), self:array()
-        for index = 1, math.min(limit or 50, #data.pending) do events[index] = copy(data.pending[index]) end
-        return events
-    end)
-end
-
 function Store:prepare_progress_event()
     return self:_progress_transaction(function()
         local data = self:_progress()

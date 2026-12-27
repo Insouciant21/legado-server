@@ -587,10 +587,6 @@ class Database(private val path: String) : Closeable, AutoCloseable {
         }
     }
 
-    fun hasPassword(): Boolean = connect { db ->
-        db.prepareStatement("select 1 from app_user where id = 1").use { it.executeQuery().next() }
-    }
-
     fun verifyPassword(password: String): Boolean = connect { db ->
         db.prepareStatement("select password_hash from app_user where id = 1").use { query ->
             query.executeQuery().use { result -> result.next() && verifyPassword(result.getString(1), password) }
@@ -646,22 +642,6 @@ class Database(private val path: String) : Closeable, AutoCloseable {
     internal fun java.sql.ResultSet.readPositionMs(column: Int): Long? =
         (getObject(column) as? Number)?.toLong()
 
-    // ------------------------------------------------------------------
-    // 漫画链路 · 章节清单（L2）
-    // ------------------------------------------------------------------
-
-
-    internal fun java.sql.ResultSet.toSummary() = SourceSummary(
-        id = getString(1),
-        name = getString(2),
-        url = getString(3),
-        group = getString(4),
-        enabled = getInt(5) == 1,
-        isJsSource = getInt(6) == 1,
-        hasLogin = getInt(9) == 1,
-        updatedAt = getLong(7),
-        version = getLong(8),
-    )
     internal fun java.sql.ResultSet.toSubscription() = SourceSubscription(getLong("id"), getString("url"), getInt("enabled") == 1, getLong("created_at"), getLong("updated_at"), getLong("last_success_at").takeIf { !wasNull() }, getLong("last_attempt_at").takeIf { !wasNull() }, getString("last_error"), getInt("last_imported"), getString("content_hash"))
     internal fun java.sql.ResultSet.toReadingProgress(): ReadingProgress {
         val scrollPosition = getDouble(5)
