@@ -271,6 +271,10 @@ export function TextReaderScreen({ openBook, startIndex, onClose, onBookChange, 
   }, [])
 
   const closeReader = () => {
+    if (scrollSaveTimer.current !== null) {
+      window.clearTimeout(scrollSaveTimer.current)
+      scrollSaveTimer.current = null
+    }
     persistPosition()
     onClose()
   }
@@ -321,6 +325,10 @@ export function TextReaderScreen({ openBook, startIndex, onClose, onBookChange, 
 
   const selectChapter = (next: number) => {
     if (next === index) { setTocOpen(false); return }
+    if (scrollSaveTimer.current !== null) {
+      window.clearTimeout(scrollSaveTimer.current)
+      scrollSaveTimer.current = null
+    }
     persistPosition()
     const nextLogicalIndex = chapterLogicalIndex(openBook.chapters[next], next)
     userScrolledRef.current = false

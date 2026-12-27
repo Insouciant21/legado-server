@@ -4,6 +4,7 @@ import {
   saveShelfSnapshot,
   getShelfSnapshot,
   enqueueOfflineProgressLocked,
+  confirmOfflineProgressSubmitted,
   removeOfflineProgress,
   pruneOfflineProgressBefore,
   writeSyncExitProgress,
@@ -1289,23 +1290,11 @@ export const api = {
             clientSeq: liveItem.clientSeq,
           }),
         })
-        await removeOfflineProgress(
-          liveItem.sourceId,
-          liveItem.bookUrl,
-          liveItem.expectedLocalFileSha256,
-          liveItem.eventId,
-          liveItem.expectedLocalParsedVersion,
-        )
+        await confirmOfflineProgressSubmitted(liveItem)
         return res
       } catch (err) {
         if (err instanceof ApiRequestError && err.status === 409) {
-          await removeOfflineProgress(
-            liveItem.sourceId,
-            liveItem.bookUrl,
-            liveItem.expectedLocalFileSha256,
-            liveItem.eventId,
-            liveItem.expectedLocalParsedVersion,
-          )
+          await confirmOfflineProgressSubmitted(liveItem)
         }
         throw err
       }
@@ -1339,8 +1328,8 @@ export const api = {
       expectedLocalParsedVersion,
       updatedAt: now,
     }
-    // 页面退出同步兜底：按独立 exitId 键同步写入，并通过按书头指针 O(1) 链接紧邻前驱 prevExitId
-    const { exitId, prevExitId } = writeSyncExitProgress(baseProgressItem)
+    // 页面退出同步兜底：按独立 exitId 键同步写入，常规路径经由按书头指针 O(1) 链接前驱，头指针缺失时自动补链未链接旧退出记录
+    const { exitId, prevExitId, extraPrevExitIds } = writeSyncExitProgress(baseProgressItem)
     // 将整笔保存（登记 + 在线 PUT）登记到本书在飞保存表，确保存储不可写时快速重开也能等待在飞 PUT 完成
     const saveOperation = (async () => {
       // 阶段 1：直接申请跨标签页 FIFO 短时存储锁，在操作发生当下完成定序与单键原子落盘（同时持久化 originExitId）
@@ -1369,6 +1358,7 @@ export const api = {
               {
                 ownExitId: exitId,
                 prevExitId,
+                extraPrevExitIds,
               },
             )
             return { stamp, eventId, persisted, exitRetained, supersededEventIds }
