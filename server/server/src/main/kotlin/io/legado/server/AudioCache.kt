@@ -74,10 +74,6 @@ class AudioCache(
     fun fileDirFor(row: AudioCacheRecord): String =
         planner.directory(row.sourceId, row.bookUrl, row.chapterUrl, row.chapterIndex)
 
-    /** 该段**已知内容类型**时的首选相对路径。 */
-    fun relativePathFor(row: AudioCacheRecord, contentType: String): String =
-        "${fileDirFor(row)}/${segmentFileName(row.segmentIndex, contentType)}"
-
     /**
      * 该段的**落盘目标**（目录 + 成品名生成器）：抓取前必须先定下来，因为 `.part` 要与成品同目录。
      *
@@ -199,23 +195,6 @@ class AudioCache(
     }
 
     fun markFailed(cacheKey: String, error: String?) = database.markAudioFailed(cacheKey, error)
-
-    /**
-     * **预置/注入一份已就绪的缓存**（字节已在手上，不走抓取链路）。
-     *
-     * 存在的理由是**路径装配必须同源**：预置数据（测试、以及任何"已经有字节"的内部调用方）
-     * 若自己拼一遍目录，就会和 `AudioFetcher` 拼出不同的路径 —— 那正是"表里说 ready、
-     * 直出却 404"这类事故的温床。
-     *
-     * @return 落盘的相对路径（与 `AudioFetcher` 提交的完全同形）
-     */
-    fun putReady(row: AudioCacheRecord, contentType: String, bytes: ByteArray): String {
-        val target = targetFor(row)
-        val relative = "${target.directory}/${target.nameOf(contentType)}"
-        store.write(relative, bytes)
-        markReady(row, contentType, bytes.size.toLong(), relative)
-        return relative
-    }
 
     fun updateDuration(cacheKey: String, durationMs: Long): Int = database.updateAudioDuration(cacheKey, durationMs)
 

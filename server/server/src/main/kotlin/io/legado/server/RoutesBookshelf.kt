@@ -152,8 +152,6 @@ internal fun Route.registerBookshelfRoutes(ctx: ApiRouteContext) {
         }
     }
 
-    fun fileSha256(path: Path): String = LocalBookImportService.computeFileSha256(path)
-
     /**
      * 把已保存的进度镜像到手机端进度文件。
      *
@@ -803,7 +801,7 @@ internal fun Route.registerBookshelfRoutes(ctx: ApiRouteContext) {
                 return@post
             }
             val filename = target.fileName.toString()
-            if (!LocalBookParser.isSupported(filename)) {
+            if (!LocalBookFormats.isSupported(filename)) {
                 call.respond(
                     HttpStatusCode.BadRequest,
                     ApiError("unsupported_format", "不支持的格式（仅支持 ${LocalBookParser.SUPPORTED_FORMATS}）：$filename"),
@@ -1255,7 +1253,7 @@ internal fun Route.registerBookshelfRoutes(ctx: ApiRouteContext) {
                         runCatching {
                             val fileExt = LocalBookFormats.normalizeExtension(currentShelf.localFileExt ?: file.fileName.toString())
                             val size = Files.size(file)
-                            val sha = fileSha256(file)
+                            val sha = LocalBookFormats.computeFileSha256(file)
                             if (committedSha != null && sha != committedSha) {
                                 error("磁盘原件校验失败（可能已截断或损坏），已保留原缓存与文件；请重新上传替换原文件")
                             }
@@ -1497,7 +1495,7 @@ internal fun Route.registerBookshelfRoutes(ctx: ApiRouteContext) {
                     } else if (bytes.isEmpty()) {
                         errorMsg = "封面文件不能为空"
                     } else {
-                        val detectedType = coverCache.detectImageContentType(bytes)
+                        val detectedType = ImageBytes.detectImageContentType(bytes)
                         if (detectedType == null) {
                             errorMsg = "仅支持常见图片格式（JPG、PNG、GIF、WebP、BMP）"
                         } else {

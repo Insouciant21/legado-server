@@ -93,7 +93,7 @@ object LocalBookExtendedParsers {
             val coverContentType: String
             if (rawCover != null) {
                 coverBytes = rawCover
-                coverContentType = detectImageMime(rawCover) ?: "image/jpeg"
+                coverContentType = ImageBytes.detectImageContentType(rawCover) ?: "image/jpeg"
             } else {
                 coverBytes = LocalBookParser.generateSvgCover(title, author).toByteArray(StandardCharsets.UTF_8)
                 coverContentType = "image/svg+xml"
@@ -540,7 +540,7 @@ object LocalBookExtendedParsers {
                 .replace("\r\n", "\n")
                 .trim()
             if (text.isNotEmpty()) {
-                chapters.addAll(LocalBookParser.paginateTextPublic(text))
+                chapters.addAll(LocalBookParser.paginateText(text))
             }
         }
         require(chapters.isNotEmpty()) { "UMD 未解析出有效正文内容" }
@@ -551,7 +551,7 @@ object LocalBookExtendedParsers {
         val resolvedCoverType: String
         if (coverBytes != null && coverBytes.isNotEmpty()) {
             resolvedCoverBytes = coverBytes
-            resolvedCoverType = detectImageMime(coverBytes) ?: "image/jpeg"
+            resolvedCoverType = ImageBytes.detectImageContentType(coverBytes) ?: "image/jpeg"
         } else {
             resolvedCoverBytes = LocalBookParser.generateSvgCover(finalTitle, finalAuthor).toByteArray(StandardCharsets.UTF_8)
             resolvedCoverType = "image/svg+xml"
@@ -1049,7 +1049,7 @@ object LocalBookExtendedParsers {
                 ZipFile(file.toFile()).use { zip ->
                     val entry = zip.getEntry(targetName) ?: return null
                     val bytes = zip.getInputStream(entry).use { readBoundedBytes(it, LocalBookFormats.MAX_ZIP_SINGLE_ENTRY_BYTES) }
-                    val mime = detectImageMime(bytes) ?: mimeByImageExt(targetName)
+                    val mime = ImageBytes.detectImageContentType(bytes) ?: mimeByImageExt(targetName)
                     bytes to mime
                 }
             } else if (norm == "cbr") {
@@ -1058,7 +1058,7 @@ object LocalBookExtendedParsers {
                     val out = BoundedByteArrayOutputStream(LocalBookFormats.MAX_ZIP_SINGLE_ENTRY_BYTES, "单页漫画图片")
                     archive.extractFile(header, out)
                     val bytes = out.toByteArray()
-                    val mime = detectImageMime(bytes) ?: mimeByImageExt(targetName)
+                    val mime = ImageBytes.detectImageContentType(bytes) ?: mimeByImageExt(targetName)
                     bytes to mime
                 }
             } else {
@@ -1094,34 +1094,6 @@ object LocalBookExtendedParsers {
         "gif" -> "image/gif"
         "bmp" -> "image/bmp"
         else -> "image/jpeg"
-    }
-
-    fun detectImageMime(bytes: ByteArray): String? {
-        if (bytes.size >= 3 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte() && bytes[2] == 0xFF.toByte()) {
-            return "image/jpeg"
-        }
-        if (bytes.size >= 8 && bytes[0] == 0x89.toByte() && bytes[1] == 0x50.toByte() &&
-            bytes[2] == 0x4E.toByte() && bytes[3] == 0x47.toByte()
-        ) {
-            return "image/png"
-        }
-        if (bytes.size >= 12 &&
-            bytes[0] == 'R'.code.toByte() && bytes[1] == 'I'.code.toByte() &&
-            bytes[2] == 'F'.code.toByte() && bytes[3] == 'F'.code.toByte() &&
-            bytes[8] == 'W'.code.toByte() && bytes[9] == 'E'.code.toByte() &&
-            bytes[10] == 'B'.code.toByte() && bytes[11] == 'P'.code.toByte()
-        ) {
-            return "image/webp"
-        }
-        if (bytes.size >= 6 &&
-            bytes[0] == 'G'.code.toByte() && bytes[1] == 'I'.code.toByte() && bytes[2] == 'F'.code.toByte()
-        ) {
-            return "image/gif"
-        }
-        if (bytes.size >= 2 && bytes[0] == 'B'.code.toByte() && bytes[1] == 'M'.code.toByte()) {
-            return "image/bmp"
-        }
-        return null
     }
 
     internal fun readBoundedBytes(input: InputStream, maxBytes: Long): ByteArray {

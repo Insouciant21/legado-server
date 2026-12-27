@@ -1036,12 +1036,6 @@ data class ReplaceRuleToggleRequest(
 )
 
 @Serializable
-data class ReplaceRuleImportRequest(
-    val rules: List<ReplaceRule>? = null,
-    val url: String? = null,
-)
-
-@Serializable
 data class ReplaceRuleImportResponse(
     val imported: Int,
     val updated: Int,

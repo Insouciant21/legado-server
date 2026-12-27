@@ -211,13 +211,20 @@ object LocalBookFormats {
     fun isValidBookId(bookId: String?): Boolean =
         !bookId.isNullOrBlank() && STRICT_BOOK_ID_REGEX.matches(bookId)
 
-    fun isValidSha256(sha256: String?): Boolean =
-        !sha256.isNullOrBlank() && HEX64_REGEX.matches(sha256.lowercase())
+    private fun normalizeSha256(sha256: String?): String? =
+        sha256?.trim()?.lowercase()?.takeIf { HEX64_REGEX.matches(it) }
+
+    private fun safeRegularFile(root: Path, candidate: Path): Path? {
+        val normalized = candidate.toAbsolutePath().normalize()
+        if (!normalized.startsWith(root)) return null
+        if (!Files.isRegularFile(normalized, LinkOption.NOFOLLOW_LINKS)) return null
+        return normalized
+    }
 
     fun localBookFilename(bookId: String, ext: String, sha256: String? = null): String {
         require(isValidBookId(bookId)) { "invalid local book id" }
         val normExt = normalizeExtension(ext) ?: error("unsupported local extension: $ext")
-        val normSha = sha256?.trim()?.lowercase()?.takeIf { HEX64_REGEX.matches(it) }
+        val normSha = normalizeSha256(sha256)
         return if (normSha != null) "$bookId-$normSha.$normExt" else "$bookId.$normExt"
     }
 
@@ -238,15 +245,6 @@ object LocalBookFormats {
     }
 
     /**
-     * 在 `local_books` 目录定位原始文件：
-     * 1. 若提供了 `preferredSha256`：
-     *    - 优先精确命中内容寻址文件 `<bookId>-<sha256>.<ext>`；
-     *    - 仅当存在历史无版本文件 `<bookId>.<ext>` 且实际内容 SHA-256 严格一致时才允许命中；
-     *    - 绝不回退到其他 SHA 的版本文件，避免并发替换导致旧版本标识返回新文件字节。
-     * 2. 未提供 `preferredSha256` 时（历史未回填书）：兼容查找 `<bookId>.<ext>` 或同 ID 原件。
-     * 3. 严格校验规范化路径归属目录且拒绝符号链接与临时/回滚文件。
-     */
-    /**
      * O(1) 精确路径快查（不扫描目录）：
      * - 提供 `preferredSha256` 且已知扩展名时直接查 `<bookId>-<sha256>.<ext>`；
      * - 未提供 SHA 但已知扩展名时直接查 `<bookId>.<ext>`（TXT 兼容 `.text`）。
@@ -263,20 +261,13 @@ object LocalBookFormats {
         if (!Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) return null
         val normExt = normalizeExtension(preferredExt) ?: return null
 
-        fun safeRegular(candidate: Path): Path? {
-            val normalized = candidate.toAbsolutePath().normalize()
-            if (!normalized.startsWith(root)) return null
-            if (!Files.isRegularFile(normalized, LinkOption.NOFOLLOW_LINKS)) return null
-            return normalized
-        }
-
-        val normSha = preferredSha256?.trim()?.lowercase()?.takeIf { HEX64_REGEX.matches(it) }
+        val normSha = normalizeSha256(preferredSha256)
         if (normSha != null) {
-            return safeRegular(root.resolve("$bookId-$normSha.$normExt"))
+            return safeRegularFile(root, root.resolve("$bookId-$normSha.$normExt"))
         }
-        safeRegular(root.resolve("$bookId.$normExt"))?.let { return it }
+        safeRegularFile(root, root.resolve("$bookId.$normExt"))?.let { return it }
         if (normExt == "txt") {
-            safeRegular(root.resolve("$bookId.text"))?.let { return it }
+            safeRegularFile(root, root.resolve("$bookId.text"))?.let { return it }
         }
         return null
     }
@@ -297,48 +288,37 @@ object LocalBookFormats {
         val root = localBooksDirectory.toAbsolutePath().normalize()
         if (!Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) return emptyList()
 
-        fun safeRegular(candidate: Path): Path? {
-            val normalized = candidate.toAbsolutePath().normalize()
-            if (!normalized.startsWith(root)) return null
-            if (!Files.isRegularFile(normalized, LinkOption.NOFOLLOW_LINKS)) return null
-            return normalized
-        }
-
         val normExt = normalizeExtension(preferredExt)
-        val normSha = preferredSha256?.trim()?.lowercase()?.takeIf { HEX64_REGEX.matches(it) }
+        val normSha = normalizeSha256(preferredSha256)
         val result = LinkedHashSet<Path>()
 
         if (normSha != null) {
             if (normExt != null) {
-                safeRegular(root.resolve("$bookId-$normSha.$normExt"))?.let { result.add(it) }
+                safeRegularFile(root, root.resolve("$bookId-$normSha.$normExt"))?.let { result.add(it) }
             }
+            val legacyMatched = mutableListOf<Path>()
             Files.list(root).use { stream ->
-                stream.filter { path ->
+                stream.forEach { path ->
                     val name = path.fileName.toString()
-                    name.startsWith("$bookId-$normSha.") &&
-                        !name.endsWith(".rollback") &&
-                        !name.endsWith(".tmp")
-                }.forEach { path -> safeRegular(path)?.let { result.add(it) } }
+                    if (name.endsWith(".rollback") || name.endsWith(".tmp")) return@forEach
+                    when {
+                        name.startsWith("$bookId-$normSha.") -> safeRegularFile(root, path)?.let { result.add(it) }
+                        name.startsWith("$bookId.") -> safeRegularFile(root, path)?.let { legacyMatched.add(it) }
+                    }
+                }
             }
             if (normExt != null) {
-                safeRegular(root.resolve("$bookId.$normExt"))?.let { result.add(it) }
-                if (normExt == "txt") safeRegular(root.resolve("$bookId.text"))?.let { result.add(it) }
+                safeRegularFile(root, root.resolve("$bookId.$normExt"))?.let { result.add(it) }
+                if (normExt == "txt") safeRegularFile(root, root.resolve("$bookId.text"))?.let { result.add(it) }
             }
-            Files.list(root).use { stream ->
-                stream.filter { path ->
-                    val name = path.fileName.toString()
-                    name.startsWith("$bookId.") &&
-                        !name.endsWith(".rollback") &&
-                        !name.endsWith(".tmp")
-                }.forEach { path -> safeRegular(path)?.let { result.add(it) } }
-            }
+            result.addAll(legacyMatched)
             return result.toList()
         }
 
         if (normExt != null) {
-            safeRegular(root.resolve("$bookId.$normExt"))?.let { result.add(it) }
+            safeRegularFile(root, root.resolve("$bookId.$normExt"))?.let { result.add(it) }
             if (normExt == "txt") {
-                safeRegular(root.resolve("$bookId.text"))?.let { result.add(it) }
+                safeRegularFile(root, root.resolve("$bookId.text"))?.let { result.add(it) }
             }
         }
         Files.list(root).use { stream ->
@@ -347,7 +327,7 @@ object LocalBookFormats {
                 isLocalBookFileForId(name, bookId) &&
                     !name.endsWith(".rollback") &&
                     !name.endsWith(".tmp")
-            }.forEach { path -> safeRegular(path)?.let { result.add(it) } }
+            }.forEach { path -> safeRegularFile(root, path)?.let { result.add(it) } }
         }
         return result.toList()
     }
@@ -360,7 +340,7 @@ object LocalBookFormats {
         verifyLegacySha: Boolean = true,
     ): Path? {
         findExactLocalBookFile(localBooksDirectory, bookId, preferredExt, preferredSha256)?.let { return it }
-        val normSha = preferredSha256?.trim()?.lowercase()?.takeIf { HEX64_REGEX.matches(it) }
+        val normSha = normalizeSha256(preferredSha256)
         val candidates = findLocalBookFileCandidates(localBooksDirectory, bookId, preferredExt, preferredSha256)
         if (candidates.isEmpty()) return null
         if (normSha == null || !verifyLegacySha) return candidates.first()

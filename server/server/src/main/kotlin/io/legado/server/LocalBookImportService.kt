@@ -227,7 +227,7 @@ class LocalBookImportService(
         ) {
             cached.sha256
         } else {
-            val computed = runCatching { computeFileSha256(normalized) }.getOrNull() ?: return null
+            val computed = runCatching { LocalBookFormats.computeFileSha256(normalized) }.getOrNull() ?: return null
             if (fileKey != null) {
                 verifiedLocalFiles[normalized] = VerifiedFileMeta(actualSize, mtimeMillis, fileKey, computed)
             }
@@ -381,7 +381,7 @@ class LocalBookImportService(
             val ext = LocalBookFormats.normalizeExtension(item.localFileExt ?: file.fileName.toString()) ?: continue
             // 哈希计算在 DB 写锁之外执行，避免阻塞书架写操作
             val fileSize = runCatching { Files.size(file) }.getOrNull() ?: continue
-            val sha = runCatching { computeFileSha256(file) }.getOrNull() ?: continue
+            val sha = runCatching { LocalBookFormats.computeFileSha256(file) }.getOrNull() ?: continue
             val ok = withLocalLock {
                 val currentFile = LocalBookFormats.findLocalBookFile(localBooksDirectory, bookId, ext, item.localFileSha256)
                 if (currentFile == null || runCatching { Files.size(currentFile) }.getOrNull() != fileSize) {
@@ -637,7 +637,7 @@ class LocalBookImportService(
                 val targetPath = localBooksDirectory.resolve(targetName)
                 val existedBefore = Files.isRegularFile(targetPath, LinkOption.NOFOLLOW_LINKS)
                 val existingValid = existedBefore && runCatching {
-                    Files.size(targetPath) == staged.sizeBytes && computeFileSha256(targetPath) == staged.sha256
+                    Files.size(targetPath) == staged.sizeBytes && LocalBookFormats.computeFileSha256(targetPath) == staged.sha256
                 }.getOrDefault(false)
                 var createdNewTarget = false
 
@@ -741,7 +741,7 @@ class LocalBookImportService(
         val rawBytes = parsed.coverBytes?.takeIf { it.isNotEmpty() }
         if (rawBytes != null) {
             val mime = parsed.coverContentType?.takeIf { it.isNotBlank() }
-                ?: LocalBookExtendedParsers.detectImageMime(rawBytes)
+                ?: ImageBytes.detectImageContentType(rawBytes)
                 ?: "image/jpeg"
             val saved = runCatching {
                 coverCache.saveCoverBytesWithType(rawBytes, mime, book = null)
@@ -956,8 +956,6 @@ class LocalBookImportService(
         private const val MAX_VERIFIED_FILE_CACHE = 256
 
         private val VERSIONED_FILENAME_REGEX = Regex("^([A-Za-z0-9_-]{1,64})-([0-9a-f]{64})\\.[a-z0-9]{1,8}$")
-
-        fun computeFileSha256(path: Path): String = LocalBookFormats.computeFileSha256(path)
 
         fun summarize(results: List<LocalBookImportItem>): LocalBookImportResponse {
             val imported = results.count { it.status == "imported" }

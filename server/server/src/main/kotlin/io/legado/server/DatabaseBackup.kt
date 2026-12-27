@@ -230,57 +230,12 @@ fun Database.importBookmarks(bookmarks: List<BackupBookmarkEntry>): Int {
     }
 }
 
-/**
- * 某本书的书签数量。
- *
- * 用于验证导入幂等——**不能拿 upsert 的 `changes()` 判断"是否新增"**：
- * SQLite 在 `do update` 时同样报告 1 行受影响，只有查实际行数才准。
- */
-fun Database.countBookmarks(bookName: String, bookAuthor: String?): Int = connect { db ->
-    db.prepareStatement(
-        "select count(*) from bookmark where book_name=? and coalesce(book_author,'')=coalesce(?,'')"
-    ).use { stmt ->
-        stmt.setString(1, bookName)
-        stmt.setString(2, bookAuthor)
-        stmt.executeQuery().use { rs -> if (rs.next()) rs.getInt(1) else 0 }
-    }
-}
-
 /** 全部书签（导出备份用）。按书籍、章节与位置排序，保证输出稳定。 */
 fun Database.listAllBookmarks(): List<Bookmark> = connect { db ->
     db.prepareStatement(
         "select id,book_name,book_author,chapter_index,chapter_name,chapter_pos,book_text,content,created_at " +
             "from bookmark order by book_name asc, chapter_index asc, chapter_pos asc"
     ).use { stmt ->
-        stmt.executeQuery().use { rs ->
-            buildList {
-                while (rs.next()) add(
-                    Bookmark(
-                        id = rs.getLong(1),
-                        bookName = rs.getString(2),
-                        bookAuthor = rs.getString(3),
-                        chapterIndex = rs.getInt(4),
-                        chapterName = rs.getString(5),
-                        chapterPos = rs.getInt(6),
-                        bookText = rs.getString(7),
-                        content = rs.getString(8),
-                        createdAt = rs.getLong(9),
-                    )
-                )
-            }
-        }
-    }
-}
-
-/** 某本书的全部书签，按章节与位置排序。 */
-fun Database.listBookmarks(bookName: String, bookAuthor: String?): List<Bookmark> = connect { db ->
-    db.prepareStatement(
-        "select id,book_name,book_author,chapter_index,chapter_name,chapter_pos,book_text,content,created_at " +
-            "from bookmark where book_name=? and coalesce(book_author,'')=coalesce(?,'') " +
-            "order by chapter_index asc, chapter_pos asc"
-    ).use { stmt ->
-        stmt.setString(1, bookName)
-        stmt.setString(2, bookAuthor)
         stmt.executeQuery().use { rs ->
             buildList {
                 while (rs.next()) add(

@@ -314,19 +314,6 @@ internal class NodeValue private constructor(
         return NodeValue.json(raw)
     }
 
-    fun fieldVariables(
-        rule: String?,
-        jsSandbox: JsSandbox?,
-        rawBody: String?,
-        baseUrl: String?,
-        variables: Map<String, String> = emptyMap(),
-    ): Map<String, String> {
-        if (rule.isNullOrBlank()) return variables
-        val sharedVariables = variables.toMutableMap()
-        evaluate(rule, jsSandbox, rawBody, baseUrl, sharedVariables)
-        return sharedVariables
-    }
-
     private fun evaluate(
         rule: String?,
         jsSandbox: JsSandbox?,
@@ -906,17 +893,6 @@ internal class NodeValue private constructor(
             else -> null
         }
     }
-
-    private fun evalJs(
-        jsSandbox: JsSandbox,
-        jsCode: String,
-        result: Any?,
-        source: Any?,
-        baseUrl: String?,
-    ): String? = jsSandbox.eval(
-        jsCode,
-        mapOf("result" to (result ?: ""), "src" to (source ?: ""), "baseUrl" to (baseUrl ?: "")),
-    )
 
     /**
      * 规则是否是「单一 JS 段」（纯 `<js>…</js>` / `js:` 前缀，且没有尾段或 `##正则`）。

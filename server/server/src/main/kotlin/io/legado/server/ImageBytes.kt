@@ -70,32 +70,20 @@ object ImageBytes {
     }
 
     /** 图片魔数校验（JPEG / PNG / GIF / WebP / BMP）。 */
-    fun looksLikeImage(bytes: ByteArray): Boolean {
-        if (bytes.size < 12) return false
-        fun at(i: Int) = bytes[i].toInt() and 0xff
-        return when {
-            at(0) == 0xff && at(1) == 0xd8 && at(2) == 0xff -> true                       // JPEG
-            at(0) == 0x89 && at(1) == 0x50 && at(2) == 0x4e && at(3) == 0x47 -> true      // PNG
-            at(0) == 0x47 && at(1) == 0x49 && at(2) == 0x46 -> true                       // GIF
-            at(0) == 0x42 && at(1) == 0x4d -> true                                        // BMP
-            // WebP: "RIFF"...."WEBP"
-            at(0) == 0x52 && at(1) == 0x49 && at(2) == 0x46 && at(3) == 0x46 &&
-                at(8) == 0x57 && at(9) == 0x45 && at(10) == 0x42 && at(11) == 0x50 -> true
-            else -> false
-        }
-    }
+    fun looksLikeImage(bytes: ByteArray): Boolean = detectImageContentType(bytes) != null
 
     fun detectImageContentType(bytes: ByteArray): String? {
-        if (!looksLikeImage(bytes)) return null
+        if (bytes.size < 12) return null
         fun at(i: Int) = bytes[i].toInt() and 0xff
         return when {
             at(0) == 0xff && at(1) == 0xd8 && at(2) == 0xff -> "image/jpeg"
             at(0) == 0x89 && at(1) == 0x50 && at(2) == 0x4e && at(3) == 0x47 -> "image/png"
             at(0) == 0x47 && at(1) == 0x49 && at(2) == 0x46 -> "image/gif"
             at(0) == 0x42 && at(1) == 0x4d -> "image/bmp"
+            // WebP: "RIFF"...."WEBP"
             at(0) == 0x52 && at(1) == 0x49 && at(2) == 0x46 && at(3) == 0x46 &&
                 at(8) == 0x57 && at(9) == 0x45 && at(10) == 0x42 && at(11) == 0x50 -> "image/webp"
-            else -> "image/jpeg"
+            else -> null
         }
     }
 

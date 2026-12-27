@@ -129,24 +129,6 @@ class AtomicFileStore(val root: Path) {
     }
 
     /**
-     * 流式写入（音频这类大字节：10~60 MiB/章），成品名**已经知道**。
-     *
-     * ⚠️ **严禁**把大文件先 `readAllBytes()` 再 `write()`——那会直接吃掉几百 MB 堆。
-     * 返回实际写入字节数；失败时清理临时文件并抛错（调用方负责静默降级）。
-     */
-    fun writeStream(relative: String, block: (OutputStream) -> Unit): Long {
-        val target = resolve(relative)
-        val (temp, written) = stageTemp(target.parent, block)
-        try {
-            Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-        } catch (error: Throwable) {
-            runCatching { Files.deleteIfExists(temp) }
-            throw error
-        }
-        return written
-    }
-
-    /**
      * 两段式落盘：**成品名只有拿到真实内容类型后才知道**的场景（音频的扩展名来自
      * `content_type`，抓到头部字节之前无从谈起）。
      *

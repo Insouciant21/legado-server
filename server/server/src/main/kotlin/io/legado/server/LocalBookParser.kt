@@ -109,11 +109,6 @@ object LocalBookParser {
         }
     }
 
-    /**
-     * 是否为受支持的本地书格式（委托给 [LocalBookFormats]）。
-     */
-    fun isSupported(filename: String): Boolean = LocalBookFormats.isSupported(filename)
-
     /** 支持格式的提示文案，供前端与服务端共用同一份描述。 */
     const val SUPPORTED_FORMATS = LocalBookFormats.SUPPORTED_FORMATS_LABEL
 
@@ -329,7 +324,7 @@ object LocalBookParser {
             val imgData = readEntry(coverItem.href)
             if (imgData != null && imgData.isNotEmpty()) {
                 coverBytes = imgData
-                coverContentType = coverItem.mediaType.ifBlank { LocalBookExtendedParsers.detectImageMime(imgData) ?: "image/jpeg" }
+                coverContentType = coverItem.mediaType.ifBlank { ImageBytes.detectImageContentType(imgData) ?: "image/jpeg" }
             }
         }
 
@@ -643,8 +638,6 @@ object LocalBookParser {
         return cleanText(raw.replace("\\n", "\n"))
     }
 
-    internal fun paginateTextPublic(text: String, chunkSize: Int = 4000): List<ParsedChapter> = paginateText(text, chunkSize)
-
     private fun cleanText(text: String): String {
         return text.lines()
             .map { it.trim() }
@@ -652,7 +645,7 @@ object LocalBookParser {
             .joinToString("\n\n")
     }
 
-    private fun paginateText(text: String, chunkSize: Int = 4000): List<ParsedChapter> {
+    internal fun paginateText(text: String, chunkSize: Int = 4000): List<ParsedChapter> {
         if (text.length <= chunkSize) {
             return listOf(ParsedChapter("正文", text))
         }

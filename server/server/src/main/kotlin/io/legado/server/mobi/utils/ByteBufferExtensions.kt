@@ -87,9 +87,3 @@ fun ByteBuffer.readUInt32(): Int {
     checkRange(position(), 4L)
     return getInt()
 }
-
-fun ByteBuffer.readUInt64(offset: Int): Long {
-    checkRange(offset, 8L)
-    position(offset)
-    return getLong()
-}

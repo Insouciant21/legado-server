@@ -736,48 +736,14 @@ class RuleRunner(
 }
 
 /**
- * Android `NetworkUtils.notNeedEncodingQuery`：query 里无需编码的字符集，
- * 用于「整段 query 是否已经编码」的快速判定（`%` 由 `%xx` 规则单独放行）。
- */
-internal val QUERY_ALREADY_ENCODED_CHARS = java.util.BitSet(256).also { bits ->
-    for (code in 'a'.code..'z'.code) bits.set(code)
-    for (code in 'A'.code..'Z'.code) bits.set(code)
-    for (code in '0'.code..'9'.code) bits.set(code)
-    for (char in "!$&()*+,-./:;=?@[\\]^_`{|}~") bits.set(char.code)
-}
-
-/**
  * Android `AnalyzeUrl.queryEncoder` 的安全集：
  * `RFC3986.UNRESERVED.orNew(PercentCodec.of("!$%&()*+,/:;=?@[\\]^`{|}"))`。
- * 比 [QUERY_ALREADY_ENCODED_CHARS] 多一个 `%`、少一个 `'`。
  */
 internal val QUERY_ENCODE_SAFE_CHARS = java.util.BitSet(256).also { bits ->
     for (code in 'a'.code..'z'.code) bits.set(code)
     for (code in 'A'.code..'Z'.code) bits.set(code)
     for (code in '0'.code..'9'.code) bits.set(code)
     for (char in "-._~!$%&()*+,/:;=?@[\\]^`{|}") bits.set(char.code)
-}
-
-/**
- * 对照 Android `NetworkUtils.encodedQuery`：整段文本是否已经是合法 query
- * （字符都属于 `notNeedEncodingQuery`，或 `%` 后跟两个十六进制位）。
- */
-internal fun isAlreadyQueryEncoded(value: String): Boolean {
-    var index = 0
-    while (index < value.length) {
-        if (value[index].code < 256 && QUERY_ALREADY_ENCODED_CHARS.get(value[index].code)) {
-            index++
-            continue
-        }
-        if (value[index] == '%' && index + 2 < value.length &&
-            value[index + 1].isHexDigit() && value[index + 2].isHexDigit()
-        ) {
-            index += 3
-            continue
-        }
-        return false
-    }
-    return true
 }
 
 internal val HEX_DIGITS = "0123456789ABCDEF".toCharArray()
