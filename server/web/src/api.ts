@@ -6,6 +6,8 @@ import {
   enqueueOfflineProgress,
   removeOfflineProgress,
   pruneOfflineProgressBefore,
+  writeSyncExitProgress,
+  clearSyncExitProgress,
   getOfflineProgressById,
   isOfflineProgressSupersededInMemory,
   nextProgressClientStamp,
@@ -241,25 +243,6 @@ const progressRegisterQueues = new Map<string, Promise<void>>()
 const progressSaveQueues = new Map<string, Promise<void>>()
 const latestProgressSeqByBook = new Map<string, number>()
 
-async function withCrossTabLock<T>(lockName: string, task: () => Promise<T>): Promise<T> {
-  const locks = typeof navigator !== 'undefined'
-    ? (navigator as Navigator & { locks?: { request?: <R>(name: string, cb: () => Promise<R>) => Promise<R> } }).locks
-    : undefined
-  if (locks && typeof locks.request === 'function') {
-    let taskStarted = false
-    try {
-      return await locks.request(lockName, async () => {
-        taskStarted = true
-        return task()
-      })
-    } catch (lockErr) {
-      // 仅当浏览器拒绝锁申请（task 尚未执行）时降级为页内串行执行；task 自身抛出的异常原样传播，绝不重复发包
-      if (taskStarted) throw lockErr
-    }
-  }
-  return task()
-}
-
 async function serializeBookQueue<T>(
   queues: Map<string, Promise<void>>,
   lockPrefix: string,
@@ -268,8 +251,24 @@ async function serializeBookQueue<T>(
   task: () => Promise<T>,
 ): Promise<T> {
   const queueKey = `${sourceId}\u0000${bookUrl}`
+  const locks = typeof navigator !== 'undefined'
+    ? (navigator as Navigator & { locks?: { request?: <R>(name: string, cb: () => Promise<R>) => Promise<R> } }).locks
+    : undefined
+  // 支持 Web Locks 时直接提交跨标签页 FIFO 锁申请，不先在页内 Promise 排队，防止同页多次操作落后于其他标签页后来的操作。
+  if (locks && typeof locks.request === 'function') {
+    let taskStarted = false
+    try {
+      return await locks.request(`${lockPrefix}:${queueKey}`, async () => {
+        taskStarted = true
+        return task()
+      })
+    } catch (lockErr) {
+      if (taskStarted) throw lockErr
+    }
+  }
+  // 降级路径（无 Web Locks 或锁申请被浏览器拒绝）：使用页内按书串行 Promise 队列
   const previous = queues.get(queueKey) ?? Promise.resolve()
-  const operation = previous.catch(() => undefined).then(() => withCrossTabLock(`${lockPrefix}:${queueKey}`, task))
+  const operation = previous.catch(() => undefined).then(task)
   const marker = operation.then(() => undefined, () => undefined)
   queues.set(queueKey, marker)
   try {
@@ -1358,29 +1357,45 @@ export const api = {
     const memSeq = (latestProgressSeqByBook.get(queueKey) ?? 0) + 1
     latestProgressSeqByBook.set(queueKey, memSeq)
     const now = Date.now()
-    // 阶段 1：操作发生当下即在无网络 I/O 的短期跨标签页登记锁内分配 clientId/clientSeq 并原子落盘离线事件，
-    // 确保跨标签页按真实用户操作顺序定序、落盘事件自带完整序号且绝不先删旧事件导致配额满时双丢。
-    const registered = await serializeBookRegistration(sourceId, bookUrl, async () => {
-      const stamp = nextProgressClientStamp(sourceId, bookUrl)
-      const progressItem: OfflineProgressItem = {
-        sourceId,
-        bookUrl,
-        chapterUrl,
-        chapterIndex,
-        scrollPosition,
-        chapterTitle,
-        positionMs,
-        bookKind,
-        expectedLocalFileSha256,
-        expectedLocalParsedVersion,
-        clientId: stamp.clientId,
-        clientSeq: stamp.clientSeq,
-        updatedAt: now,
-      }
-      const { eventId, persisted } = enqueueOfflineProgress(progressItem, stamp)
-      return { stamp, eventId, persisted }
-    })
-    const { stamp, eventId, persisted } = registered
+    const baseProgressItem: OfflineProgressItem = {
+      sourceId,
+      bookUrl,
+      chapterUrl,
+      chapterIndex,
+      scrollPosition,
+      chapterTitle,
+      positionMs,
+      bookKind,
+      expectedLocalFileSha256,
+      expectedLocalParsedVersion,
+      updatedAt: now,
+    }
+    // 页面退出同步兜底：在进入异步登记锁前同步写入独立 `exit:` 槽位（绝不触碰主槽位，也不会被未定序补发）
+    const exitId = writeSyncExitProgress(baseProgressItem)
+    // 阶段 1：直接申请跨标签页 FIFO 登记锁，在操作发生当下完成定序、单键原子落盘并快照被取代的旧事件 ID
+    let registered: {
+      stamp: ReturnType<typeof nextProgressClientStamp>
+      eventId: string
+      persisted: boolean
+      supersededEventIds: string[]
+    }
+    try {
+      registered = await serializeBookRegistration(sourceId, bookUrl, async () => {
+        const stamp = nextProgressClientStamp(sourceId, bookUrl)
+        const progressItem: OfflineProgressItem = {
+          ...baseProgressItem,
+          clientId: stamp.clientId,
+          clientSeq: stamp.clientSeq,
+        }
+        const { eventId, persisted, supersededEventIds } = enqueueOfflineProgress(progressItem, stamp)
+        clearSyncExitProgress(sourceId, bookUrl, expectedLocalFileSha256, expectedLocalParsedVersion, exitId)
+        return { stamp, eventId, persisted, supersededEventIds }
+      })
+    } catch (regErr) {
+      clearSyncExitProgress(sourceId, bookUrl, expectedLocalFileSha256, expectedLocalParsedVersion, exitId)
+      throw regErr
+    }
+    const { stamp, eventId, persisted, supersededEventIds } = registered
 
     // 阶段 2：在按书网络提交锁内执行 PUT（绝不因存储事件被他处清理而误跳过直接提交；仅当本页已有更新保存时跳过冗余发包）。
     return serializeBookProgress(sourceId, bookUrl, async () => {
@@ -1408,8 +1423,8 @@ export const api = {
         if (persisted) {
           removeOfflineProgress(sourceId, bookUrl, expectedLocalFileSha256, eventId, expectedLocalParsedVersion)
         }
-        // 按单调序号水位清理并抑制同书更早的旧离线事件（同毫秒更新序号绝不误删）
-        pruneOfflineProgressBefore(sourceId, bookUrl, stamp, expectedLocalFileSha256, expectedLocalParsedVersion)
+        // 按单调序号水位 + 登记时捕获的 supersededEventIds 清理并抑制同书更早的旧离线事件（同毫秒更新序号绝不误删）
+        pruneOfflineProgressBefore(sourceId, bookUrl, stamp, expectedLocalFileSha256, expectedLocalParsedVersion, supersededEventIds)
         void flushOfflineProgress(item => api.submitOfflineProgress(item))
         return res
       } catch (err) {
@@ -1417,7 +1432,7 @@ export const api = {
           if (persisted) {
             removeOfflineProgress(sourceId, bookUrl, expectedLocalFileSha256, eventId, expectedLocalParsedVersion)
           }
-          pruneOfflineProgressBefore(sourceId, bookUrl, stamp, expectedLocalFileSha256, expectedLocalParsedVersion)
+          pruneOfflineProgressBefore(sourceId, bookUrl, stamp, expectedLocalFileSha256, expectedLocalParsedVersion, supersededEventIds)
           throw err
         }
         return {

@@ -247,6 +247,41 @@ object LocalBookFormats {
      * 3. 严格校验规范化路径归属目录且拒绝符号链接与临时/回滚文件。
      */
     /**
+     * O(1) 精确路径快查（不扫描目录）：
+     * - 提供 `preferredSha256` 且已知扩展名时直接查 `<bookId>-<sha256>.<ext>`；
+     * - 未提供 SHA 但已知扩展名时直接查 `<bookId>.<ext>`（TXT 兼容 `.text`）。
+     * 命中即可免去 `Files.list(root)`，未命中或校验失败时再由调用方延迟调用 [findLocalBookFileCandidates]。
+     */
+    fun findExactLocalBookFile(
+        localBooksDirectory: Path,
+        bookId: String,
+        preferredExt: String? = null,
+        preferredSha256: String? = null,
+    ): Path? {
+        if (!isValidBookId(bookId)) return null
+        val root = localBooksDirectory.toAbsolutePath().normalize()
+        if (!Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) return null
+        val normExt = normalizeExtension(preferredExt) ?: return null
+
+        fun safeRegular(candidate: Path): Path? {
+            val normalized = candidate.toAbsolutePath().normalize()
+            if (!normalized.startsWith(root)) return null
+            if (!Files.isRegularFile(normalized, LinkOption.NOFOLLOW_LINKS)) return null
+            return normalized
+        }
+
+        val normSha = preferredSha256?.trim()?.lowercase()?.takeIf { HEX64_REGEX.matches(it) }
+        if (normSha != null) {
+            return safeRegular(root.resolve("$bookId-$normSha.$normExt"))
+        }
+        safeRegular(root.resolve("$bookId.$normExt"))?.let { return it }
+        if (normExt == "txt") {
+            safeRegular(root.resolve("$bookId.text"))?.let { return it }
+        }
+        return null
+    }
+
+    /**
      * 按优先级列出指定 `bookId` 在 `local_books` 中的合法原件候选路径（不计算 SHA，供调用方按需锁外校验与多候选回退）：
      * - 当提供 `preferredSha256` 时：优先精确匹配 `<bookId>-<sha256>.*`，其次列出所有历史无版本 `<bookId>.*`，
      *   严禁包含其他 `<bookId>-<otherSha>.*`。
@@ -324,6 +359,7 @@ object LocalBookFormats {
         preferredSha256: String? = null,
         verifyLegacySha: Boolean = true,
     ): Path? {
+        findExactLocalBookFile(localBooksDirectory, bookId, preferredExt, preferredSha256)?.let { return it }
         val normSha = preferredSha256?.trim()?.lowercase()?.takeIf { HEX64_REGEX.matches(it) }
         val candidates = findLocalBookFileCandidates(localBooksDirectory, bookId, preferredExt, preferredSha256)
         if (candidates.isEmpty()) return null
