@@ -1333,7 +1333,7 @@ export const api = {
       updatedAt: now,
     }
     // 页面退出同步兜底：按独立 exitId 键同步写入，常规路径经由头指针哨兵零扫描，并同步快照旧版按书退出键具体 exitId
-    const { exitId, prevExitId, extraPrevExitIds, observedLegacyExits, startAt } = writeSyncExitProgress(baseProgressItem)
+    const { exitId, prevExitId, extraPrevExitIds, observedLegacyExits, legacyExitSnapshotSucceeded, startAt } = writeSyncExitProgress(baseProgressItem)
     // 将整笔保存（登记 + 在线 PUT）登记到本书在飞保存表，确保存储不可写时快速重开也能等待在飞 PUT 完成
     const saveOperation = (async () => {
       // 阶段 1：直接申请跨标签页 FIFO 短时存储锁，在操作发生当下完成定序与单键原子落盘（同时持久化 originExitId）
@@ -1364,6 +1364,7 @@ export const api = {
                 prevExitId,
                 extraPrevExitIds,
                 observedLegacyExits,
+                legacyExitSnapshotSucceeded,
                 saveStartAt: startAt,
               },
             )
@@ -1408,7 +1409,11 @@ export const api = {
             supersededEventIds,
             eventId,
             exitId,
-            startAt,
+            {
+              saveStartAt: startAt,
+              legacyExitSnapshotSucceeded,
+              ownPersisted: persisted || exitRetained || exitId !== null,
+            },
           )
           void flushOfflineProgress(item => api.submitOfflineProgress(item))
           return res
@@ -1423,7 +1428,11 @@ export const api = {
               supersededEventIds,
               eventId,
               exitId,
-              startAt,
+              {
+                saveStartAt: startAt,
+                legacyExitSnapshotSucceeded,
+                ownPersisted: persisted || exitRetained || exitId !== null,
+              },
             )
             throw err
           }
