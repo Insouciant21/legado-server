@@ -55,6 +55,20 @@ internal fun Database.migrateReadingProgress(db: Connection) {
     db.createStatement().use {
         it.executeUpdate(
             """
+            create table if not exists reading_progress_client_seq (
+              source_id text not null,
+              book_url text not null,
+              client_id text not null,
+              last_seq integer not null,
+              updated_at integer not null,
+              primary key (source_id, book_url, client_id)
+            )
+            """.trimIndent(),
+        )
+    }
+    db.createStatement().use {
+        it.executeUpdate(
+            """
             update reading_progress
             set position_started = 1
             where position_started = 0

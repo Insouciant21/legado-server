@@ -293,16 +293,13 @@ class LocalBookImportService(
     }
 
     /**
-     * 启动维护：先同步清理上次异常退出遗留的 `.staging` 与孤儿文件（在接收任何 HTTP 上传前完成，消除启动竞态），
-     * 再后台异步回填历史本地书元数据（锁外算哈希）。
+     * 启动维护：同步清理上次异常退出遗留的 `.staging` 与孤儿文件，并同步补齐历史存量本地书元数据，
+     * 消除服务启动后用户抢在异步回填完成前打开历史书导致 SHA 缺失 409 的竞态窗口。
      */
     fun start() {
         if (!started.compareAndSet(false, true)) return
         runCatching { cleanupStagingAndOrphans() }
-        scope.launch {
-            delay(3_000L)
-            runCatching { backfillLegacyLocalMetadata() }
-        }
+        runCatching { backfillLegacyLocalMetadata() }
     }
 
     /** 优雅关闭：停止接收新任务，取消并等待在飞任务收尾，仅清理无归属的 `.staging/` 孤儿文件。 */

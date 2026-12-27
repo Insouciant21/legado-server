@@ -465,7 +465,13 @@ internal fun Route.registerBookshelfRoutes(ctx: ApiRouteContext) {
                         if (requestedVersion != null && shelf.localFileSha256 != null && requestedVersion != shelf.localFileSha256.lowercase()) {
                             return@withLocalReadLock HttpStatusCode.Conflict to ApiError("version_mismatch", "本地文件已更新，请刷新页面")
                         }
-                        val file = LocalBookFormats.findLocalBookFile(localBooksDirectory, bookId, shelf.localFileExt, shelf.localFileSha256)
+                        val file = LocalBookFormats.findLocalBookFile(
+                            localBooksDirectory,
+                            bookId,
+                            shelf.localFileExt,
+                            shelf.localFileSha256,
+                            verifyLegacySha = false,
+                        )
                             ?: return@withLocalReadLock HttpStatusCode.NotFound to ApiError("file_missing", "原始文件不存在")
                         val channel = runCatching { FileChannel.open(file, StandardOpenOption.READ) }.getOrNull()
                             ?: return@withLocalReadLock HttpStatusCode.NotFound to ApiError("file_missing", "原始文件不可读")
@@ -549,7 +555,13 @@ internal fun Route.registerBookshelfRoutes(ctx: ApiRouteContext) {
                     if (requestedVersion != null && shelf.localFileSha256 != null && requestedVersion != shelf.localFileSha256.lowercase()) {
                         return@withLocalReadLock HttpStatusCode.Conflict to ApiError("version_mismatch", "本地漫画文件已更新，请刷新页面")
                     }
-                    val file = LocalBookFormats.findLocalBookFile(localBooksDirectory, bookId, shelf.localFileExt, shelf.localFileSha256)
+                    val file = LocalBookFormats.findLocalBookFile(
+                        localBooksDirectory,
+                        bookId,
+                        shelf.localFileExt,
+                        shelf.localFileSha256,
+                        verifyLegacySha = false,
+                    )
                         ?: return@withLocalReadLock HttpStatusCode.NotFound to ApiError("file_missing", "原始文件不存在")
                     val ext = LocalBookFormats.normalizeExtension(shelf.localFileExt ?: file.fileName.toString())
                     if (!LocalBookFormats.isComicArchive(ext)) {
@@ -609,7 +621,13 @@ internal fun Route.registerBookshelfRoutes(ctx: ApiRouteContext) {
                     if (requestedVersion != null && shelf.localFileSha256 != null && requestedVersion != shelf.localFileSha256.lowercase()) {
                         return@withLocalReadLock HttpStatusCode.Conflict to ApiError("version_mismatch", "本地漫画文件已更新，请刷新页面")
                     }
-                    val file = LocalBookFormats.findLocalBookFile(localBooksDirectory, bookId, shelf.localFileExt, shelf.localFileSha256)
+                    val file = LocalBookFormats.findLocalBookFile(
+                        localBooksDirectory,
+                        bookId,
+                        shelf.localFileExt,
+                        shelf.localFileSha256,
+                        verifyLegacySha = false,
+                    )
                         ?: return@withLocalReadLock HttpStatusCode.NotFound to ApiError("file_missing", "原始文件不存在")
                     val ext = LocalBookFormats.normalizeExtension(shelf.localFileExt ?: file.fileName.toString())
                     if (!LocalBookFormats.isComicArchive(ext)) {
@@ -1412,8 +1430,8 @@ internal fun Route.registerBookshelfRoutes(ctx: ApiRouteContext) {
             // 有声书走 `position_ms`（毫秒），**因此这里刻意不动既有的 0..1 校验**
             // ——`scrollPosition` 仍然是比例语义，毫秒绝不塞进它（G2 §8 的裁决）。
             if (progress.sourceId.isBlank() || progress.bookUrl.isBlank() || progress.chapterUrl.isBlank() || progress.chapterIndex < 0 || !progress.scrollPosition.isFinite() || progress.scrollPosition !in 0.0..1.0 || (progress.positionMs != null && progress.positionMs < 0) || (progress.clientSeq != null && progress.clientSeq < 0)) { call.respond(HttpStatusCode.BadRequest, ApiError("invalid_progress", "阅读进度无效")); return@put }
-            val saved = try {
-                database.saveProgress(progress, requireLocalVersion = true)
+            val (saved, applied) = try {
+                database.saveProgressWithResult(progress, requireLocalVersion = true)
             } catch (mismatch: LocalFileVersionMismatchException) {
                 call.respond(
                     HttpStatusCode.Conflict,
@@ -1421,8 +1439,8 @@ internal fun Route.registerBookshelfRoutes(ctx: ApiRouteContext) {
                 )
                 return@put
             }
-            // 仅当本次写入真正生效（未被同浏览器新序号忽略）时才镜像到手机端 bookProgress 文件
-            if (saved.chapterUrl == progress.chapterUrl && saved.chapterIndex == progress.chapterIndex) {
+            // 仅当数据库真实应用了本次写入（未被同浏览器旧序号/重复序号忽略）时才镜像到手机端 bookProgress 文件
+            if (applied) {
                 syncProgressToFile(saved, progress.chapterTitle)
             }
             call.respond(saved)

@@ -251,6 +251,7 @@ object LocalBookFormats {
         bookId: String,
         preferredExt: String? = null,
         preferredSha256: String? = null,
+        verifyLegacySha: Boolean = true,
     ): Path? {
         if (!isValidBookId(bookId)) return null
         val root = localBooksDirectory.toAbsolutePath().normalize()
@@ -297,6 +298,7 @@ object LocalBookFormats {
             }.distinct()
             for (candidate in legacyCandidates) {
                 val safe = safeRegular(candidate) ?: continue
+                if (!verifyLegacySha) return safe
                 val actualSha = runCatching { computeFileSha256(safe) }.getOrNull()
                 if (actualSha == normSha) return safe
             }

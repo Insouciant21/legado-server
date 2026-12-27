@@ -214,6 +214,14 @@ class Database(private val path: String) : Closeable, AutoCloseable {
                   last_client_id text, last_client_seq integer,
                   primary key (source_id, book_url)
                 );
+                create table if not exists reading_progress_client_seq (
+                  source_id text not null,
+                  book_url text not null,
+                  client_id text not null,
+                  last_seq integer not null,
+                  updated_at integer not null,
+                  primary key (source_id, book_url, client_id)
+                );
                 create table if not exists cover_cache (
                   cache_key text primary key, content_type text not null,
                   file_path text not null default ''

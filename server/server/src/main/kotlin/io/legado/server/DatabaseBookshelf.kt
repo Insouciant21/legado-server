@@ -32,7 +32,17 @@ class LocalFileVersionMismatchException(message: String) : IllegalStateException
 fun Database.saveProgress(
     progress: ReadingProgress,
     requireLocalVersion: Boolean = false,
-): ReadingProgress = write { db ->
+): ReadingProgress = saveProgressWithResult(progress, requireLocalVersion).first
+
+/**
+ * 保存阅读进度，并返回 `(progress, applied)`：
+ * - `applied = false` 表示同浏览器 `clientId` 的旧序号或重复序号被服务端按高水位拒绝，未改动数据库。
+ * - 按 `(source_id, book_url, client_id)` 独立记录各客户端最大序号，其他设备或 Kindle 写入不会清除本浏览器的旧请求保护。
+ */
+fun Database.saveProgressWithResult(
+    progress: ReadingProgress,
+    requireLocalVersion: Boolean = false,
+): Pair<ReadingProgress, Boolean> = write { db ->
     val expectedSha = progress.expectedLocalFileSha256?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
     val expectedParsedVer = progress.expectedLocalParsedVersion?.trim()?.takeIf { it.isNotEmpty() }
     if ((requireLocalVersion || expectedSha != null || expectedParsedVer != null) && BookKind.isLocalRef(progress.sourceId, progress.bookUrl)) {
@@ -67,23 +77,20 @@ fun Database.saveProgress(
     val cleanClientId = progress.clientId?.trim()?.takeIf { it.isNotEmpty() && it.length <= 128 }
     val clientSeq = progress.clientSeq?.takeIf { it > 0L }
     if (cleanClientId != null && clientSeq != null) {
-        val existingClient = db.prepareStatement(
-            "select last_client_id, last_client_seq from reading_progress where source_id=? and book_url=?",
+        val existingClientSeq = db.prepareStatement(
+            "select last_seq from reading_progress_client_seq where source_id=? and book_url=? and client_id=?",
         ).use {
-            it.setString(1, progress.sourceId); it.setString(2, progress.bookUrl)
+            it.setString(1, progress.sourceId)
+            it.setString(2, progress.bookUrl)
+            it.setString(3, cleanClientId)
             it.executeQuery().use { rs ->
-                if (rs.next()) {
-                    rs.getString(1) to (rs.getObject(2) as? Number)?.toLong()
-                } else null
+                if (rs.next()) (rs.getObject(1) as? Number)?.toLong() else null
             }
         }
-        if (existingClient != null &&
-            existingClient.first == cleanClientId &&
-            existingClient.second != null &&
-            clientSeq < existingClient.second!!
-        ) {
-            // 同浏览器实例的旧序号慢请求晚于新请求到达：忽略覆盖，保留新进度（含主动回翻的新序号）
-            return@write getProgress(db, progress.sourceId, progress.bookUrl) ?: progress
+        if (existingClientSeq != null && clientSeq <= existingClientSeq) {
+            // 同浏览器实例的旧序号或相等序号慢请求晚于新请求到达：忽略覆盖，保留当前进度
+            val currentProgress = getProgress(db, progress.sourceId, progress.bookUrl) ?: progress
+            return@write currentProgress to false
         }
     }
     val now = System.currentTimeMillis()
@@ -105,10 +112,23 @@ fun Database.saveProgress(
         }
         it.executeUpdate()
     }
+    if (cleanClientId != null && clientSeq != null) {
+        db.prepareStatement(
+            """insert into reading_progress_client_seq(source_id,book_url,client_id,last_seq,updated_at) values(?,?,?,?,?)
+               on conflict(source_id,book_url,client_id) do update set last_seq=excluded.last_seq,updated_at=excluded.updated_at""",
+        ).use {
+            it.setString(1, progress.sourceId)
+            it.setString(2, progress.bookUrl)
+            it.setString(3, cleanClientId)
+            it.setLong(4, clientSeq)
+            it.setLong(5, now)
+            it.executeUpdate()
+        }
+    }
     db.prepareStatement("update book_shelf set last_read_at=? where source_id=? and book_url=?").use {
         it.setLong(1, now); it.setString(2, progress.sourceId); it.setString(3, progress.bookUrl); it.executeUpdate()
     }
-    progress.copy(updatedAt = now)
+    progress.copy(updatedAt = now) to true
 }
 fun Database.getProgress(sourceId: String, bookUrl: String): ReadingProgress? = connect { db -> getProgress(db, sourceId, bookUrl) }
 internal fun Database.getProgress(db: Connection, sourceId: String, bookUrl: String): ReadingProgress? = db.prepareStatement("select source_id,book_url,chapter_url,chapter_index,scroll_position,updated_at,position_ms,position_started from reading_progress where source_id=? and book_url=?").use {
@@ -137,9 +157,12 @@ fun Database.saveBookshelf(request: BookshelfWriteRequest, cover: CachedCover?):
         //
         // cover_key 反过来改成「已有副本优先」：重复加入书架（例如再次从书源页打开）不该顶掉
         // 已经物化好的封面，手动选好的封面同理。
-        db.prepareStatement("""insert into book_shelf(source_id,book_url,name,author,toc_url,cover_url,cover_key,last_read_at,alternate_sources,group_name,book_kind,catalog_chapters) values(?,?,?,?,?,?,?,?,?,?,?,?)
-            on conflict(source_id,book_url) do update set name=excluded.name,author=excluded.author,toc_url=excluded.toc_url,cover_url=coalesce(excluded.cover_url,book_shelf.cover_url),cover_key=coalesce(book_shelf.cover_key,excluded.cover_key),last_read_at=excluded.last_read_at,alternate_sources=coalesce(excluded.alternate_sources,book_shelf.alternate_sources),group_name=coalesce(excluded.group_name,book_shelf.group_name),book_kind=coalesce(excluded.book_kind,book_shelf.book_kind),catalog_chapters=case when excluded.catalog_chapters > 0 then excluded.catalog_chapters else book_shelf.catalog_chapters end""").use {
-            it.setString(1, request.sourceId); it.setString(2, request.bookUrl); it.setString(3, cleanName); it.setString(4, request.author); it.setString(5, request.tocUrl); it.setString(6, request.coverUrl?.trim()?.takeIf { u -> u.isNotEmpty() && !isSelfCoverReference(u, cover?.key) }); it.setString(7, cover?.key); it.setLong(8, now); it.setString(9, altJson); it.setString(10, cleanGroup); it.setString(11, request.bookKind); it.setInt(12, request.catalogChapters.coerceAtLeast(0)); it.executeUpdate()
+        val initialLocalParsedVersion = if (BookKind.isLocalRef(request.sourceId, request.bookUrl)) {
+            "pv_" + java.util.UUID.randomUUID().toString().replace("-", "").take(16)
+        } else null
+        db.prepareStatement("""insert into book_shelf(source_id,book_url,name,author,toc_url,cover_url,cover_key,last_read_at,alternate_sources,group_name,book_kind,catalog_chapters,local_parsed_version) values(?,?,?,?,?,?,?,?,?,?,?,?,?)
+            on conflict(source_id,book_url) do update set name=excluded.name,author=excluded.author,toc_url=excluded.toc_url,cover_url=coalesce(excluded.cover_url,book_shelf.cover_url),cover_key=coalesce(book_shelf.cover_key,excluded.cover_key),last_read_at=excluded.last_read_at,alternate_sources=coalesce(excluded.alternate_sources,book_shelf.alternate_sources),group_name=coalesce(excluded.group_name,book_shelf.group_name),book_kind=coalesce(excluded.book_kind,book_shelf.book_kind),catalog_chapters=case when excluded.catalog_chapters > 0 then excluded.catalog_chapters else book_shelf.catalog_chapters end,local_parsed_version=coalesce(book_shelf.local_parsed_version,excluded.local_parsed_version)""").use {
+            it.setString(1, request.sourceId); it.setString(2, request.bookUrl); it.setString(3, cleanName); it.setString(4, request.author); it.setString(5, request.tocUrl); it.setString(6, request.coverUrl?.trim()?.takeIf { u -> u.isNotEmpty() && !isSelfCoverReference(u, cover?.key) }); it.setString(7, cover?.key); it.setLong(8, now); it.setString(9, altJson); it.setString(10, cleanGroup); it.setString(11, request.bookKind); it.setInt(12, request.catalogChapters.coerceAtLeast(0)); it.setString(13, initialLocalParsedVersion); it.executeUpdate()
         }
         val saved = getBookshelf(db, request.sourceId, request.bookUrl)!!
         db.commit()
@@ -599,6 +622,7 @@ fun Database.removeBookshelf(sourceId: String, bookUrl: String): String? = write
         val key = db.prepareStatement("select cover_key from book_shelf where source_id=? and book_url=?").use { it.setString(1, sourceId); it.setString(2, bookUrl); it.executeQuery().use { rs -> if (rs.next()) rs.getString(1) else null } }
         db.prepareStatement("delete from book_shelf where source_id=? and book_url=?").use { it.setString(1, sourceId); it.setString(2, bookUrl); it.executeUpdate() }
         db.prepareStatement("delete from reading_progress where source_id=? and book_url=?").use { it.setString(1, sourceId); it.setString(2, bookUrl); it.executeUpdate() }
+        db.prepareStatement("delete from reading_progress_client_seq where source_id=? and book_url=?").use { it.setString(1, sourceId); it.setString(2, bookUrl); it.executeUpdate() }
         db.prepareStatement("delete from book_content_cache where source_id=? and book_url=?").use { it.setString(1, sourceId); it.setString(2, bookUrl); it.executeUpdate() }
         db.prepareStatement("delete from book_cache_status where source_id=? and book_url=?").use { it.setString(1, sourceId); it.setString(2, bookUrl); it.executeUpdate() }
         db.prepareStatement("delete from book_ignored_chapter where source_id=? and book_url=?").use { it.setString(1, sourceId); it.setString(2, bookUrl); it.executeUpdate() }
@@ -647,6 +671,7 @@ fun Database.switchBookshelf(oldSourceId: String, oldBookUrl: String, request: B
         val oldProgress = getProgress(db, oldSourceId, oldBookUrl)
         db.prepareStatement("delete from book_shelf where source_id=? and book_url=?").use { it.setString(1, oldSourceId); it.setString(2, oldBookUrl); it.executeUpdate() }
         db.prepareStatement("delete from reading_progress where source_id=? and book_url=?").use { it.setString(1, oldSourceId); it.setString(2, oldBookUrl); it.executeUpdate() }
+        db.prepareStatement("delete from reading_progress_client_seq where source_id=? and book_url=?").use { it.setString(1, oldSourceId); it.setString(2, oldBookUrl); it.executeUpdate() }
         db.prepareStatement("delete from book_content_cache where source_id=? and book_url=?").use { it.setString(1, oldSourceId); it.setString(2, oldBookUrl); it.executeUpdate() }
         db.prepareStatement("delete from book_cache_status where source_id=? and book_url=?").use { it.setString(1, oldSourceId); it.setString(2, oldBookUrl); it.executeUpdate() }
         db.prepareStatement("delete from book_ignored_chapter where source_id=? and book_url=?").use { it.setString(1, oldSourceId); it.setString(2, oldBookUrl); it.executeUpdate() }
@@ -918,6 +943,7 @@ fun Database.batchBookshelfOperation(
                     }
                     if (removedRows <= 0) continue
                     db.prepareStatement("delete from reading_progress where source_id=? and book_url=?").use { it.setString(1, item.sourceId); it.setString(2, item.bookUrl); it.executeUpdate() }
+                    db.prepareStatement("delete from reading_progress_client_seq where source_id=? and book_url=?").use { it.setString(1, item.sourceId); it.setString(2, item.bookUrl); it.executeUpdate() }
                     db.prepareStatement("delete from book_content_cache where source_id=? and book_url=?").use { it.setString(1, item.sourceId); it.setString(2, item.bookUrl); it.executeUpdate() }
                     db.prepareStatement("delete from book_cache_status where source_id=? and book_url=?").use { it.setString(1, item.sourceId); it.setString(2, item.bookUrl); it.executeUpdate() }
                     val orphan = key?.takeIf { value -> db.prepareStatement("select 1 from book_shelf where cover_key=?").use { it.setString(1, value); !it.executeQuery().next() } }

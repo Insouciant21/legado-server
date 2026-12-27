@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { api, BookRequestContext, SourceLoginBookRefresh, SourceLoginContext, SourceSummary } from './api'
+import { api, ApiRequestError, BookRequestContext, SourceLoginBookRefresh, SourceLoginContext, SourceSummary } from './api'
 import { APP_THEMES } from './AppHeader'
 import { Icon } from './icons'
 import { isLocalBook } from './localBook'
@@ -132,6 +132,10 @@ export function TextReaderScreen({ openBook, startIndex, onClose, onBookChange, 
   const scrollRef = useRef<HTMLElement>(null)
   const refreshedChapter = useRef<{ url: string; content: NonNullable<SourceLoginBookRefresh['content']> } | null>(null)
   const scrollSaveTimer = useRef<number | null>(null)
+  const versionConflictNotifiedRef = useRef(false)
+  useEffect(() => {
+    versionConflictNotifiedRef.current = false
+  }, [openBook.bookUrl, openBook.localFileSha256, openBook.localParsedVersion])
   const restorePosition = useRef<number | null>(
     openBook.progress?.chapterIndex === initial
       ? Math.min(Math.max(openBook.progress.scrollPosition, 0), 1)
@@ -215,7 +219,12 @@ export function TextReaderScreen({ openBook, startIndex, onClose, onBookChange, 
       openBook.bookKind || openBook.details.bookKind,
       openBook.localFileSha256,
       openBook.localParsedVersion,
-    ).catch(() => undefined)
+    ).catch(err => {
+      if (err instanceof ApiRequestError && err.status === 409 && !versionConflictNotifiedRef.current) {
+        versionConflictNotifiedRef.current = true
+        toast.warning(err.message || '本地书籍已更新，当前阅读进度未能保存，请返回书架重新打开')
+      }
+    })
   }
 
   useLayoutEffect(() => {

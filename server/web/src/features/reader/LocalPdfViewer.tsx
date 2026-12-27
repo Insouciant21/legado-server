@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { api } from '../../api'
+import { api, ApiRequestError } from '../../api'
 import { Icon } from '../../icons'
 import type { OpenBook } from '../../openBook'
+import { toast } from '../../Toast'
 import { M3Button, M3IconButton, M3Tag } from '../../ui/m3'
 
 type Props = {
@@ -52,6 +53,7 @@ export function LocalPdfViewer({ openBook, onClose, onBookChange }: Props) {
   onBookChangeRef.current = onBookChange
   const saveTimerRef = useRef<number | null>(null)
   const pendingPageRef = useRef<PendingPdfSave | null>(null)
+  const versionConflictNotifiedRef = useRef(false)
 
   useEffect(() => {
     mountedRef.current = true
@@ -102,7 +104,12 @@ export function LocalPdfViewer({ openBook, onClose, onBookChange }: Props) {
       ) {
         onBookChangeRef.current({ ...openBookRef.current, progress: saved }, 0)
       }
-    }).catch(() => undefined)
+    }).catch(err => {
+      if (err instanceof ApiRequestError && err.status === 409 && !versionConflictNotifiedRef.current) {
+        versionConflictNotifiedRef.current = true
+        toast.warning(err.message || '本地书籍已更新，当前阅读进度未能保存，请返回书架重新打开')
+      }
+    })
   }, [])
 
   const persistPage = (nextPage: number) => {

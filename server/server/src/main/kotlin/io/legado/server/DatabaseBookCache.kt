@@ -932,9 +932,11 @@ fun Database.recleanBookCache(
                         return@write 0
                     }
                 }
+                val recleanedAt = System.currentTimeMillis()
                 val affectedCount = db.prepareStatement("""
                     update book_content_cache
-                    set title = ?, content = ?, raw_title = ?, raw_content = ?
+                    set title = ?, content = ?, raw_title = ?, raw_content = ?,
+                        cached_at = case when cached_at >= ? then cached_at + 1 else ? end
                     where source_id = ? and book_url = ? and chapter_url = ?
                       and cached_at = ?
                       and coalesce(raw_content, content) = ?
@@ -944,11 +946,13 @@ fun Database.recleanBookCache(
                         stmt.setString(2, entry.cleanedContent)
                         stmt.setString(3, entry.rawTitle)
                         stmt.setString(4, entry.rawContent)
-                        stmt.setString(5, sourceId)
-                        stmt.setString(6, bookUrl)
-                        stmt.setString(7, entry.chapterUrl)
-                        stmt.setLong(8, entry.cachedAt)
-                        stmt.setString(9, entry.rawContent)
+                        stmt.setLong(5, recleanedAt)
+                        stmt.setLong(6, recleanedAt)
+                        stmt.setString(7, sourceId)
+                        stmt.setString(8, bookUrl)
+                        stmt.setString(9, entry.chapterUrl)
+                        stmt.setLong(10, entry.cachedAt)
+                        stmt.setString(11, entry.rawContent)
                         stmt.addBatch()
                     }
                     stmt.executeBatch().sumOf { updated -> if (updated > 0) updated else 0 }

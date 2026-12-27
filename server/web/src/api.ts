@@ -5,7 +5,10 @@ import {
   getShelfSnapshot,
   enqueueOfflineProgress,
   removeOfflineProgress,
+  pruneOfflineProgressBefore,
+  updatePersistedOfflineProgressStamp,
   isOfflineProgressPending,
+  isOfflineProgressSupersededInMemory,
   nextProgressClientStamp,
   flushOfflineProgress,
   type OfflineProgressItem,
@@ -243,7 +246,16 @@ async function serializeBookProgress<T>(sourceId: string, bookUrl: string, task:
   const runWithCrossTabLock = async (): Promise<T> => {
     const locks = typeof navigator !== 'undefined' ? (navigator as Navigator & { locks?: { request?: <R>(name: string, cb: () => Promise<R>) => Promise<R> } }).locks : undefined
     if (locks && typeof locks.request === 'function') {
-      return locks.request(`legado-progress:${queueKey}`, task)
+      let taskStarted = false
+      try {
+        return await locks.request(`legado-progress:${queueKey}`, async () => {
+          taskStarted = true
+          return task()
+        })
+      } catch (lockErr) {
+        // 仅当浏览器拒绝锁申请（task 尚未执行）时降级为页内串行执行；task 自身抛出的异常原样传播，绝不重复发包
+        if (taskStarted) throw lockErr
+      }
     }
     return task()
   }
@@ -1256,10 +1268,20 @@ export const api = {
       signal,
     }),
   progress: (sourceId: string, bookUrl: string, signal?: AbortSignal) => request<ReadingProgress | undefined>(`/api/reading-progress?sourceId=${encodeURIComponent(sourceId)}&bookUrl=${encodeURIComponent(bookUrl)}`, { signal }),
-  /** 直接提交单条离线进度（与 saveProgress 共用按书籍串行队列，在锁内复核 eventId 并在成功/409 后原子移出队列）。 */
+  /** 直接提交单条离线进度（与 saveProgress 共用按书籍串行队列，在锁内复核 eventId 与内存淘汰状态并在成功/409 后原子移出队列）。 */
   submitOfflineProgress: (item: OfflineProgressItem): Promise<ReadingProgress | null> =>
     serializeBookProgress(item.sourceId, item.bookUrl, async () => {
       if (item.eventId && !isOfflineProgressPending(item.eventId)) {
+        return null
+      }
+      if (isOfflineProgressSupersededInMemory(item)) {
+        removeOfflineProgress(
+          item.sourceId,
+          item.bookUrl,
+          item.expectedLocalFileSha256,
+          item.eventId,
+          item.expectedLocalParsedVersion,
+        )
         return null
       }
       try {
@@ -1316,7 +1338,7 @@ export const api = {
     const queueKey = `${sourceId}\u0000${bookUrl}`
     const memSeq = (latestProgressSeqByBook.get(queueKey) ?? 0) + 1
     latestProgressSeqByBook.set(queueKey, memSeq)
-    const { clientId, clientSeq } = nextProgressClientStamp()
+    const now = Date.now()
     const progressItem: OfflineProgressItem = {
       sourceId,
       bookUrl,
@@ -1328,26 +1350,20 @@ export const api = {
       bookKind,
       expectedLocalFileSha256,
       expectedLocalParsedVersion,
-      clientId,
-      clientSeq,
-      updatedAt: Date.now(),
+      updatedAt: now,
     }
-    // 入队先于串行等待执行：既保证页面关闭不丢最新进度，也立即使旧离线补发快照失效；
-    // 同时区分 persisted 状态，确保 localStorage 不可写时绝不跳过在线提交。
+    // 独立按事件 key 落盘离线兜底（不触碰其他书籍的 key）；绝不因存储事件消失而跳过直接在线提交。
     const { eventId, persisted } = enqueueOfflineProgress(progressItem)
     return serializeBookProgress(sourceId, bookUrl, async () => {
       if ((latestProgressSeqByBook.get(queueKey) ?? 0) > memSeq) {
-        return { sourceId, bookUrl, chapterUrl, chapterIndex, scrollPosition, positionMs, bookKind, updatedAt: progressItem.updatedAt }
+        return { sourceId, bookUrl, chapterUrl, chapterIndex, scrollPosition, positionMs, bookKind, updatedAt: now }
       }
-      if (persisted && !isOfflineProgressPending(eventId)) {
-        return { sourceId, bookUrl, chapterUrl, chapterIndex, scrollPosition, positionMs, bookKind, updatedAt: progressItem.updatedAt }
+      // 在按书跨标签页互斥锁内原子分配 clientId / clientSeq，并同步写回已持久化的离线事件供断网重试复用。
+      const { clientId, clientSeq } = nextProgressClientStamp(sourceId, bookUrl)
+      if (persisted) {
+        updatePersistedOfflineProgressStamp(eventId, clientId, clientSeq)
       }
       try {
-        // chapterTitle 一并提交，服务端写 bookProgress 进度文件时直接用，免去回查目录缓存；
-        // positionMs 只在有声书里带（服务端 `position_ms`，与手机端 durChapterPos 同语义）；
-        // bookKind 用于区分小说/听书/漫画进度文件，避免同名书籍互相覆盖；
-        // expectedLocalFileSha256 / expectedLocalParsedVersion 用于本地书双版本校验；
-        // clientId / clientSeq 防止同浏览器多标签页并发慢请求覆盖新进度并保留主动回翻语义。
         const res = await request<ReadingProgress>('/api/reading-progress', {
           method: 'PUT',
           body: JSON.stringify({
@@ -1368,6 +1384,8 @@ export const api = {
         if (persisted) {
           removeOfflineProgress(sourceId, bookUrl, expectedLocalFileSha256, eventId, expectedLocalParsedVersion)
         }
+        // 无论本次新事件是否成功持久化（例如配额已满），在线提交成功后一律清理并抑制同书更早的旧离线事件
+        pruneOfflineProgressBefore(sourceId, bookUrl, now, expectedLocalFileSha256, expectedLocalParsedVersion)
         void flushOfflineProgress(item => api.submitOfflineProgress(item))
         return res
       } catch (err) {
@@ -1375,9 +1393,10 @@ export const api = {
           if (persisted) {
             removeOfflineProgress(sourceId, bookUrl, expectedLocalFileSha256, eventId, expectedLocalParsedVersion)
           }
+          pruneOfflineProgressBefore(sourceId, bookUrl, now, expectedLocalFileSha256, expectedLocalParsedVersion)
           throw err
         }
-        return { sourceId, bookUrl, chapterUrl, chapterIndex, scrollPosition, positionMs, bookKind, updatedAt: progressItem.updatedAt }
+        return { sourceId, bookUrl, chapterUrl, chapterIndex, scrollPosition, positionMs, bookKind, updatedAt: now }
       }
     })
   },
