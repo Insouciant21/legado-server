@@ -19,6 +19,15 @@ const THEME_SEEDS: Record<ReaderTheme, string> = {
 
 const HARMONIZED_STATUS_ROLES = ['success', 'warning', 'info'] as const
 
+const LIGHT_PRIMARY_TOKENS: Record<string, string> = {
+  '--mtrl-sys-color-primary': '#0B57D0',
+  '--mtrl-sys-color-on-primary': '#FFFFFF',
+  '--mtrl-sys-color-primary-container': '#DAE2FF',
+  '--mtrl-sys-color-on-primary-container': '#0040A1',
+  '--mtrl-sys-color-inverse-primary': '#B2C5FF',
+  '--mtrl-sys-color-surface-tint': '#0B57D0',
+}
+
 type MinimalStyleTarget = {
   style: {
     setProperty: (name: string, value: string) => void
@@ -78,6 +87,12 @@ export function applyThemeClasses(theme: ReaderTheme): void {
       spec: '2025',
     })
     applyScheme(scheme, root)
+
+    if (theme === 'light') {
+      for (const [token, value] of Object.entries(LIGHT_PRIMARY_TOKENS)) {
+        root.style.setProperty(token, value)
+      }
+    }
 
     // material/theme/2025 emits harmonized success/warning/info without *-container
     // pairs; derive matching container/on-container pairs from those harmonized
