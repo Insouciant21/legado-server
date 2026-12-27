@@ -10,6 +10,7 @@ import {
   type LocalDeliveryMode,
   type LocalDuplicateAction,
   normalizeLocalExt,
+  RAW_DELIVERY_FORMATS_LABEL,
 } from '../../localBook'
 import { toast } from '../../Toast'
 import {
@@ -420,7 +421,7 @@ export function LocalBookUploadModal({ open, initialFiles, onClose, onImported }
         </div>
 
         <div className="m3-body-xs m3-muted">
-          说明：EPUB / MOBI / AZW3 / PDF / CBZ / CBR 默认将源文件原样推送给 Kindle KOReader；TXT / UMD 自动生成精简 EPUB。PDF 与漫画归档不支持重打包。
+          说明：{RAW_DELIVERY_FORMATS_LABEL} 默认将源文件原样推送给 Kindle KOReader；TXT / UMD 自动生成精简 EPUB。PDF 与漫画归档不支持重打包。
         </div>
 
         {files.length > 0 && phase !== 'done' && (

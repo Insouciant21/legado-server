@@ -211,6 +211,7 @@ class Database(private val path: String) : Closeable, AutoCloseable {
                   source_id text not null, book_url text not null, chapter_url text not null,
                   chapter_index integer not null, position_started integer not null default 0,
                   updated_at integer not null,
+                  last_client_id text, last_client_seq integer,
                   primary key (source_id, book_url)
                 );
                 create table if not exists cover_cache (

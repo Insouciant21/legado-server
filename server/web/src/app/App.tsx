@@ -18,6 +18,7 @@ import { ErrorBoundary } from '../ErrorBoundary'
 import { kindleRealtimeStore } from '../kindleRealtimeStore'
 import { parseBookVariables } from '../lib/bookVariables'
 import { Login } from '../Login'
+import { isLocalBook } from '../localBook'
 import type { OpenBook } from '../openBook'
 import { flushOfflineProgress, getShelfSnapshot } from '../offlineStorage'
 import { PwaManager } from '../PwaManager'
@@ -90,7 +91,16 @@ export default function App() {
   const [selected, setSelected] = useState<SourceSummary | null>(null)
   const [reader, setReader] = useState<{ book: OpenBook; index: number } | null>(() => {
     try {
-      return loadMediaReaderState<{ book: OpenBook; index: number }>(sessionStorage, readerStorageKey)
+      const restored = loadMediaReaderState<{ book: OpenBook; index: number }>(sessionStorage, readerStorageKey)
+      if (
+        restored &&
+        isLocalBook({ sourceId: restored.book.details.sourceId, bookUrl: restored.book.bookUrl }) &&
+        !restored.book.localParsedVersion
+      ) {
+        sessionStorage.removeItem(readerStorageKey)
+        return null
+      }
+      return restored
     } catch {
       return null
     }

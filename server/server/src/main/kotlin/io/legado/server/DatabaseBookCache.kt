@@ -519,20 +519,23 @@ fun Database.backfillLocalFileMetadata(
 ): Boolean = write { db ->
     val normExt = LocalBookFormats.normalizeExtension(fileExt) ?: return@write false
     val defaultMode = LocalBookFormats.defaultDeliveryMode(normExt)
+    val initialParsedVersion = "pv_" + java.util.UUID.randomUUID().toString().replace("-", "").take(16)
     db.prepareStatement("""
         update book_shelf
         set local_file_sha256 = coalesce(local_file_sha256, ?),
             local_file_ext = coalesce(local_file_ext, ?),
             local_file_size = coalesce(local_file_size, ?),
-            local_delivery_mode = coalesce(local_delivery_mode, ?)
+            local_delivery_mode = coalesce(local_delivery_mode, ?),
+            local_parsed_version = coalesce(local_parsed_version, ?)
         where source_id = ? and book_url = ?
     """.trimIndent()).use { stmt ->
         stmt.setString(1, fileSha256.lowercase())
         stmt.setString(2, normExt)
         stmt.setLong(3, fileSize)
         stmt.setString(4, defaultMode)
-        stmt.setString(5, LocalBookParser.LOC_BOOK_SOURCE_ID)
-        stmt.setString(6, "local://$bookId")
+        stmt.setString(5, initialParsedVersion)
+        stmt.setString(6, LocalBookParser.LOC_BOOK_SOURCE_ID)
+        stmt.setString(7, "local://$bookId")
         stmt.executeUpdate() > 0
     }
 }
@@ -840,9 +843,27 @@ fun Database.cacheBookContent(
         db.autoCommit = true
     }
 }
-fun Database.recleanBookCache(sourceId: String, bookUrl: String, jsSandbox: JsSandbox? = null): BookRecleanResponse {
+fun Database.recleanBookCache(
+    sourceId: String,
+    bookUrl: String,
+    jsSandbox: JsSandbox? = null,
+    withCommitLock: ((() -> Int) -> Int)? = null,
+): BookRecleanResponse {
     val isLocal = BookKind.isLocalRef(sourceId, bookUrl)
-    data class ChapterRaw(val chapterUrl: String, val rawTitle: String?, val rawContent: String)
+    data class ChapterRaw(
+        val chapterUrl: String,
+        val rawTitle: String?,
+        val rawContent: String,
+        val cachedAt: Long,
+    )
+    data class PreparedChapter(
+        val chapterUrl: String,
+        val cleanedTitle: String?,
+        val rawTitle: String?,
+        val cleanedContent: String,
+        val rawContent: String,
+        val cachedAt: Long,
+    )
     data class RecleanSnapshot(
         val bookName: String?,
         val localSha: String?,
@@ -852,13 +873,13 @@ fun Database.recleanBookCache(sourceId: String, bookUrl: String, jsSandbox: JsSa
 
     val snapshot = connect { db ->
         val shelfItem = getBookshelf(db, sourceId, bookUrl)
-        val chapters = db.prepareStatement("select chapter_url, coalesce(raw_title, title), coalesce(raw_content, content) from book_content_cache where source_id = ? and book_url = ?").use { stmt ->
+        val chapters = db.prepareStatement("select chapter_url, coalesce(raw_title, title), coalesce(raw_content, content), cached_at from book_content_cache where source_id = ? and book_url = ?").use { stmt ->
             stmt.setString(1, sourceId)
             stmt.setString(2, bookUrl)
             stmt.executeQuery().use { rs ->
                 val list = mutableListOf<ChapterRaw>()
                 while (rs.next()) {
-                    list.add(ChapterRaw(rs.getString(1), rs.getString(2), rs.getString(3) ?: ""))
+                    list.add(ChapterRaw(rs.getString(1), rs.getString(2), rs.getString(3) ?: "", rs.getLong(4)))
                 }
                 list
             }
@@ -891,66 +912,71 @@ fun Database.recleanBookCache(sourceId: String, bookUrl: String, jsSandbox: JsSa
         val cleanedTitle = if (rules.isNotEmpty() && rawTitle != null) {
             ContentProcessor.processTitle(rawTitle, rules, jsSandbox, bookName)
         } else rawTitle
-        Triple(item.chapterUrl, cleanedTitle to rawTitle, cleanedContent to rawContent)
+        PreparedChapter(item.chapterUrl, cleanedTitle, rawTitle, cleanedContent, rawContent, item.cachedAt)
     }
 
     val total = prepared.size
-    val recleaned = write { db ->
-        db.autoCommit = false
-        try {
-            if (isLocal) {
-                val currentShelf = getBookshelf(db, sourceId, bookUrl)
-                val currentSha = currentShelf?.localFileSha256?.trim()?.lowercase()
-                if (currentShelf == null ||
-                    currentSha != snapshot.localSha ||
-                    currentShelf.localParsedVersion != snapshot.localParsedVersion
-                ) {
-                    // 并发替换或重解析已发生，放弃本次旧正文写回，防止旧版正文覆盖新书
-                    db.rollback()
-                    return@write 0
+    val commitWork: () -> Int = {
+        write { db ->
+            db.autoCommit = false
+            try {
+                if (isLocal) {
+                    val currentShelf = getBookshelf(db, sourceId, bookUrl)
+                    val currentSha = currentShelf?.localFileSha256?.trim()?.lowercase()
+                    if (currentShelf == null ||
+                        currentSha != snapshot.localSha ||
+                        currentShelf.localParsedVersion != snapshot.localParsedVersion
+                    ) {
+                        // 并发替换或重解析已发生，放弃本次旧正文写回，防止旧版正文覆盖新书
+                        db.rollback()
+                        return@write 0
+                    }
                 }
-            }
-            var count = 0
-            db.prepareStatement("""
-                update book_content_cache
-                set title = ?, content = ?, raw_title = ?, raw_content = ?
-                where source_id = ? and book_url = ? and chapter_url = ?
-            """.trimIndent()).use { stmt ->
-                for ((chapterUrl, titles, contents) in prepared) {
-                    stmt.setString(1, titles.first)
-                    stmt.setString(2, contents.first)
-                    stmt.setString(3, titles.second)
-                    stmt.setString(4, contents.second)
-                    stmt.setString(5, sourceId)
-                    stmt.setString(6, bookUrl)
-                    stmt.setString(7, chapterUrl)
-                    stmt.addBatch()
-                    count++
+                val affectedCount = db.prepareStatement("""
+                    update book_content_cache
+                    set title = ?, content = ?, raw_title = ?, raw_content = ?
+                    where source_id = ? and book_url = ? and chapter_url = ?
+                      and cached_at = ?
+                      and coalesce(raw_content, content) = ?
+                """.trimIndent()).use { stmt ->
+                    for (entry in prepared) {
+                        stmt.setString(1, entry.cleanedTitle)
+                        stmt.setString(2, entry.cleanedContent)
+                        stmt.setString(3, entry.rawTitle)
+                        stmt.setString(4, entry.rawContent)
+                        stmt.setString(5, sourceId)
+                        stmt.setString(6, bookUrl)
+                        stmt.setString(7, entry.chapterUrl)
+                        stmt.setLong(8, entry.cachedAt)
+                        stmt.setString(9, entry.rawContent)
+                        stmt.addBatch()
+                    }
+                    stmt.executeBatch().sumOf { updated -> if (updated > 0) updated else 0 }
                 }
-                stmt.executeBatch()
-            }
-            if (isLocal && count > 0) {
-                val bumped = "pv_" + java.util.UUID.randomUUID().toString().replace("-", "").take(16)
-                db.prepareStatement("update book_shelf set local_parsed_version = ? where source_id = ? and book_url = ?").use { stmt ->
-                    stmt.setString(1, bumped)
-                    stmt.setString(2, sourceId)
-                    stmt.setString(3, bookUrl)
-                    stmt.executeUpdate()
+                if (isLocal && affectedCount > 0) {
+                    val bumped = "pv_" + java.util.UUID.randomUUID().toString().replace("-", "").take(16)
+                    db.prepareStatement("update book_shelf set local_parsed_version = ? where source_id = ? and book_url = ?").use { stmt ->
+                        stmt.setString(1, bumped)
+                        stmt.setString(2, sourceId)
+                        stmt.setString(3, bookUrl)
+                        stmt.executeUpdate()
+                    }
                 }
+                db.commit()
+                if (isLocal && affectedCount > 0) {
+                    recordKindleChange(KindleChangeSignal.PLAN_CHANGED)
+                    recordKindleChange(KindleChangeSignal.CACHE_STATE)
+                }
+                affectedCount
+            } catch (e: Throwable) {
+                db.rollback()
+                throw e
+            } finally {
+                db.autoCommit = true
             }
-            db.commit()
-            if (isLocal && count > 0) {
-                recordKindleChange(KindleChangeSignal.PLAN_CHANGED)
-                recordKindleChange(KindleChangeSignal.CACHE_STATE)
-            }
-            count
-        } catch (e: Throwable) {
-            db.rollback()
-            throw e
-        } finally {
-            db.autoCommit = true
         }
     }
+    val recleaned = if (withCommitLock != null) withCommitLock(commitWork) else commitWork()
 
     return BookRecleanResponse(sourceId, bookUrl, recleaned, if (recleaned == 0) 0 else total)
 }

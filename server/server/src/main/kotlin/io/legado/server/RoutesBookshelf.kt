@@ -446,13 +446,15 @@ internal fun Route.registerBookshelfRoutes(ctx: ApiRouteContext) {
                 ?: return@get call.respond(HttpStatusCode.BadRequest, ApiError("invalid_book", "无效的本地书籍标识"))
             val requestedVersion = call.request.queryParameters["v"]?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
 
-            // 在并发读锁内原子确认版本并打开 FileChannel，随后立即释放锁并校验完整性后流式传输；
+            // 在并发读锁内原子确认版本、打开 FileChannel 并按 inode(fileKey)+size+mtime 校验缓存身份；
+            // 缓存未命中时在锁外直接散列已打开句柄，彻底避免把新路径元数据混用到旧句柄。
             // 外层 try/finally 覆盖句柄打开全过程，消除协程取消导致的 FileChannel 泄漏窗口。
             data class OpenedLocalFile(
                 val shelf: BookshelfItem,
                 val file: Path,
                 val channel: FileChannel,
                 val expectedSha: String?,
+                val integrity: LocalBookImportService.OpenedFileIntegrity,
             )
             val openedRef = AtomicReference<OpenedLocalFile?>(null)
             try {
@@ -467,7 +469,13 @@ internal fun Route.registerBookshelfRoutes(ctx: ApiRouteContext) {
                             ?: return@withLocalReadLock HttpStatusCode.NotFound to ApiError("file_missing", "原始文件不存在")
                         val channel = runCatching { FileChannel.open(file, StandardOpenOption.READ) }.getOrNull()
                             ?: return@withLocalReadLock HttpStatusCode.NotFound to ApiError("file_missing", "原始文件不可读")
-                        openedRef.set(OpenedLocalFile(shelf, file, channel, shelf.localFileSha256))
+                        val integrity = localBookImporter.lookupVerifiedFileInReadLock(
+                            file = file,
+                            expectedSha256 = shelf.localFileSha256,
+                            expectedSize = shelf.localFileSize,
+                            openedChannel = channel,
+                        )
+                        openedRef.set(OpenedLocalFile(shelf, file, channel, shelf.localFileSha256, integrity))
                         null
                     }
                 }
@@ -476,13 +484,18 @@ internal fun Route.registerBookshelfRoutes(ctx: ApiRouteContext) {
                     val (status, err) = openResult ?: (HttpStatusCode.NotFound to ApiError("file_missing", "原始文件不存在"))
                     return@get call.respond(status, err)
                 }
-                val verifiedSha = withContext(Dispatchers.IO) {
-                    localBookImporter.verifyLocalFileIntegrity(
-                        file = target.file,
-                        expectedSha256 = target.expectedSha,
-                        expectedSize = target.shelf.localFileSize,
-                        openedChannel = target.channel,
-                    )
+                val verifiedSha = when (val integrity = target.integrity) {
+                    is LocalBookImportService.OpenedFileIntegrity.Verified -> integrity.sha256
+                    is LocalBookImportService.OpenedFileIntegrity.Corrupted -> null
+                    is LocalBookImportService.OpenedFileIntegrity.NeedsHash -> withContext(Dispatchers.IO) {
+                        localBookImporter.verifyOpenedChannelOutsideLock(
+                            file = target.file,
+                            openedChannel = target.channel,
+                            expectedSha256 = target.expectedSha,
+                            expectedSize = target.shelf.localFileSize,
+                            snapshot = integrity,
+                        )
+                    }
                 }
                 if (verifiedSha == null) {
                     return@get call.respond(
@@ -936,13 +949,10 @@ internal fun Route.registerBookshelfRoutes(ctx: ApiRouteContext) {
                 call.respond(HttpStatusCode.BadRequest, ApiError("invalid_request", "缺少书籍标识"))
                 return@post
             }
-            val res = if (BookKind.isLocalRef(req.sourceId, req.bookUrl)) {
-                localBookImporter.withLocalLock {
-                    database.recleanBookCache(req.sourceId, req.bookUrl, runner.jsSandbox)
-                }
-            } else {
-                database.recleanBookCache(req.sourceId, req.bookUrl, runner.jsSandbox)
-            }
+            val commitLock: ((() -> Int) -> Int)? = if (BookKind.isLocalRef(req.sourceId, req.bookUrl)) {
+                { block -> localBookImporter.withLocalLock(block) }
+            } else null
+            val res = database.recleanBookCache(req.sourceId, req.bookUrl, runner.jsSandbox, commitLock)
             call.respond(res)
         }
         post("/bookshelf/batch-reclean") {
@@ -950,13 +960,10 @@ internal fun Route.registerBookshelfRoutes(ctx: ApiRouteContext) {
             val req = call.receive<BatchBookRecleanRequest>()
             var totalRecleaned = 0
             val results = req.books.map { book ->
-                val res = if (BookKind.isLocalRef(book.sourceId, book.bookUrl)) {
-                    localBookImporter.withLocalLock {
-                        database.recleanBookCache(book.sourceId, book.bookUrl, runner.jsSandbox)
-                    }
-                } else {
-                    database.recleanBookCache(book.sourceId, book.bookUrl, runner.jsSandbox)
-                }
+                val commitLock: ((() -> Int) -> Int)? = if (BookKind.isLocalRef(book.sourceId, book.bookUrl)) {
+                    { block -> localBookImporter.withLocalLock(block) }
+                } else null
+                val res = database.recleanBookCache(book.sourceId, book.bookUrl, runner.jsSandbox, commitLock)
                 totalRecleaned += res.recleanedChapters
                 res
             }
@@ -1404,9 +1411,9 @@ internal fun Route.registerBookshelfRoutes(ctx: ApiRouteContext) {
             val progress = call.receive<ReadingProgress>()
             // 有声书走 `position_ms`（毫秒），**因此这里刻意不动既有的 0..1 校验**
             // ——`scrollPosition` 仍然是比例语义，毫秒绝不塞进它（G2 §8 的裁决）。
-            if (progress.sourceId.isBlank() || progress.bookUrl.isBlank() || progress.chapterUrl.isBlank() || progress.chapterIndex < 0 || !progress.scrollPosition.isFinite() || progress.scrollPosition !in 0.0..1.0 || (progress.positionMs != null && progress.positionMs < 0)) { call.respond(HttpStatusCode.BadRequest, ApiError("invalid_progress", "阅读进度无效")); return@put }
+            if (progress.sourceId.isBlank() || progress.bookUrl.isBlank() || progress.chapterUrl.isBlank() || progress.chapterIndex < 0 || !progress.scrollPosition.isFinite() || progress.scrollPosition !in 0.0..1.0 || (progress.positionMs != null && progress.positionMs < 0) || (progress.clientSeq != null && progress.clientSeq < 0)) { call.respond(HttpStatusCode.BadRequest, ApiError("invalid_progress", "阅读进度无效")); return@put }
             val saved = try {
-                database.saveProgress(progress)
+                database.saveProgress(progress, requireLocalVersion = true)
             } catch (mismatch: LocalFileVersionMismatchException) {
                 call.respond(
                     HttpStatusCode.Conflict,
@@ -1414,8 +1421,10 @@ internal fun Route.registerBookshelfRoutes(ctx: ApiRouteContext) {
                 )
                 return@put
             }
-            // 顺带把进度镜像到手机端的 bookProgress 文件（失败静默，绝不影响阅读保存）
-            syncProgressToFile(saved, progress.chapterTitle)
+            // 仅当本次写入真正生效（未被同浏览器新序号忽略）时才镜像到手机端 bookProgress 文件
+            if (saved.chapterUrl == progress.chapterUrl && saved.chapterIndex == progress.chapterIndex) {
+                syncProgressToFile(saved, progress.chapterTitle)
+            }
             call.respond(saved)
         }
 

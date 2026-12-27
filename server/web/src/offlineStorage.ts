@@ -35,7 +35,14 @@ const STORE_CHAPTERS = 'chapters'
 
 const SNAPSHOT_SHELF_KEY = 'legado_shelf_snapshot'
 const OFFLINE_PROGRESS_QUEUE_KEY = 'legado_offline_progress_queue'
+const PROGRESS_CLIENT_ID_KEY = 'legado_progress_client_id'
+const PROGRESS_CLIENT_SEQ_KEY = 'legado_progress_client_seq'
 const LRU_EVICT_KEY = 'legado_lru_evict_enabled'
+
+let fallbackClientId: string | null = null
+let fallbackClientSeq = 0
+let activeFlushPromise: Promise<number> | null = null
+let flushRequestedAgain = false
 
 let dbPromise: Promise<IDBDatabase> | null = null
 
@@ -371,10 +378,48 @@ export interface OfflineProgressItem {
   bookKind?: string
   expectedLocalFileSha256?: string
   expectedLocalParsedVersion?: string
+  clientId?: string
+  clientSeq?: number
 }
 
 function generateProgressEventId(seed?: number): string {
   return `${seed ?? Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+}
+
+/**
+ * 为同一浏览器实例（跨标签页共享 localStorage）分配稳定的 clientId 与单调递增 clientSeq；
+ * 当 localStorage 不可写时自动回退到进程内单调序号，保证不丢进度且不阻塞在线保存。
+ */
+export function nextProgressClientStamp(): { clientId: string; clientSeq: number } {
+  let clientId = fallbackClientId
+  try {
+    const stored = localStorage.getItem(PROGRESS_CLIENT_ID_KEY)
+    if (stored && stored.trim().length > 0) {
+      clientId = stored.trim()
+    } else {
+      clientId = clientId || `web-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+      localStorage.setItem(PROGRESS_CLIENT_ID_KEY, clientId)
+    }
+  } catch {
+    clientId = clientId || `web-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+  }
+  fallbackClientId = clientId
+
+  let nextSeq = fallbackClientSeq + 1
+  try {
+    const rawSeq = Number.parseInt(localStorage.getItem(PROGRESS_CLIENT_SEQ_KEY) || '0', 10)
+    const persistedSeq = Number.isFinite(rawSeq) && rawSeq > 0 ? rawSeq : 0
+    nextSeq = Math.max(persistedSeq, fallbackClientSeq) + 1
+    localStorage.setItem(PROGRESS_CLIENT_SEQ_KEY, String(nextSeq))
+  } catch {
+    // ignore storage errors
+  }
+  fallbackClientSeq = nextSeq
+  return { clientId, clientSeq: nextSeq }
+}
+
+function isLocalBookRef(item: { sourceId: string; bookUrl: string }): boolean {
+  return item.sourceId === 'loc_book' || item.bookUrl.startsWith('local://')
 }
 
 function readOfflineProgressQueue(): OfflineProgressItem[] {
@@ -406,38 +451,47 @@ export function isOfflineProgressPending(eventId?: string): boolean {
   return queue.some((item) => item.eventId === eventId)
 }
 
-function writeOfflineProgressQueue(queue: OfflineProgressItem[]): void {
+function writeOfflineProgressQueue(queue: OfflineProgressItem[]): boolean {
   try {
     if (queue.length > 0) {
       localStorage.setItem(OFFLINE_PROGRESS_QUEUE_KEY, JSON.stringify(queue))
     } else {
       localStorage.removeItem(OFFLINE_PROGRESS_QUEUE_KEY)
     }
+    return true
   } catch {
-    // ignore
+    return false
   }
 }
 
-export function enqueueOfflineProgress(progress: OfflineProgressItem): string {
+export function enqueueOfflineProgress(progress: OfflineProgressItem): { eventId: string; persisted: boolean } {
   const eventId = progress.eventId || generateProgressEventId()
   const entry: OfflineProgressItem = { ...progress, eventId }
   const normSha = entry.expectedLocalFileSha256?.trim().toLowerCase() || ''
   const normParsed = entry.expectedLocalParsedVersion?.trim() || ''
+  const localBook = isLocalBookRef(entry)
   try {
     const queue = readOfflineProgressQueue()
-    // 仅去重同一本书且同一本地文件/解析版本的旧待发事件，绝不用旧版本事件删掉新版本事件
+    // 去重规则：
+    // 1. 同一本书、同一 (sha, parsedVersion) 的旧事件被新事件取代；
+    // 2. 对于本地书，若历史旧事件缺少 sha 或 parsedVersion（升级前遗留），则在新事件入队时一并清理，
+    //    防止随后触发的 flush 把缺少版本的历史旧进度提交覆盖新进度。
     const filtered = queue.filter((item) => {
       if (item.sourceId !== entry.sourceId || item.bookUrl !== entry.bookUrl) return true
       const itemSha = item.expectedLocalFileSha256?.trim().toLowerCase() || ''
       const itemParsed = item.expectedLocalParsedVersion?.trim() || ''
-      return itemSha !== normSha || itemParsed !== normParsed
+      if (itemSha === normSha && itemParsed === normParsed) return false
+      if (localBook && (normSha !== '' || normParsed !== '') && (itemSha === '' || itemParsed === '')) {
+        return false
+      }
+      return true
     })
     filtered.push(entry)
-    writeOfflineProgressQueue(filtered)
+    const persisted = writeOfflineProgressQueue(filtered)
+    return { eventId, persisted }
   } catch {
-    // ignore
+    return { eventId, persisted: false }
   }
-  return eventId
 }
 
 export function removeOfflineProgress(
@@ -467,8 +521,8 @@ export function removeOfflineProgress(
   }
 }
 
-export async function flushOfflineProgress(
-  sendProgressApi: (item: OfflineProgressItem) => Promise<any>
+async function runFlushOfflineProgressOnce(
+  sendProgressApi: (item: OfflineProgressItem) => Promise<any>,
 ): Promise<number> {
   try {
     const snapshot = readOfflineProgressQueue()
@@ -485,7 +539,7 @@ export async function flushOfflineProgress(
           continue
         }
         flushedCount++
-        // 仅从当前最新队列中移除这一条已确认事件，避免覆盖异步发送期间新入队的进度
+        // 幂等兜底移除（即使调用方未在串行任务内移除，也能按 eventId 精确清理）
         removeOfflineProgress(
           item.sourceId,
           item.bookUrl,
@@ -512,6 +566,28 @@ export async function flushOfflineProgress(
   } catch {
     return 0
   }
+}
+
+export function flushOfflineProgress(
+  sendProgressApi: (item: OfflineProgressItem) => Promise<any>,
+): Promise<number> {
+  if (activeFlushPromise) {
+    flushRequestedAgain = true
+    return activeFlushPromise
+  }
+  activeFlushPromise = (async () => {
+    let total = 0
+    try {
+      do {
+        flushRequestedAgain = false
+        total += await runFlushOfflineProgressOnce(sendProgressApi)
+      } while (flushRequestedAgain)
+      return total
+    } finally {
+      activeFlushPromise = null
+    }
+  })()
+  return activeFlushPromise
 }
 
 /**

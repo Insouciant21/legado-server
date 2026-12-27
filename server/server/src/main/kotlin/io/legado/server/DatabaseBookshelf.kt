@@ -29,38 +29,81 @@ import kotlin.concurrent.withLock
 
 class LocalFileVersionMismatchException(message: String) : IllegalStateException(message)
 
-fun Database.saveProgress(progress: ReadingProgress): ReadingProgress = write { db ->
+fun Database.saveProgress(
+    progress: ReadingProgress,
+    requireLocalVersion: Boolean = false,
+): ReadingProgress = write { db ->
     val expectedSha = progress.expectedLocalFileSha256?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
     val expectedParsedVer = progress.expectedLocalParsedVersion?.trim()?.takeIf { it.isNotEmpty() }
-    if ((expectedSha != null || expectedParsedVer != null) && BookKind.isLocalRef(progress.sourceId, progress.bookUrl)) {
+    if ((requireLocalVersion || expectedSha != null || expectedParsedVer != null) && BookKind.isLocalRef(progress.sourceId, progress.bookUrl)) {
         val current = db.prepareStatement("select local_file_sha256, local_parsed_version from book_shelf where source_id=? and book_url=?").use {
             it.setString(1, progress.sourceId); it.setString(2, progress.bookUrl)
             it.executeQuery().use { rs ->
                 if (rs.next()) {
-                    rs.getString(1)?.trim()?.lowercase() to rs.getString(2)?.trim()?.takeIf { v -> v.isNotEmpty() }
+                    rs.getString(1)?.trim()?.lowercase()?.takeIf { v -> v.isNotEmpty() } to
+                        rs.getString(2)?.trim()?.takeIf { v -> v.isNotEmpty() }
                 } else null
             }
         }
         if (current == null) {
             throw LocalFileVersionMismatchException("本地书籍不存在，忽略旧版本进度写入")
         }
-        if (expectedSha != null && (current.first == null || current.first != expectedSha)) {
-            throw LocalFileVersionMismatchException("本地书籍版本已更新或不存在，忽略旧版本进度写入")
+        if (requireLocalVersion) {
+            if (current.first != null && expectedSha != current.first) {
+                throw LocalFileVersionMismatchException("本地书籍版本已更新或缺少版本标识，忽略旧版本进度写入")
+            }
+            if (current.second != null && expectedParsedVer != current.second) {
+                throw LocalFileVersionMismatchException("本地书籍目录解析版本已更新或缺少版本标识，忽略旧版本进度写入")
+            }
+        } else {
+            if (expectedSha != null && (current.first == null || current.first != expectedSha)) {
+                throw LocalFileVersionMismatchException("本地书籍版本已更新或不存在，忽略旧版本进度写入")
+            }
+            if (expectedParsedVer != null && current.second != expectedParsedVer) {
+                throw LocalFileVersionMismatchException("本地书籍目录解析版本已更新，忽略旧版本进度写入")
+            }
         }
-        if (expectedParsedVer != null && current.second != expectedParsedVer) {
-            throw LocalFileVersionMismatchException("本地书籍目录解析版本已更新，忽略旧版本进度写入")
+    }
+    val cleanClientId = progress.clientId?.trim()?.takeIf { it.isNotEmpty() && it.length <= 128 }
+    val clientSeq = progress.clientSeq?.takeIf { it > 0L }
+    if (cleanClientId != null && clientSeq != null) {
+        val existingClient = db.prepareStatement(
+            "select last_client_id, last_client_seq from reading_progress where source_id=? and book_url=?",
+        ).use {
+            it.setString(1, progress.sourceId); it.setString(2, progress.bookUrl)
+            it.executeQuery().use { rs ->
+                if (rs.next()) {
+                    rs.getString(1) to (rs.getObject(2) as? Number)?.toLong()
+                } else null
+            }
+        }
+        if (existingClient != null &&
+            existingClient.first == cleanClientId &&
+            existingClient.second != null &&
+            clientSeq < existingClient.second!!
+        ) {
+            // 同浏览器实例的旧序号慢请求晚于新请求到达：忽略覆盖，保留新进度（含主动回翻的新序号）
+            return@write getProgress(db, progress.sourceId, progress.bookUrl) ?: progress
         }
     }
     val now = System.currentTimeMillis()
     val positionStarted = progress.positionStarted || progress.scrollPosition > 0.0 || (progress.positionMs ?: 0L) > 0L
     // `position_ms` 用 `coalesce(excluded, ...)` 而不是直接覆盖：
     // 小说/漫画的写入路径从不带这个字段（null），绝不能因为一次文本阅读把音频的毫秒进度抹掉。
-    db.prepareStatement("""insert into reading_progress(source_id,book_url,chapter_url,chapter_index,position_started,scroll_position,position_ms,updated_at) values(?,?,?,?,?,?,?,?)
-        on conflict(source_id,book_url) do update set chapter_url=excluded.chapter_url,chapter_index=excluded.chapter_index,position_started=excluded.position_started,scroll_position=excluded.scroll_position,position_ms=coalesce(excluded.position_ms,reading_progress.position_ms),updated_at=excluded.updated_at""").use {
+    db.prepareStatement("""insert into reading_progress(source_id,book_url,chapter_url,chapter_index,position_started,scroll_position,position_ms,updated_at,last_client_id,last_client_seq) values(?,?,?,?,?,?,?,?,?,?)
+        on conflict(source_id,book_url) do update set chapter_url=excluded.chapter_url,chapter_index=excluded.chapter_index,position_started=excluded.position_started,scroll_position=excluded.scroll_position,position_ms=coalesce(excluded.position_ms,reading_progress.position_ms),updated_at=excluded.updated_at,last_client_id=excluded.last_client_id,last_client_seq=excluded.last_client_seq""").use {
         it.setString(1, progress.sourceId); it.setString(2, progress.bookUrl); it.setString(3, progress.chapterUrl); it.setInt(4, progress.chapterIndex)
         it.setInt(5, if (positionStarted) 1 else 0); it.setDouble(6, progress.scrollPosition)
         progress.positionMs?.let { value -> it.setLong(7, value) } ?: it.setNull(7, java.sql.Types.INTEGER)
-        it.setLong(8, now); it.executeUpdate()
+        it.setLong(8, now)
+        if (cleanClientId != null && clientSeq != null) {
+            it.setString(9, cleanClientId)
+            it.setLong(10, clientSeq)
+        } else {
+            it.setNull(9, java.sql.Types.VARCHAR)
+            it.setNull(10, java.sql.Types.INTEGER)
+        }
+        it.executeUpdate()
     }
     db.prepareStatement("update book_shelf set last_read_at=? where source_id=? and book_url=?").use {
         it.setLong(1, now); it.setString(2, progress.sourceId); it.setString(3, progress.bookUrl); it.executeUpdate()

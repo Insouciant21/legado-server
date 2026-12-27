@@ -151,10 +151,10 @@ object LocalBookFormats {
                 if (prefix.contains("%PDF-")) null else "文件头不是有效的 PDF 文档"
             }
             "mobi", "azw", "azw3" -> {
-                if (header.size < 68) return "文件过小，不是有效的 MOBI/AZW3 电子书"
+                if (header.size < 68) return "文件过小，不是有效的 MOBI/AZW/AZW3 电子书"
                 val ident = String(header, 60, 8, Charsets.ISO_8859_1)
                 if (ident == "BOOKMOBI" || ident == "TEXtREAd") null
-                else "文件头标识不是有效的 MOBI/AZW3 电子书（$ident）"
+                else "文件头标识不是有效的 MOBI/AZW/AZW3 电子书（$ident）"
             }
             "umd" -> {
                 val isUmd = header.size >= 4 &&

@@ -620,6 +620,9 @@ data class SourceLoginStateRecord(
     val expectedLocalFileSha256: String? = null,
     /** 可选：本地书写入进度时声明当前阅读的解析版本，防止同 SHA 重解析后旧标签页覆盖重映射进度。 */
     val expectedLocalParsedVersion: String? = null,
+    /** 可选：同一浏览器实例多标签页共享的客户端标识与单调序号，防止慢请求覆盖同浏览器新进度同时保留主动回翻语义。 */
+    val clientId: String? = null,
+    val clientSeq: Long? = null,
     /**
      * 书籍类别（`novel` / `audio` / `comic` / `local` 等）。
      * 区分 WebDAV 进度镜像文件：小说无后缀，有声带 `_audio`，漫画带 `_comic`，互不覆盖。

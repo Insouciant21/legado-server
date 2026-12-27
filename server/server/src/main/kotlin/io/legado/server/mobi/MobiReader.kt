@@ -22,7 +22,7 @@ class MobiReader {
 
             var mobiEntryHeaders = readMobiEntryHeaders(record0)
             if (mobiEntryHeaders.palmdoc.encryption != 0) {
-                error("暂不支持加密/带 DRM 的 MOBI/AZW3 电子书")
+                error("暂不支持加密/带 DRM 的 MOBI/AZW/AZW3 电子书")
             }
             val mobi = mobiEntryHeaders.mobi
             val exth = mobiEntryHeaders.exth

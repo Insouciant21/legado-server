@@ -155,18 +155,21 @@ object LocalBookExtendedParsers {
         }
 
         if (flatToc.isNotEmpty()) {
-            // 解析所有有效 filepos 偏移，按真实字节区间 [startOffset, endOffset) 切分章节，
-            // 避免同一 section 内多个 NCX 章节重复读取整节，并传播所有读取/越界错误而非静默吞错。
+            // 完整校验所有 NCX filepos 偏移都在 [0, totalBytes] 内；任一偏移不可信则整体降级到线性 section 提取，
+            // 同时仍传播正文读取/解压本身的真实异常。
             val totalBytes = book.totalTextBytes.toInt()
             data class Kf6TocSpan(val label: String, val startOffset: Int, val isVolume: Boolean)
-            val resolvedEntries = flatToc.mapNotNull { entry ->
-                val offset = book.parseFilepos(entry.href) ?: return@mapNotNull null
-                if (offset > totalBytes) {
-                    error("KF6 目录偏移超出正文长度: $offset > $totalBytes")
+            var tocReliable = true
+            val resolvedEntries = mutableListOf<Kf6TocSpan>()
+            for (entry in flatToc) {
+                val offset = book.parseFilepos(entry.href)
+                if (offset == null || offset < 0 || offset > totalBytes) {
+                    tocReliable = false
+                    break
                 }
-                Kf6TocSpan(entry.label, offset, entry.isVolume)
+                resolvedEntries.add(Kf6TocSpan(entry.label, offset, entry.isVolume))
             }
-            if (resolvedEntries.isNotEmpty()) {
+            if (tocReliable && resolvedEntries.isNotEmpty()) {
                 val firstOffset = resolvedEntries.minOf { it.startOffset }
                 if (firstOffset > 0) {
                     val html = book.getTextByFileposRange(0, firstOffset)

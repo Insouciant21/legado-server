@@ -845,6 +845,7 @@ export function BookManageModal({
                   const res = await api.recleanBookCache(item.sourceId, item.bookUrl)
                   if (res.recleanedChapters > 0) {
                     toast.success(t('shelf.recleanSuccess', '《{{name}}》重新清洗完成，共处理 {{count}} 章', { name: item.name, count: res.recleanedChapters }))
+                    onUpdateInfo(item)
                   } else {
                     toast.info(t('shelf.recleanNoChapters', '《{{name}}》暂无已缓存章节', { name: item.name }))
                   }

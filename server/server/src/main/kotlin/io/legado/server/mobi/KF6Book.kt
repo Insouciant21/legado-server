@@ -82,10 +82,13 @@ class KF6Book(
 
     private fun processNCX() {
         val ncx = runCatching { getNCX() }.getOrNull() ?: return
+        val totalBytes = totalTextBytes
         fun fmap(item: NCX, depth: Int): TOC {
             require(depth <= MAX_TOC_DEPTH) { "KF6 NCX nesting depth exceeds limit" }
             val filepos = item.offset ?: error("KF6 NCX entry missing offset")
-            require(filepos >= 0) { "KF6 NCX negative offset" }
+            require(filepos >= 0 && filepos.toLong() <= totalBytes) {
+                "KF6 NCX offset out of bounds: $filepos (total=$totalBytes)"
+            }
             val href = "filepos:${filepos.toString().padStart(10, '0')}"
             return TOC(item.label, href, item.children?.map { fmap(it, depth + 1) })
         }

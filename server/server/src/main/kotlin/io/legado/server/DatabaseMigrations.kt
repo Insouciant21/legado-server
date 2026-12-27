@@ -46,6 +46,12 @@ internal fun Database.migrateReadingProgress(db: Connection) {
     if ("position_started" !in columns) {
         db.createStatement().use { it.executeUpdate("alter table reading_progress add column position_started integer not null default 0") }
     }
+    if ("last_client_id" !in columns) {
+        db.createStatement().use { it.executeUpdate("alter table reading_progress add column last_client_id text") }
+    }
+    if ("last_client_seq" !in columns) {
+        db.createStatement().use { it.executeUpdate("alter table reading_progress add column last_client_seq integer") }
+    }
     db.createStatement().use {
         it.executeUpdate(
             """
@@ -83,6 +89,39 @@ internal fun Database.migrateBookshelf(db: Connection) {
     db.createStatement().use { it.executeUpdate("create index if not exists idx_book_shelf_local_sha256 on book_shelf(local_file_sha256)") }
     backfillCatalogChapters(db)
     backfillBookKind(db)
+    backfillLocalParsedVersion(db)
+}
+
+/** 为所有历史存量本地书幂等补齐初始 `local_parsed_version`，确保首次打开与离线队列具备完整双版本隔离。 */
+internal fun Database.backfillLocalParsedVersion(db: Connection) {
+    val missing = db.prepareStatement(
+        """
+        select source_id, book_url
+        from book_shelf
+        where (source_id = ? or book_url like 'local://%')
+          and (local_parsed_version is null or trim(local_parsed_version) = '')
+        """.trimIndent(),
+    ).use { stmt ->
+        stmt.setString(1, LocalBookParser.LOC_BOOK_SOURCE_ID)
+        stmt.executeQuery().use { rs ->
+            buildList {
+                while (rs.next()) add(rs.getString(1) to rs.getString(2))
+            }
+        }
+    }
+    if (missing.isEmpty()) return
+    db.prepareStatement(
+        "update book_shelf set local_parsed_version = ? where source_id = ? and book_url = ? and (local_parsed_version is null or trim(local_parsed_version) = '')",
+    ).use { update ->
+        for ((sourceId, bookUrl) in missing) {
+            val ver = "pv_" + java.util.UUID.randomUUID().toString().replace("-", "").take(16)
+            update.setString(1, ver)
+            update.setString(2, sourceId)
+            update.setString(3, bookUrl)
+            update.addBatch()
+        }
+        update.executeBatch()
+    }
 }
 
 /**

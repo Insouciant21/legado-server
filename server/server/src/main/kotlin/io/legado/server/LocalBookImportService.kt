@@ -21,6 +21,7 @@ import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
+import java.nio.file.attribute.BasicFileAttributes
 import java.security.MessageDigest
 import java.util.Collections
 import java.util.LinkedHashMap
@@ -69,8 +70,15 @@ class LocalBookImportService(
     private data class VerifiedFileMeta(
         val size: Long,
         val mtimeMillis: Long,
+        val fileKey: Any?,
         val sha256: String,
     )
+
+    sealed class OpenedFileIntegrity {
+        data class Verified(val sha256: String) : OpenedFileIntegrity()
+        data class NeedsHash(val size: Long, val mtimeMillis: Long, val fileKey: Any?) : OpenedFileIntegrity()
+        object Corrupted : OpenedFileIntegrity()
+    }
 
     private data class JobEntry(
         val createdAt: Long,
@@ -107,39 +115,122 @@ class LocalBookImportService(
     fun <T> withLocalReadLock(block: () -> T): T = localLock.readLock().withLock(block)
 
     /**
-     * 校验磁盘原件完整性（用于原件下载与漫画读取）：
-     * - 校验实际长度与数据库 `expectedSize` 一致（若存在）；
-     * - 按 `(path, size, mtime)` 缓存已校验 SHA-256，首次访问或磁盘元数据变更时重算 SHA-256（优先读取已打开的
-     *   `openedChannel` 避免 TOCTOU），捕获截断及等长磁盘损坏，杜绝损坏文件携带旧 ETag 被 `immutable` 长期缓存。
+     * 在读锁内对已打开的 `openedChannel` 做元数据与缓存身份核验：
+     * - 校验句柄实际大小与数据库 `expectedSize` 一致；
+     * - 仅当缓存的 `(size, mtime, fileKey)` 全部与当前读锁内打开的实例完全匹配时才命中缓存；
+     * - 缓存未命中返回 [OpenedFileIntegrity.NeedsHash]，交由锁外直接散列已打开句柄，绝不凭路径元数据认可旧句柄。
+     */
+    fun lookupVerifiedFileInReadLock(
+        file: Path,
+        expectedSha256: String?,
+        expectedSize: Long?,
+        openedChannel: FileChannel,
+    ): OpenedFileIntegrity {
+        val normalized = file.toAbsolutePath().normalize()
+        val actualSize = runCatching { openedChannel.size() }.getOrNull() ?: return OpenedFileIntegrity.Corrupted
+        if (actualSize <= 0L) return OpenedFileIntegrity.Corrupted
+        if (expectedSize != null && expectedSize > 0L && actualSize != expectedSize) {
+            verifiedLocalFiles.remove(normalized)
+            return OpenedFileIntegrity.Corrupted
+        }
+        val attrs = runCatching {
+            Files.readAttributes(normalized, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+        }.getOrNull() ?: return OpenedFileIntegrity.NeedsHash(actualSize, -1L, null)
+        val mtimeMillis = attrs.lastModifiedTime().toMillis()
+        val fileKey = attrs.fileKey()
+        val cached = verifiedLocalFiles[normalized]
+        if (cached != null &&
+            cached.size == actualSize &&
+            cached.mtimeMillis == mtimeMillis &&
+            cached.fileKey != null &&
+            cached.fileKey == fileKey
+        ) {
+            val normExpected = expectedSha256?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+            if (normExpected != null && cached.sha256 != normExpected) {
+                verifiedLocalFiles.remove(normalized)
+                return OpenedFileIntegrity.Corrupted
+            }
+            return OpenedFileIntegrity.Verified(cached.sha256)
+        }
+        return OpenedFileIntegrity.NeedsHash(actualSize, mtimeMillis, fileKey)
+    }
+
+    /**
+     * 读锁外直接对已打开的 `openedChannel` 散列校验（即使路径已被并发替换或删除也能准确验证当前句柄内容）；
+     * 写回缓存前重新进入读锁确认路径仍指向同一个文件实例 `(size, mtime, fileKey)`，杜绝混用新旧文件缓存。
+     */
+    fun verifyOpenedChannelOutsideLock(
+        file: Path,
+        openedChannel: FileChannel,
+        expectedSha256: String?,
+        expectedSize: Long?,
+        snapshot: OpenedFileIntegrity.NeedsHash,
+    ): String? {
+        val actualSize = runCatching { openedChannel.size() }.getOrNull() ?: return null
+        if (actualSize <= 0L || actualSize != snapshot.size) return null
+        if (expectedSize != null && expectedSize > 0L && actualSize != expectedSize) return null
+        val computed = runCatching { computeChannelSha256(openedChannel) }.getOrNull() ?: return null
+        val normExpected = expectedSha256?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+        if (normExpected != null && computed != normExpected) {
+            return null
+        }
+        if (snapshot.fileKey != null && snapshot.mtimeMillis >= 0L) {
+            val normalized = file.toAbsolutePath().normalize()
+            withLocalReadLock {
+                val currentAttrs = runCatching {
+                    Files.readAttributes(normalized, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+                }.getOrNull()
+                if (currentAttrs != null &&
+                    currentAttrs.size() == snapshot.size &&
+                    currentAttrs.lastModifiedTime().toMillis() == snapshot.mtimeMillis &&
+                    currentAttrs.fileKey() == snapshot.fileKey
+                ) {
+                    verifiedLocalFiles[normalized] = VerifiedFileMeta(
+                        snapshot.size,
+                        snapshot.mtimeMillis,
+                        snapshot.fileKey,
+                        computed,
+                    )
+                }
+            }
+        }
+        return computed
+    }
+
+    /**
+     * 在读锁内校验磁盘原件完整性（用于漫画归档读取等全程持读锁的路径）：
+     * 校验大小与 `(size, mtime, fileKey)` 缓存，首次或元数据变化时重算 SHA-256。
      */
     fun verifyLocalFileIntegrity(
         file: Path,
         expectedSha256: String?,
         expectedSize: Long?,
-        openedChannel: FileChannel? = null,
     ): String? {
         val normalized = file.toAbsolutePath().normalize()
-        val actualSize = runCatching {
-            openedChannel?.size() ?: Files.size(normalized)
+        val attrs = runCatching {
+            Files.readAttributes(normalized, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
         }.getOrNull() ?: return null
+        val actualSize = attrs.size()
         if (actualSize <= 0L) return null
         if (expectedSize != null && expectedSize > 0L && actualSize != expectedSize) {
             verifiedLocalFiles.remove(normalized)
             return null
         }
-        val mtimeMillis = runCatching { Files.getLastModifiedTime(normalized).toMillis() }.getOrNull() ?: return null
+        val mtimeMillis = attrs.lastModifiedTime().toMillis()
+        val fileKey = attrs.fileKey()
         val cached = verifiedLocalFiles[normalized]
-        val actualSha = if (cached != null && cached.size == actualSize && cached.mtimeMillis == mtimeMillis) {
+        val actualSha = if (cached != null &&
+            cached.size == actualSize &&
+            cached.mtimeMillis == mtimeMillis &&
+            cached.fileKey != null &&
+            cached.fileKey == fileKey
+        ) {
             cached.sha256
         } else {
-            val computed = runCatching {
-                if (openedChannel != null) {
-                    computeChannelSha256(openedChannel)
-                } else {
-                    computeFileSha256(normalized)
-                }
-            }.getOrNull() ?: return null
-            verifiedLocalFiles[normalized] = VerifiedFileMeta(actualSize, mtimeMillis, computed)
+            val computed = runCatching { computeFileSha256(normalized) }.getOrNull() ?: return null
+            if (fileKey != null) {
+                verifiedLocalFiles[normalized] = VerifiedFileMeta(actualSize, mtimeMillis, fileKey, computed)
+            }
             computed
         }
         val normExpected = expectedSha256?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
@@ -560,8 +651,15 @@ class LocalBookImportService(
                     }
                     runCatching {
                         val normTarget = targetPath.toAbsolutePath().normalize()
-                        val mtime = Files.getLastModifiedTime(normTarget).toMillis()
-                        verifiedLocalFiles[normTarget] = VerifiedFileMeta(staged.sizeBytes, mtime, staged.sha256)
+                        val attrs = Files.readAttributes(normTarget, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+                        if (attrs.fileKey() != null && attrs.size() == staged.sizeBytes) {
+                            verifiedLocalFiles[normTarget] = VerifiedFileMeta(
+                                staged.sizeBytes,
+                                attrs.lastModifiedTime().toMillis(),
+                                attrs.fileKey(),
+                                staged.sha256,
+                            )
+                        }
                     }
 
                     val item = database.importLocalBook(

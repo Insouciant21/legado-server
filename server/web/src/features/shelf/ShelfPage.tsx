@@ -704,6 +704,9 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
       toast.success(`批量重洗完成，共处理 ${res.totalRecleaned} 章`)
       setSelectedKeys(new Set())
       setBatchMode(false)
+      if (res.totalRecleaned > 0) {
+        await load()
+      }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : '批量重洗失败')
     }
