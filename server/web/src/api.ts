@@ -14,7 +14,8 @@ import {
   trackBookRegistration,
   trackBookSave,
   getOfflineProgressById,
-  isOfflineProgressSupersededInMemory,
+  isOfflineProgressSupersededByConfirmed,
+  isItemSupersededByInMemoryEntry,
   nextProgressClientStamp,
   flushOfflineProgress,
   type OfflineProgressItem,
@@ -1262,7 +1263,7 @@ export const api = {
       if (!liveItem) {
         return null
       }
-      if (isOfflineProgressSupersededInMemory(liveItem)) {
+      if (isOfflineProgressSupersededByConfirmed(liveItem)) {
         await removeOfflineProgress(
           liveItem.sourceId,
           liveItem.bookUrl,
@@ -1270,6 +1271,9 @@ export const api = {
           liveItem.eventId,
           liveItem.expectedLocalParsedVersion,
         )
+        return null
+      }
+      if (isItemSupersededByInMemoryEntry(liveItem)) {
         return null
       }
       try {
@@ -1328,8 +1332,8 @@ export const api = {
       expectedLocalParsedVersion,
       updatedAt: now,
     }
-    // 页面退出同步兜底：按独立 exitId 键同步写入，常规路径经由按书头指针 O(1) 链接前驱，头指针缺失时自动补链未链接旧退出记录
-    const { exitId, prevExitId, extraPrevExitIds } = writeSyncExitProgress(baseProgressItem)
+    // 页面退出同步兜底：按独立 exitId 键同步写入，常规路径经由头指针哨兵零扫描，并同步快照旧版按书退出键具体 exitId
+    const { exitId, prevExitId, extraPrevExitIds, observedLegacyExits, startAt } = writeSyncExitProgress(baseProgressItem)
     // 将整笔保存（登记 + 在线 PUT）登记到本书在飞保存表，确保存储不可写时快速重开也能等待在飞 PUT 完成
     const saveOperation = (async () => {
       // 阶段 1：直接申请跨标签页 FIFO 短时存储锁，在操作发生当下完成定序与单键原子落盘（同时持久化 originExitId）
@@ -1359,6 +1363,8 @@ export const api = {
                 ownExitId: exitId,
                 prevExitId,
                 extraPrevExitIds,
+                observedLegacyExits,
+                saveStartAt: startAt,
               },
             )
             return { stamp, eventId, persisted, exitRetained, supersededEventIds }
@@ -1402,6 +1408,7 @@ export const api = {
             supersededEventIds,
             eventId,
             exitId,
+            startAt,
           )
           void flushOfflineProgress(item => api.submitOfflineProgress(item))
           return res
@@ -1416,6 +1423,7 @@ export const api = {
               supersededEventIds,
               eventId,
               exitId,
+              startAt,
             )
             throw err
           }
