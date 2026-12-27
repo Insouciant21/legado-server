@@ -55,11 +55,6 @@ export function supportsRawDelivery(ext?: string | null): boolean {
   return norm !== null && RAW_DELIVERY_EXTENSIONS.has(norm)
 }
 
-export function supportsRepack(ext?: string | null): boolean {
-  const norm = normalizeLocalExt(ext)
-  return norm !== null && REPACKABLE_EXTENSIONS.has(norm)
-}
-
 export function canToggleDeliveryMode(ext?: string | null): boolean {
   const norm = normalizeLocalExt(ext)
   return norm !== null && RAW_DELIVERY_EXTENSIONS.has(norm) && REPACKABLE_EXTENSIONS.has(norm)

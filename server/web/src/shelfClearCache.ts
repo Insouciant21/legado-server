@@ -28,8 +28,3 @@ export const SCOPE_STEPS: Readonly<Record<ClearCacheScope, readonly ClearCacheSt
 export function stepsForScope(scope: ClearCacheScope): readonly ClearCacheStep[] {
   return SCOPE_STEPS[scope] ?? []
 }
-
-/** 该步骤是否打在服务端（供 UI 描述与测试区分"服务端/本机"两类动作）。 */
-export function isServerStep(step: ClearCacheStep): boolean {
-  return step !== 'local'
-}

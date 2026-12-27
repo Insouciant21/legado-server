@@ -135,8 +135,6 @@ export type KindleDevice = {
   revoked_at?: string | null
 }
 
-export type KindleDevicesResponse = { devices: KindleDevice[] }
-
 export type KindlePairingCode = {
   pairing_code: string
   expires_at: string
@@ -226,10 +224,6 @@ export type KindleProgressConflict = {
   resolved_at?: string | null
   resolution?: 'server' | 'kindle' | string | null
   resolved_progress_version?: string | null
-}
-
-export type KindleProgressConflictsResponse = {
-  conflicts: KindleProgressConflict[]
 }
 
 export type KindleConflictResolutionResponse = {
@@ -595,11 +589,6 @@ export type BookRequestContext = {
 }
 
 export type BatchSourceAction = 'enable' | 'disable' | 'delete' | 'set_group'
-export type BatchSourceRequest = {
-  action: BatchSourceAction
-  ids: string[]
-  group?: string
-}
 
 export type BatchSourceResponse = {
   ok: boolean
@@ -1184,8 +1173,6 @@ export const api = {
     if (!response.ok) throw new ApiRequestError(await responseErrorMessage(response), response.status)
     return response.json() as Promise<SourceVerificationResult>
   },
-  search: (keyword: string, sourceIds?: string[], signal?: AbortSignal, groups?: string[], page = 1) =>
-    request<SearchResult[]>('/api/search', { method: 'POST', body: JSON.stringify({ keyword, sourceIds, groups, page }), signal }),
   details: (sourceId: string, bookUrl: string, context?: BookRequestContext, signal?: AbortSignal) =>
     request<BookDetails>('/api/books/details', { method: 'POST', body: JSON.stringify({ sourceId, bookUrl, ...context }), signal }),
   chapters: (sourceId: string, bookUrl: string, tocUrl?: string, context?: BookRequestContext, signal?: AbortSignal) =>
@@ -1454,7 +1441,6 @@ export const api = {
     request<BookshelfExportStatus>('/api/bookshelf/export', { method: 'POST', body: JSON.stringify(data) }),
   bookshelfExportStatus: (jobId: string, signal?: AbortSignal) =>
     request<BookshelfExportStatus>(`/api/bookshelf/export/${encodeURIComponent(jobId)}`, { signal }),
-  kindleDevices: () => request<KindleDevicesResponse>('/api/v1/devices'),
   createKindlePairingCode: (deviceName = 'Kindle') =>
     request<KindlePairingCode>('/api/v1/devices/pairing-codes', {
       method: 'POST',
@@ -1464,8 +1450,6 @@ export const api = {
     request<void>(`/api/v1/devices/${encodeURIComponent(deviceId)}`, { method: 'DELETE' }),
   deleteKindleDevice: (deviceId: string) =>
     request<void>(`/api/v1/devices/${encodeURIComponent(deviceId)}?purge=true`, { method: 'DELETE' }),
-  kindleDraft: () => request<KindleDraftResponse>('/api/v1/draft'),
-  kindleAutoPublishStatus: () => request<KindleAutoPublishStatus>('/api/v1/publish/auto-status'),
   retryKindleAutoPublish: () =>
     request<KindleAutoPublishStatus>('/api/v1/publish/auto-retry', { method: 'POST' }),
   kindleSnapshot: (
@@ -1490,7 +1474,6 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ request_id: requestId, draft_version: draftVersion }),
     }),
-  kindleProgressConflicts: () => request<KindleProgressConflictsResponse>('/api/v1/progress/conflicts'),
   resolveKindleProgressConflict: (
     conflictId: string,
     resolution: 'server' | 'kindle',
@@ -1640,8 +1623,6 @@ export const api = {
     request<{ deleted: number }>(`/api/rss/sources/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   batchRssSources: (data: RssBatchSourcesRequest) =>
     request<RssBatchSourcesResponse>('/api/rss/sources/batch', { method: 'POST', body: JSON.stringify(data) }),
-  importRssSources: (sources: string[]) =>
-    request<ImportResponse>('/api/rss/sources/import', { method: 'POST', body: JSON.stringify({ sources }) }),
   previewRssUrlImport: (url: string) =>
     request<NetworkImportPreview>('/api/rss/sources/import-url/preview', {
       method: 'POST',
@@ -1670,8 +1651,6 @@ export const api = {
     request<SourceGroupMutationResponse>(`/api/rss/source-groups/${encodeURIComponent(group)}`, { method: 'DELETE' }),
   rssSorts: (sourceId: string, refresh = false, signal?: AbortSignal) =>
     request<RssSortsResponse>(`/api/rss/sources/${encodeURIComponent(sourceId)}/sorts${refresh ? '?refresh=true' : ''}`, { signal }),
-  clearRssSortCache: (sourceId: string) =>
-    request<{ ok: boolean }>(`/api/rss/sources/${encodeURIComponent(sourceId)}/sorts/clear-cache`, { method: 'POST' }),
   rssArticles: (sourceId: string, sortName = '', signal?: AbortSignal) =>
     request<RssArticlesResponse>(
       `/api/rss/sources/${encodeURIComponent(sourceId)}/articles?sortName=${encodeURIComponent(sortName)}`,
@@ -1699,11 +1678,6 @@ export const api = {
       { signal },
     )
   },
-  markRssArticleRead: (sourceId: string, articleId: string, durPos = 0) =>
-    request<{ ok: boolean }>(`/api/rss/sources/${encodeURIComponent(sourceId)}/articles/${encodeURIComponent(articleId)}/read`, {
-      method: 'PUT',
-      body: JSON.stringify({ durPos }),
-    }),
   getRssVariable: (sourceId: string) =>
     request<{ sourceId: string; variable?: string | null; comment?: string | null }>(
       `/api/rss/sources/${encodeURIComponent(sourceId)}/variable`,
@@ -1739,8 +1713,6 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ action, loginData, isLongClick }),
     }),
-  checkRssLogin: (sourceId: string) =>
-    request<SourceLoginCheckResult>(`/api/rss/sources/${encodeURIComponent(sourceId)}/login-check`),
   startRssDebug: (sourceId: string, key = '') =>
     request<RssDebugStartResponse>(`/api/rss/sources/${encodeURIComponent(sourceId)}/debug`, {
       method: 'POST',

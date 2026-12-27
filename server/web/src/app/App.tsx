@@ -1,6 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import '../ui/m3Boot'
 import { api, ApiRequestError, BookDetails, BookshelfItem, Chapter, ReadingProgress, setCsrfToken, SourceSummary } from '../api'
 import { AppHeader } from '../AppHeader'
 import {

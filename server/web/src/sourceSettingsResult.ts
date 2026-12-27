@@ -8,9 +8,6 @@
  *   宿主校验后交给服务端写入源变量 —— 等价于安卓端 `startBrowserAwait` 的返回体通道。
  */
 
-/** 结果容器 id（必须与 `WebViewProxy.RESULT_CONTAINER_IDS` 保持一致）。 */
-export const SETTINGS_RESULT_IDS = ['source-settings-final-result', 'source-settings-result', 'bubble-settings-result'] as const
-
 export type SettingsPayload = Record<string, unknown>
 
 export type SettingsResultMessage = {
