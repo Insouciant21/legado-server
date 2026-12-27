@@ -11,6 +11,7 @@ import {
   withBookNetworkLock,
   withBookStorageLock,
   trackBookRegistration,
+  trackBookSave,
   getOfflineProgressById,
   isOfflineProgressSupersededInMemory,
   nextProgressClientStamp,
@@ -1309,7 +1310,7 @@ export const api = {
         throw err
       }
     }),
-  saveProgress: async (
+  saveProgress: (
     sourceId: string,
     bookUrl: string,
     chapterUrl: string,
@@ -1338,79 +1339,70 @@ export const api = {
       expectedLocalParsedVersion,
       updatedAt: now,
     }
-    // 页面退出同步兜底：按独立 exitId 键同步写入，同时记录此刻观察到的主槽位与前驱 exitId 列表
-    const { exitId, observedExitIds } = writeSyncExitProgress(baseProgressItem)
-    // 阶段 1：直接申请跨标签页 FIFO 短时存储锁（并登记到本书在飞登记表供开书等待），在操作发生当下完成定序与单键原子落盘
-    let registered: {
-      stamp: ReturnType<typeof nextProgressClientStamp>
-      eventId: string
-      persisted: boolean
-      exitRetained: boolean
-      supersededEventIds: string[]
-    }
-    try {
-      registered = await trackBookRegistration(
-        sourceId,
-        bookUrl,
-        withBookStorageLock(sourceId, bookUrl, async () => {
-          const stamp = nextProgressClientStamp(sourceId, bookUrl)
-          const progressItem: OfflineProgressItem = {
-            ...baseProgressItem,
-            clientId: stamp.clientId,
-            clientSeq: stamp.clientSeq,
-          }
-          const { eventId, persisted, exitRetained, supersededEventIds } = await enqueueOfflineProgressLocked(
-            progressItem,
-            stamp,
-            exitId,
-            observedExitIds,
-          )
-          return { stamp, eventId, persisted, exitRetained, supersededEventIds }
-        }),
-      )
-    } catch (regErr) {
-      await clearSyncExitProgress(sourceId, bookUrl, exitId)
-      throw regErr
-    }
-    const { stamp, eventId, persisted, exitRetained, supersededEventIds } = registered
-
-    // 阶段 2：在按书网络提交锁内执行 PUT；确认或 409 后通过同一把存储锁原子清理，彻底消除跨标签页读→删竞争。
-    return serializeBookProgress(sourceId, bookUrl, async () => {
-      if ((latestProgressSeqByBook.get(queueKey) ?? 0) > memSeq) {
-        return { sourceId, bookUrl, chapterUrl, chapterIndex, scrollPosition, positionMs, bookKind, updatedAt: now }
+    // 页面退出同步兜底：按独立 exitId 键同步写入，并通过按书头指针 O(1) 链接紧邻前驱 prevExitId
+    const { exitId, prevExitId } = writeSyncExitProgress(baseProgressItem)
+    // 将整笔保存（登记 + 在线 PUT）登记到本书在飞保存表，确保存储不可写时快速重开也能等待在飞 PUT 完成
+    const saveOperation = (async () => {
+      // 阶段 1：直接申请跨标签页 FIFO 短时存储锁，在操作发生当下完成定序与单键原子落盘（同时持久化 originExitId）
+      let registered: {
+        stamp: ReturnType<typeof nextProgressClientStamp>
+        eventId: string
+        persisted: boolean
+        exitRetained: boolean
+        supersededEventIds: string[]
       }
       try {
-        const res = await request<ReadingProgress>('/api/reading-progress', {
-          method: 'PUT',
-          body: JSON.stringify({
-            sourceId,
-            bookUrl,
-            chapterUrl,
-            chapterIndex,
-            scrollPosition,
-            chapterTitle,
-            positionMs,
-            bookKind,
-            expectedLocalFileSha256,
-            expectedLocalParsedVersion,
-            clientId: stamp.clientId,
-            clientSeq: stamp.clientSeq,
-          }),
-        })
-        await pruneOfflineProgressBefore(
+        registered = await trackBookRegistration(
           sourceId,
           bookUrl,
-          stamp,
-          expectedLocalFileSha256,
-          expectedLocalParsedVersion,
-          supersededEventIds,
-          eventId,
-          exitId,
+          withBookStorageLock(sourceId, bookUrl, async () => {
+            const stamp = nextProgressClientStamp(sourceId, bookUrl)
+            const progressItem: OfflineProgressItem = {
+              ...baseProgressItem,
+              originExitId: exitId ?? undefined,
+              clientId: stamp.clientId,
+              clientSeq: stamp.clientSeq,
+            }
+            const { eventId, persisted, exitRetained, supersededEventIds } = await enqueueOfflineProgressLocked(
+              progressItem,
+              stamp,
+              {
+                ownExitId: exitId,
+                prevExitId,
+              },
+            )
+            return { stamp, eventId, persisted, exitRetained, supersededEventIds }
+          }),
         )
-        void flushOfflineProgress(item => api.submitOfflineProgress(item))
-        return res
-      } catch (err) {
-        if (err instanceof ApiRequestError && err.status === 409) {
+      } catch (regErr) {
+        await clearSyncExitProgress(sourceId, bookUrl, exitId, expectedLocalFileSha256, expectedLocalParsedVersion)
+        throw regErr
+      }
+      const { stamp, eventId, persisted, exitRetained, supersededEventIds } = registered
+
+      // 阶段 2：在按书网络提交锁内执行 PUT；确认或 409 后通过同一把存储锁原子清理，彻底消除跨标签页读→删竞争。
+      return serializeBookProgress(sourceId, bookUrl, async () => {
+        if ((latestProgressSeqByBook.get(queueKey) ?? 0) > memSeq) {
+          return { sourceId, bookUrl, chapterUrl, chapterIndex, scrollPosition, positionMs, bookKind, updatedAt: now }
+        }
+        try {
+          const res = await request<ReadingProgress>('/api/reading-progress', {
+            method: 'PUT',
+            body: JSON.stringify({
+              sourceId,
+              bookUrl,
+              chapterUrl,
+              chapterIndex,
+              scrollPosition,
+              chapterTitle,
+              positionMs,
+              bookKind,
+              expectedLocalFileSha256,
+              expectedLocalParsedVersion,
+              clientId: stamp.clientId,
+              clientSeq: stamp.clientSeq,
+            }),
+          })
           await pruneOfflineProgressBefore(
             sourceId,
             bookUrl,
@@ -1421,21 +1413,37 @@ export const api = {
             eventId,
             exitId,
           )
-          throw err
+          void flushOfflineProgress(item => api.submitOfflineProgress(item))
+          return res
+        } catch (err) {
+          if (err instanceof ApiRequestError && err.status === 409) {
+            await pruneOfflineProgressBefore(
+              sourceId,
+              bookUrl,
+              stamp,
+              expectedLocalFileSha256,
+              expectedLocalParsedVersion,
+              supersededEventIds,
+              eventId,
+              exitId,
+            )
+            throw err
+          }
+          return {
+            sourceId,
+            bookUrl,
+            chapterUrl,
+            chapterIndex,
+            scrollPosition,
+            positionMs,
+            bookKind,
+            updatedAt: now,
+            unpersisted: !persisted && !exitRetained,
+          }
         }
-        return {
-          sourceId,
-          bookUrl,
-          chapterUrl,
-          chapterIndex,
-          scrollPosition,
-          positionMs,
-          bookKind,
-          updatedAt: now,
-          unpersisted: !persisted && !exitRetained,
-        }
-      }
-    })
+      })
+    })()
+    return trackBookSave(sourceId, bookUrl, saveOperation)
   },
   bookshelf: async () => {
     try {
