@@ -39,7 +39,8 @@ const OFFLINE_PROGRESS_ITEM_PREFIX = 'legado_offline_progress_item:'
 const OFFLINE_PROGRESS_SLOT_PREFIX = 'legado_offline_progress_slot:'
 const OFFLINE_PROGRESS_EXIT_PREFIX = 'legado_offline_progress_exit:'
 const OFFLINE_PROGRESS_EXIT_HEAD_PREFIX = 'legado_pe_h:'
-const EXIT_HEAD_IDLE_SENTINEL = '_'
+/** 固定 18 字符宽度空闲哨兵（与 18 字符 exitId 等长），确保从空闲哨兵切回真实 exitId 时零字节增量、绝不触发配额溢出。 */
+const EXIT_HEAD_IDLE_SENTINEL = '000000000-00000000'
 const PROGRESS_CLIENT_ID_KEY = 'legado_progress_client_id'
 const PROGRESS_CLIENT_SEQ_PREFIX = 'legado_progress_client_seq:'
 const LRU_EVICT_KEY = 'legado_lru_evict_enabled'
@@ -47,16 +48,20 @@ const LRU_EVICT_KEY = 'legado_lru_evict_enabled'
 const currentTabId = `tab-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
 const ephemeralClientId = `web-eph-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
 const ephemeralSeqByBook = new Map<string, number>()
-/** 缓存本页已观测到的持久客户端 ID 与各书最大序号，确保存储临时不可读时仍能携带历史水位防止恢复后旧槽位重放。 */
+/** 缓存本页已观测到的持久客户端 ID、各书最大序号及冷启动读取到的历史持久客户端水位，确保存储临时不可读时仍能携带完整水位。 */
 let lastKnownPersistedClientId = ''
 const lastKnownPersistedSeqByBook = new Map<string, number>()
+const observedExternalSeqByBook = new Map<string, Map<string, number>>()
 
 type ConfirmedBookWatermark = {
   sha: string
   parsed: string
   pruneLegacy: boolean
   maxSeqByClientId: Map<string, number>
+  /** 已成功删除但保留短期防护的有界前驱集合（上限 MAX_TRACKED_SUPERSEDED_IDS）。 */
   supersededEventIds: Set<string>
+  /** 因清理阶段权限/配额中断尚未实际从磁盘删除的前驱集合（无截断，实际删除后逐条回收）。 */
+  pendingRemovalIds: Set<string>
   confirmedStartAt: number
   confirmedExitId?: string | null
   confirmedEventId?: string | null
@@ -697,6 +702,35 @@ export type ProgressClientStamp = {
  * - 当 localStorage 不可写（配额满/禁用存储）时，切换至本次页面会话独立的 `ephemeralClientId` 与内存计数器，
  *   并附带可读的持久客户端水位，双向覆盖“持久→临时”与“临时→持久”切换。
  */
+function observePersistedClientWatermark(item?: OfflineProgressItem | null): void {
+  if (!item) return
+  const clientId = item.clientId?.trim() || ''
+  const clientSeq = item.clientSeq
+  if (!clientId || clientSeq == null || !Number.isFinite(clientSeq) || clientSeq <= 0) return
+  if (clientId === ephemeralClientId) return
+  const bookKey = progressBookKey(item.sourceId, item.bookUrl)
+  let perBook = observedExternalSeqByBook.get(bookKey)
+  if (!perBook) {
+    perBook = new Map<string, number>()
+    observedExternalSeqByBook.set(bookKey, perBook)
+  }
+  const prev = perBook.get(clientId) ?? 0
+  if (clientSeq > prev) perBook.set(clientId, clientSeq)
+}
+
+function matchesExactBookVersion(
+  item: OfflineProgressItem,
+  sourceId: string,
+  bookUrl: string,
+  normSha: string,
+  normParsed: string,
+): boolean {
+  if (item.sourceId !== sourceId || item.bookUrl !== bookUrl) return false
+  const itemSha = item.expectedLocalFileSha256?.trim().toLowerCase() || ''
+  const itemParsed = item.expectedLocalParsedVersion?.trim() || ''
+  return itemSha === normSha && itemParsed === normParsed
+}
+
 export function nextProgressClientStamp(sourceId: string, bookUrl: string): ProgressClientStamp {
   const bookKey = progressBookKey(sourceId, bookUrl)
   const seqKey = `${PROGRESS_CLIENT_SEQ_PREFIX}${bookKey}`
@@ -727,16 +761,33 @@ export function nextProgressClientStamp(sourceId: string, bookUrl: string): Prog
     lastKnownPersistedClientId = clientId
     lastKnownPersistedSeqByBook.set(bookKey, nextSeq)
     ephemeralSeqByBook.set(bookKey, nextSeq)
-    const extraWatermarks = prevEphemeralSeq > 0
-      ? [{ clientId: ephemeralClientId, clientSeq: prevEphemeralSeq }]
-      : undefined
-    return { clientId, clientSeq: nextSeq, extraWatermarks }
+    const extras: Array<{ clientId: string; clientSeq: number }> = []
+    if (prevEphemeralSeq > 0) {
+      extras.push({ clientId: ephemeralClientId, clientSeq: prevEphemeralSeq })
+    }
+    const observedExternal = observedExternalSeqByBook.get(bookKey)
+    if (observedExternal) {
+      for (const [cid, seq] of observedExternal.entries()) {
+        if (cid !== clientId && seq > 0) extras.push({ clientId: cid, clientSeq: seq })
+      }
+    }
+    return { clientId, clientSeq: nextSeq, extraWatermarks: extras.length > 0 ? extras : undefined }
   } catch {
     const nextSeq = Math.max(prevEphemeralSeq + 1, Date.now() * 1000 + Math.floor(Math.random() * 1000))
     ephemeralSeqByBook.set(bookKey, nextSeq)
+    const mergedExtras = new Map<string, number>()
     const fallbackClientId = readableClientId || lastKnownPersistedClientId
-    const extraWatermarks = fallbackClientId && knownPersistedSeq > 0
-      ? [{ clientId: fallbackClientId, clientSeq: knownPersistedSeq }]
+    if (fallbackClientId && knownPersistedSeq > 0) {
+      mergedExtras.set(fallbackClientId, knownPersistedSeq)
+    }
+    const observedExternal = observedExternalSeqByBook.get(bookKey)
+    if (observedExternal) {
+      for (const [cid, seq] of observedExternal.entries()) {
+        if (seq > (mergedExtras.get(cid) ?? 0)) mergedExtras.set(cid, seq)
+      }
+    }
+    const extraWatermarks = mergedExtras.size > 0
+      ? Array.from(mergedExtras.entries()).map(([clientId, clientSeq]) => ({ clientId, clientSeq }))
       : undefined
     return {
       clientId: ephemeralClientId,
@@ -853,6 +904,7 @@ export function writeSyncExitProgress(progress: OfflineProgressItem): SyncExitWr
     const slotRaw = localStorage.getItem(slotKey)
     if (slotRaw) {
       const slotParsed = JSON.parse(slotRaw) as OfflineProgressItem
+      observePersistedClientWatermark(slotParsed)
       if (typeof slotParsed?.eventId === 'string' && slotParsed.eventId.length > 0) {
         observedSlotEventId = slotParsed.eventId
       }
@@ -884,13 +936,22 @@ export function writeSyncExitProgress(progress: OfflineProgressItem): SyncExitWr
   } catch {
     // ignore
   }
+  const persistedObservedExitIds: string[] = []
+  if (extraPrevExitIds) {
+    for (const id of extraPrevExitIds) persistedObservedExitIds.push(id)
+  }
+  if (observedLegacyExits) {
+    for (const ref of observedLegacyExits) {
+      if (ref.exitId && ref.exitId !== prevExitId) persistedObservedExitIds.push(ref.exitId)
+    }
+  }
   const payload: StoredExitProgress = {
     exitId,
     originTabId: currentTabId,
     createdAt: startAt,
     observedSlotEventId,
     prevExitId,
-    ...(extraPrevExitIds ? { observedExitIds: extraPrevExitIds } : {}),
+    ...(persistedObservedExitIds.length > 0 ? { observedExitIds: persistedObservedExitIds } : {}),
     registrationSettled: false,
     item: progress,
   }
@@ -968,23 +1029,35 @@ function markExitRecordSettledLocked(storageKey: string, exitId?: string | null)
   }
 }
 
-function isExitRecordSupersededInMemory(item: OfflineProgressItem, exitId: string): boolean {
+function isExitRecordSupersededByConfirmed(item: OfflineProgressItem, exitId: string): boolean {
   const normSha = item.expectedLocalFileSha256?.trim().toLowerCase() || ''
   const normParsed = item.expectedLocalParsedVersion?.trim() || ''
   const confirmed = lastConfirmedProgressByBook.get(progressBookKey(item.sourceId, item.bookUrl))
-  if (confirmed) {
-    const sameVersion = normSha === confirmed.sha && normParsed === confirmed.parsed
-    const legacyLocal = isLocalBookRef(item) && (confirmed.sha !== '' || confirmed.parsed !== '') && (normSha === '' || normParsed === '')
-    if ((sameVersion || legacyLocal) && confirmed.supersededEventIds.has(exitId)) {
-      return true
-    }
-  }
+  if (!confirmed) return false
+  const sameVersion = normSha === confirmed.sha && normParsed === confirmed.parsed
+  const legacyLocal = isLocalBookRef(item) && (confirmed.sha !== '' || confirmed.parsed !== '') && (normSha === '' || normParsed === '')
+  if (!sameVersion && !legacyLocal) return false
+  return confirmed.pendingRemovalIds.has(exitId) || confirmed.supersededEventIds.has(exitId)
+}
+
+function isExitRecordShadowedByInMemory(item: OfflineProgressItem, exitId: string): boolean {
+  const normSha = item.expectedLocalFileSha256?.trim().toLowerCase() || ''
+  const normParsed = item.expectedLocalParsedVersion?.trim() || ''
   const slotKey = progressSlotKey(item.sourceId, item.bookUrl, normSha, normParsed)
   const memEntry = inMemoryUnpersistedByBookVersion.get(slotKey)
-  if (memEntry?.supersededIds.has(exitId)) {
-    return true
+  return memEntry?.supersededIds.has(exitId) ?? false
+}
+
+function isExitRecordSupersededInMemory(item: OfflineProgressItem, exitId: string): boolean {
+  return isExitRecordSupersededByConfirmed(item, exitId) || isExitRecordShadowedByInMemory(item, exitId)
+}
+
+function markPendingRemovalCleaned(sourceId: string, bookUrl: string, id: string): void {
+  const confirmed = lastConfirmedProgressByBook.get(progressBookKey(sourceId, bookUrl))
+  if (!confirmed) return
+  if (confirmed.pendingRemovalIds.delete(id)) {
+    addBoundedSupersededId(confirmed.supersededEventIds, id)
   }
-  return false
 }
 
 type CausalExitWinnerResult = {
@@ -1081,32 +1154,30 @@ function isExitWinnerSupersededByConfirmed(
   const sameVersion = normSha === confirmed.sha && normParsed === confirmed.parsed
   const legacyLocal = isLocalBookRef(item) && (confirmed.sha !== '' || confirmed.parsed !== '') && (normSha === '' || normParsed === '')
   if (!sameVersion && !legacyLocal) return false
-  if (confirmed.supersededEventIds.has(winner.record.exitId)) return true
-  // 旧版按书退出键在同步开始时已通过 observedLegacyExits 精确快照，未命中 supersededEventIds 说明写入晚于已确认保存
+  if (confirmed.pendingRemovalIds.has(winner.record.exitId) || confirmed.supersededEventIds.has(winner.record.exitId)) {
+    return true
+  }
+  // 旧版按书退出键在同步开始时已通过 observedLegacyExits 精确快照，未命中前驱集合说明写入晚于已确认保存
   if (legacyKeySet.has(winner.key)) return false
   const strictlyAfterConfirmed =
     (confirmed.confirmedEventId != null && observedSlotEventIds.has(confirmed.confirmedEventId)) ||
     (confirmed.confirmedExitId != null && ancestorExitIds.has(confirmed.confirmedExitId))
   if (strictlyAfterConfirmed) return false
   const createdAt = winner.record.createdAt || 0
-  if (createdAt < confirmed.confirmedStartAt) return true
-  // 历史未写 prevExitId 字段的独立退出记录（如 7a06fc4）在写入时会扫描所有 exit: 键，若未观测到 confirmedExitId 则必早于已确认保存
-  const isLegacyUnchainedExit = !Object.prototype.hasOwnProperty.call(winner.record, 'prevExitId')
-  if (isLegacyUnchainedExit && confirmed.confirmedExitId != null && createdAt <= confirmed.confirmedStartAt) {
-    return true
-  }
-  return false
+  // 仅严格早于确认发起时间戳时淘汰，避免误杀同毫秒确认完成后由其他标签页写入的新记录
+  return createdAt < confirmed.confirmedStartAt
 }
 
 /**
  * 批量提升孤立或已定型（配额受限）的 `exit:` 同步记录（严格 O(N) 线性复杂度）：
- * - 单次扫描同时按 `(book, version)` 分组收集退出记录与旧格式独立键，每组仅加锁一次、绝不因无关旧格式键触发平方级扫描；
- * - 提升前同时比对主槽位、已确认水位与该组旧格式独立键，绝不用较旧的孤立退出记录覆盖实际更晚的旧格式独立进度；
+ * - 单次扫描同时按 `(book, version)` 分组收集退出记录与旧格式独立键，并快照各书序号；取得锁后若该书序号变化则精准补扫本组旧格式键；
+ * - 提升前统一比对已确认水位、未确认内存新进度、主槽位及精确同版本旧格式独立键；被未确认内存覆盖时仅跳过而不提前删除磁盘退出兜底；
  * - 严格保持锁序 `withBookNetworkLock`（外）→ `withBookStorageLock`（内），避免在新 PUT 在飞期间抢跑分配更高序号。
  */
 async function promoteOrphanedExitProgress(filterBook?: { sourceId: string; bookUrl: string }): Promise<void> {
   const grouped = new Map<string, Array<{ key: string; record: StoredExitProgress }>>()
   const legacyItemsByGroup = new Map<string, string[]>()
+  const preScanSeqByBook = new Map<string, string | null>()
   try {
     for (let i = 0; i < localStorage.length; i++) {
       const key = localStorage.key(i)
@@ -1117,6 +1188,7 @@ async function promoteOrphanedExitProgress(filterBook?: { sourceId: string; book
         try {
           const parsed = JSON.parse(raw) as OfflineProgressItem
           if (!parsed || typeof parsed.sourceId !== 'string' || typeof parsed.bookUrl !== 'string') continue
+          observePersistedClientWatermark(parsed)
           if (filterBook && (parsed.sourceId !== filterBook.sourceId || parsed.bookUrl !== filterBook.bookUrl)) continue
           const gKey = progressSlotKey(
             parsed.sourceId,
@@ -1157,6 +1229,10 @@ async function promoteOrphanedExitProgress(filterBook?: { sourceId: string; book
         if (!bucket) {
           bucket = []
           grouped.set(groupKey, bucket)
+          const bKey = progressBookKey(parsed.item.sourceId, parsed.item.bookUrl)
+          if (!preScanSeqByBook.has(bKey)) {
+            preScanSeqByBook.set(bKey, localStorage.getItem(`${PROGRESS_CLIENT_SEQ_PREFIX}${bKey}`))
+          }
         }
         bucket.push({ key, record: parsed })
       } catch {
@@ -1173,6 +1249,8 @@ async function promoteOrphanedExitProgress(filterBook?: { sourceId: string; book
     const { sourceId, bookUrl, expectedLocalFileSha256, expectedLocalParsedVersion } = sampleItem
     const normSha = expectedLocalFileSha256?.trim().toLowerCase() || ''
     const normParsed = expectedLocalParsedVersion?.trim() || ''
+    const bKey = progressBookKey(sourceId, bookUrl)
+    const preScanSeq = preScanSeqByBook.get(bKey) ?? null
     const legacyKeySet = new Set(deterministicLegacyExitKeys(sourceId, bookUrl, normSha, normParsed))
     const candidateLegacyItemKeys = new Set<string>()
     for (const k of deterministicBookSlotKeys(sourceId, bookUrl, normSha, normParsed)) {
@@ -1185,6 +1263,26 @@ async function promoteOrphanedExitProgress(filterBook?: { sourceId: string; book
     await withBookNetworkLock(sourceId, bookUrl, async () => {
       await withBookStorageLock(sourceId, bookUrl, async () => {
         try {
+          // 取得锁后若本书客户端序号在等待期间被其他标签页（含旧版 553fb84）推进，补扫本书旧格式独立事件键
+          const liveSeq = localStorage.getItem(`${PROGRESS_CLIENT_SEQ_PREFIX}${bKey}`)
+          if (liveSeq !== preScanSeq) {
+            for (let i = 0; i < localStorage.length; i++) {
+              const key = localStorage.key(i)
+              if (!key || !key.startsWith(OFFLINE_PROGRESS_ITEM_PREFIX) || candidateLegacyItemKeys.has(key)) continue
+              const raw = localStorage.getItem(key)
+              if (!raw) continue
+              try {
+                const parsed = JSON.parse(raw) as OfflineProgressItem
+                if (parsed && shouldSupersedeExistingItem(parsed, sourceId, bookUrl, normSha, normParsed)) {
+                  observePersistedClientWatermark(parsed)
+                  candidateLegacyItemKeys.add(key)
+                }
+              } catch {
+                // ignore
+              }
+            }
+          }
+
           const liveEntries: Array<{ key: string; record: StoredExitProgress }> = []
           const cleanedExitIds = new Set<string>()
           for (const entry of groupEntries) {
@@ -1198,8 +1296,11 @@ async function promoteOrphanedExitProgress(filterBook?: { sourceId: string; book
             }
             if (!latestRecord || latestRecord.exitId !== entry.record.exitId || !latestRecord.item) continue
             if (latestRecord.originTabId === currentTabId && !latestRecord.registrationSettled) continue
-            if (isExitRecordSupersededInMemory(latestRecord.item, latestRecord.exitId)) {
-              removeExitKeyIfIdMatchesLocked(entry.key, latestRecord.exitId)
+            // 仅在已被 200/409 确认淘汰时才物理删除退出记录；若仅被未确认内存进度覆盖，则保留磁盘兜底
+            if (isExitRecordSupersededByConfirmed(latestRecord.item, latestRecord.exitId)) {
+              if (removeExitKeyIfIdMatchesLocked(entry.key, latestRecord.exitId)) {
+                markPendingRemovalCleaned(sourceId, bookUrl, latestRecord.exitId)
+              }
               cleanedExitIds.add(latestRecord.exitId)
               continue
             }
@@ -1215,7 +1316,9 @@ async function promoteOrphanedExitProgress(filterBook?: { sourceId: string; book
 
           const discardGroupLocked = () => {
             for (const entry of liveEntries) {
-              removeExitKeyIfIdMatchesLocked(entry.key, entry.record.exitId)
+              if (removeExitKeyIfIdMatchesLocked(entry.key, entry.record.exitId)) {
+                markPendingRemovalCleaned(sourceId, bookUrl, entry.record.exitId)
+              }
               cleanedExitIds.add(entry.record.exitId)
             }
             clearExitHeadIfMatchingLocked(sourceId, bookUrl, normSha, normParsed, cleanedExitIds)
@@ -1227,10 +1330,36 @@ async function promoteOrphanedExitProgress(filterBook?: { sourceId: string; book
           }
 
           const slotKey = progressSlotKey(sourceId, bookUrl, normSha, normParsed)
+          // 若同版本存在尚未确认的内存新进度且该退出记录未证明更晚：跳过提升，同时把本组旧退出 ID 挂入内存前驱集合，
+          // 既保留磁盘兜底直至内存新进度真正确认（200/409），又确保确认后立即原子删除旧退出记录（即使此前因不可读未能采集）
+          const memEntry = inMemoryUnpersistedByBookVersion.get(slotKey)
+          if (memEntry) {
+            const memItem = memEntry.item
+            const exitStrictlyAfterMem =
+              (memItem.eventId != null && observedSlotEventIds.has(memItem.eventId)) ||
+              (memItem.originExitId != null && ancestorExitIds.has(memItem.originExitId))
+            if (
+              memEntry.supersededIds.has(winner.record.exitId) ||
+              (!exitStrictlyAfterMem && (memItem.updatedAt || 0) >= (winner.record.item.updatedAt || 0))
+            ) {
+              for (const entry of liveEntries) {
+                memEntry.supersededIds.add(entry.record.exitId)
+              }
+              return
+            }
+          }
+
           const existingRaw = localStorage.getItem(slotKey)
           if (existingRaw) {
             const existing = JSON.parse(existingRaw) as OfflineProgressItem
+            observePersistedClientWatermark(existing)
+            // 旧版按书退出键在同毫秒若与已落盘的现行主槽位共存，说明它是在该主槽位同步快照之后写入的（否则落盘时已被清除）
+            const legacyExitAfterSameMsSlot =
+              legacyKeySet.has(winner.key) &&
+              existing.originExitId != null &&
+              (existing.updatedAt || 0) === (winner.record.item.updatedAt || 0)
             const exitStrictlyAfterSlot =
+              legacyExitAfterSameMsSlot ||
               (existing.eventId != null && observedSlotEventIds.has(existing.eventId)) ||
               (existing.originExitId != null && ancestorExitIds.has(existing.originExitId))
             if (!exitStrictlyAfterSlot && (existing.updatedAt || 0) >= (winner.record.item.updatedAt || 0)) {
@@ -1239,7 +1368,7 @@ async function promoteOrphanedExitProgress(filterBook?: { sourceId: string; book
             }
           }
 
-          // 同时检查本组历史独立事件键：若存在更晚或同毫秒未证明更早的旧格式独立进度，绝不以旧退出记录覆盖它
+          // 仅精确同版本的历史独立事件键可以否决当前完整版本退出记录的提升；缺失版本的历史记录不具备否决权
           const strictlyOlderLegacyItemKeys: string[] = []
           for (const ik of candidateLegacyItemKeys) {
             const raw = localStorage.getItem(ik)
@@ -1247,15 +1376,19 @@ async function promoteOrphanedExitProgress(filterBook?: { sourceId: string; book
             try {
               const existing = JSON.parse(raw) as OfflineProgressItem
               if (!existing || !shouldSupersedeExistingItem(existing, sourceId, bookUrl, normSha, normParsed)) continue
+              observePersistedClientWatermark(existing)
               const existingId = typeof existing.eventId === 'string' && existing.eventId.length > 0
                 ? existing.eventId
                 : ik.slice(OFFLINE_PROGRESS_ITEM_PREFIX.length)
-              const exitStrictlyAfterLegacy =
-                observedSlotEventIds.has(existingId) ||
-                (existing.originExitId != null && ancestorExitIds.has(existing.originExitId))
-              if (!exitStrictlyAfterLegacy && (existing.updatedAt || 0) >= (winner.record.item.updatedAt || 0)) {
-                discardGroupLocked()
-                return
+              const exactVersion = matchesExactBookVersion(existing, sourceId, bookUrl, normSha, normParsed)
+              if (exactVersion) {
+                const exitStrictlyAfterLegacy =
+                  observedSlotEventIds.has(existingId) ||
+                  (existing.originExitId != null && ancestorExitIds.has(existing.originExitId))
+                if (!exitStrictlyAfterLegacy && (existing.updatedAt || 0) >= (winner.record.item.updatedAt || 0)) {
+                  discardGroupLocked()
+                  return
+                }
               }
               strictlyOlderLegacyItemKeys.push(ik)
             } catch {
@@ -1347,7 +1480,7 @@ function readUnmigratedLegacyQueue(): OfflineProgressItem[] {
 
 function readOfflineProgressQueue(filterBook?: { sourceId: string; bookUrl: string }): OfflineProgressItem[] {
   const itemsById = new Map<string, OfflineProgressItem>()
-  const persistedSlotItems: OfflineProgressItem[] = []
+  const persistedSlotsByBook = new Map<string, OfflineProgressItem[]>()
   const legacyItemEntries: Array<{ key: string; item: OfflineProgressItem }> = []
   try {
     for (let i = 0; i < localStorage.length; i++) {
@@ -1361,6 +1494,7 @@ function readOfflineProgressQueue(filterBook?: { sourceId: string; bookUrl: stri
       try {
         const parsed = JSON.parse(raw) as OfflineProgressItem
         if (!parsed || typeof parsed.sourceId !== 'string' || typeof parsed.bookUrl !== 'string') continue
+        observePersistedClientWatermark(parsed)
         if (filterBook && (parsed.sourceId !== filterBook.sourceId || parsed.bookUrl !== filterBook.bookUrl)) continue
         const id = typeof parsed.eventId === 'string' && parsed.eventId.length > 0
           ? parsed.eventId
@@ -1368,7 +1502,13 @@ function readOfflineProgressQueue(filterBook?: { sourceId: string; bookUrl: stri
         if (isSlot) {
           const item: OfflineProgressItem = { ...parsed, eventId: id }
           itemsById.set(id, item)
-          persistedSlotItems.push(item)
+          const bKey = progressBookKey(item.sourceId, item.bookUrl)
+          let list = persistedSlotsByBook.get(bKey)
+          if (!list) {
+            list = []
+            persistedSlotsByBook.set(bKey, list)
+          }
+          list.push(item)
         } else {
           legacyItemEntries.push({ key, item: { ...parsed, eventId: id, legacyItemFormat: true } })
         }
@@ -1386,20 +1526,24 @@ function readOfflineProgressQueue(filterBook?: { sourceId: string; bookUrl: stri
       itemsById.set(memItem.eventId, memItem)
     }
   }
-  // 历史独立键仅当已由持久主槽位或已确认水位证明更早时才物理清理；未确认内存进度仅抑制提交而不提前删除磁盘兜底
+  // 按书 O(1) 索引比对同书持久主槽位与已确认水位，彻底消除跨书 O(N^2) 遍历
   for (const { key, item } of legacyItemEntries) {
-    const supersededByPersistedSlot = persistedSlotItems.some((active) => {
-      const activeSha = active.expectedLocalFileSha256?.trim().toLowerCase() || ''
-      const activeParsed = active.expectedLocalParsedVersion?.trim() || ''
-      const activeStamp = active.clientId && active.clientSeq
-        ? { clientId: active.clientId, clientSeq: active.clientSeq }
-        : undefined
-      const cutoff = makeCutoffFromStamp(activeStamp)
-      return cutoff ? shouldSupersedeExistingItem(item, active.sourceId, active.bookUrl, activeSha, activeParsed, cutoff) : false
-    })
+    const sameBookSlots = persistedSlotsByBook.get(progressBookKey(item.sourceId, item.bookUrl))
+    const supersededByPersistedSlot = sameBookSlots
+      ? sameBookSlots.some((active) => {
+          const activeSha = active.expectedLocalFileSha256?.trim().toLowerCase() || ''
+          const activeParsed = active.expectedLocalParsedVersion?.trim() || ''
+          const activeStamp = active.clientId && active.clientSeq
+            ? { clientId: active.clientId, clientSeq: active.clientSeq }
+            : undefined
+          const cutoff = makeCutoffFromStamp(activeStamp)
+          return cutoff ? shouldSupersedeExistingItem(item, active.sourceId, active.bookUrl, activeSha, activeParsed, cutoff) : false
+        })
+      : false
     if (supersededByPersistedSlot || isOfflineProgressSupersededByConfirmed(item)) {
       try {
         localStorage.removeItem(key)
+        if (item.eventId) markPendingRemovalCleaned(item.sourceId, item.bookUrl, item.eventId)
       } catch {
         // ignore
       }
@@ -1410,6 +1554,7 @@ function readOfflineProgressQueue(filterBook?: { sourceId: string; bookUrl: stri
     }
   }
   for (const legacy of readUnmigratedLegacyQueue()) {
+    observePersistedClientWatermark(legacy)
     if (filterBook && (legacy.sourceId !== filterBook.sourceId || legacy.bookUrl !== filterBook.bookUrl)) continue
     if (legacy.eventId && !itemsById.has(legacy.eventId)) {
       itemsById.set(legacy.eventId, legacy)
@@ -1421,7 +1566,8 @@ function readOfflineProgressQueue(filterBook?: { sourceId: string; bookUrl: stri
 type SupersedeCutoff = {
   maxSeqByClientId: Map<string, number>
   pruneLegacy: boolean
-  supersededEventIds?: Set<string>
+  supersededEventIds?: ReadonlySet<string>
+  extraSupersededEventIds?: ReadonlySet<string>
 }
 
 function shouldSupersedeExistingItem(
@@ -1439,10 +1585,10 @@ function shouldSupersedeExistingItem(
   const legacyLocalVersion = isLocalBookRef(existing) && (normSha !== '' || normParsed !== '') && (itemSha === '' || itemParsed === '')
   if (!sameVersion && !legacyLocalVersion) return false
   if (!cutoff) return true
-  if (existing.eventId && cutoff.supersededEventIds?.has(existing.eventId)) {
+  if (existing.eventId && (cutoff.supersededEventIds?.has(existing.eventId) || cutoff.extraSupersededEventIds?.has(existing.eventId))) {
     return true
   }
-  if (existing.originExitId && cutoff.supersededEventIds?.has(existing.originExitId)) {
+  if (existing.originExitId && (cutoff.supersededEventIds?.has(existing.originExitId) || cutoff.extraSupersededEventIds?.has(existing.originExitId))) {
     return true
   }
   const existingClientId = existing.clientId?.trim() || ''
@@ -1471,7 +1617,10 @@ function makeCutoffFromStamp(stamp?: ProgressClientStamp, supersededEventIds?: I
       }
     }
   }
-  const idSet = supersededEventIds ? new Set(supersededEventIds) : undefined
+  // 只读场景直接复用已有 Set 引用，避免在循环判断中反复复制前驱集合造成 O(N^2) 开销
+  const idSet = supersededEventIds
+    ? (supersededEventIds instanceof Set ? supersededEventIds : new Set(supersededEventIds))
+    : undefined
   return { maxSeqByClientId: map, pruneLegacy: true, supersededEventIds: idSet }
 }
 
@@ -1595,18 +1744,27 @@ export function isOfflineProgressPending(eventId?: string, hint?: OfflineProgres
 }
 
 export function isItemSupersededByInMemoryEntry(item: OfflineProgressItem): boolean {
-  for (const memEntry of inMemoryUnpersistedByBookVersion.values()) {
+  if (inMemoryUnpersistedByBookVersion.size === 0) return false
+  const itemSha = item.expectedLocalFileSha256?.trim().toLowerCase() || ''
+  const itemParsed = item.expectedLocalParsedVersion?.trim() || ''
+  const exactKey = progressSlotKey(item.sourceId, item.bookUrl, itemSha, itemParsed)
+  const checkEntry = (memEntry: InMemoryUnpersistedEntry): boolean => {
     const memItem = memEntry.item
-    if (memItem.sourceId !== item.sourceId || memItem.bookUrl !== item.bookUrl) continue
-    if (memItem.eventId && item.eventId && memItem.eventId === item.eventId) continue
+    if (memItem.sourceId !== item.sourceId || memItem.bookUrl !== item.bookUrl) return false
+    if (memItem.eventId && item.eventId && memItem.eventId === item.eventId) return false
     const memSha = memItem.expectedLocalFileSha256?.trim().toLowerCase() || ''
     const memParsed = memItem.expectedLocalParsedVersion?.trim() || ''
     const cutoff = makeCutoffFromStamp(
       memEntry.stamp ?? (memItem.clientId && memItem.clientSeq ? { clientId: memItem.clientId, clientSeq: memItem.clientSeq } : undefined),
       memEntry.supersededIds,
     )
-    if (cutoff && shouldSupersedeExistingItem(item, memItem.sourceId, memItem.bookUrl, memSha, memParsed, cutoff)) {
-      return true
+    return cutoff ? shouldSupersedeExistingItem(item, memItem.sourceId, memItem.bookUrl, memSha, memParsed, cutoff) : false
+  }
+  const exactMem = inMemoryUnpersistedByBookVersion.get(exactKey)
+  if (exactMem && checkEntry(exactMem)) return true
+  if (isLocalBookRef(item) && (itemSha === '' || itemParsed === '')) {
+    for (const memEntry of inMemoryUnpersistedByBookVersion.values()) {
+      if (checkEntry(memEntry)) return true
     }
   }
   return false
@@ -1625,6 +1783,7 @@ export function isOfflineProgressSupersededByConfirmed(item: OfflineProgressItem
       maxSeqByClientId: confirmed.maxSeqByClientId,
       pruneLegacy: confirmed.pruneLegacy,
       supersededEventIds: confirmed.supersededEventIds,
+      extraSupersededEventIds: confirmed.pendingRemovalIds,
     },
   )
 }
@@ -1683,6 +1842,7 @@ export async function enqueueOfflineProgressLocked(
       if (!raw) continue
       try {
         const item = JSON.parse(raw) as OfflineProgressItem
+        observePersistedClientWatermark(item)
         if (item?.eventId && item.eventId !== eventId && shouldSupersedeExistingItem(item, entry.sourceId, entry.bookUrl, normSha, normParsed)) {
           newPersistedSupersededIds.push(item.eventId)
           if (item.originExitId) newPersistedSupersededIds.push(item.originExitId)
@@ -1743,37 +1903,66 @@ export async function enqueueOfflineProgressLocked(
           // ignore corrupted exit record
         }
       }
-      // 存在孤立头指针链时，补扫同书由旧版（未更新头指针）写入且早于本次保存的未链接独立退出记录
-      if (options?.prevExitId) {
-        for (let i = 0; i < localStorage.length; i++) {
-          const key = localStorage.key(i)
-          if (!key || !key.startsWith(OFFLINE_PROGRESS_EXIT_PREFIX) || legacyKeySet.has(key)) continue
-          const raw = localStorage.getItem(key)
-          if (!raw) continue
-          try {
-            const parsed = JSON.parse(raw) as StoredExitProgress
-            if (
-              !parsed?.exitId ||
-              parsed.exitId === ownExitId ||
-              parsed.exitId === eventId ||
-              visited.has(parsed.exitId) ||
-              !parsed.item ||
-              !shouldSupersedeExistingItem(parsed.item, entry.sourceId, entry.bookUrl, normSha, normParsed)
-            ) {
-              continue
+      // 无论当前是否持有旧头指针还是处于空闲哨兵状态，异步登记阶段统一扫描同书未链接退出记录，
+      // 通过传递前驱图精确排除任何观测到本次 ownExitId/eventId 的较晚记录，确保跨标签页确认前完成前驱清理
+      const sameBookExitsById = new Map<string, StoredExitProgress>()
+      for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i)
+        if (!key || !key.startsWith(OFFLINE_PROGRESS_EXIT_PREFIX) || legacyKeySet.has(key)) continue
+        const raw = localStorage.getItem(key)
+        if (!raw) continue
+        try {
+          const parsed = JSON.parse(raw) as StoredExitProgress
+          if (
+            !parsed?.exitId ||
+            !parsed.item ||
+            !shouldSupersedeExistingItem(parsed.item, entry.sourceId, entry.bookUrl, normSha, normParsed)
+          ) {
+            continue
+          }
+          sameBookExitsById.set(parsed.exitId, parsed)
+        } catch {
+          // ignore corrupted exit record
+        }
+      }
+      if (sameBookExitsById.size > 0) {
+        const reachesCurrentMemo = new Map<string, boolean>()
+        const reachesCurrent = (targetId: string, stack: Set<string>): boolean => {
+          const cached = reachesCurrentMemo.get(targetId)
+          if (cached !== undefined) return cached
+          if (ownExitId != null && targetId === ownExitId) return true
+          if (stack.has(targetId)) return false
+          const rec = sameBookExitsById.get(targetId)
+          if (!rec) return false
+          if (rec.observedSlotEventId === eventId) {
+            reachesCurrentMemo.set(targetId, true)
+            return true
+          }
+          stack.add(targetId)
+          let found = false
+          if (rec.prevExitId && ((ownExitId != null && rec.prevExitId === ownExitId) || reachesCurrent(rec.prevExitId, stack))) {
+            found = true
+          }
+          if (!found && rec.observedExitIds) {
+            for (const pid of rec.observedExitIds) {
+              if (pid && ((ownExitId != null && pid === ownExitId) || reachesCurrent(pid, stack))) {
+                found = true
+                break
+              }
             }
-            const observesCurrent =
-              (ownExitId != null && (parsed.prevExitId === ownExitId || (parsed.observedExitIds?.includes(ownExitId) ?? false))) ||
-              parsed.observedSlotEventId === eventId
-            if (observesCurrent) continue
-            const isLegacyUnchained = !Object.prototype.hasOwnProperty.call(parsed, 'prevExitId')
-            if (isLegacyUnchained && (parsed.createdAt || 0) <= saveStartAt) {
-              visited.add(parsed.exitId)
-              newPersistedSupersededIds.push(parsed.exitId)
-              chainExitIdsToClean.push(parsed.exitId)
-            }
-          } catch {
-            // ignore corrupted exit record
+          }
+          stack.delete(targetId)
+          reachesCurrentMemo.set(targetId, found)
+          return found
+        }
+        for (const [candidateId, parsed] of sameBookExitsById.entries()) {
+          if (candidateId === ownExitId || candidateId === eventId || visited.has(candidateId)) continue
+          if (parsed.originTabId === currentTabId && !parsed.registrationSettled) continue
+          if (reachesCurrent(candidateId, new Set<string>())) continue
+          if ((parsed.createdAt || 0) <= saveStartAt) {
+            visited.add(candidateId)
+            newPersistedSupersededIds.push(candidateId)
+            chainExitIdsToClean.push(candidateId)
           }
         }
       }
@@ -2048,7 +2237,9 @@ async function pruneOfflineProgressBeforeLocked(
   if (ownEventId) matchIds.add(ownEventId)
   if (ownExitId) matchIds.add(ownExitId)
   const cutoff = makeCutoffFromStamp(stamp, matchIds)!
-  let removalFailed = false
+  const failedIds = new Set<string>()
+  const cleanedIds = new Set<string>()
+  let storageCleanFailed = false
 
   const bookSlotKeys = deterministicBookSlotKeys(sourceId, bookUrl, normSha, normParsed)
   for (const k of bookSlotKeys) {
@@ -2062,18 +2253,31 @@ async function pruneOfflineProgressBeforeLocked(
     for (const exitIdToClean of matchIds) {
       try {
         localStorage.removeItem(progressExitEventKey(exitIdToClean))
+        cleanedIds.add(exitIdToClean)
       } catch {
-        removalFailed = true
+        storageCleanFailed = true
+        failedIds.add(exitIdToClean)
       }
     }
     // 兼容旧按书退出键：仅清理登记时已观察到（命中 matchIds）的旧退出记录，绝不误删旧版标签页并发写入的新退出记录
     for (const lk of deterministicLegacyExitKeys(sourceId, bookUrl, normSha, normParsed)) {
-      const raw = localStorage.getItem(lk)
+      let raw: string | null = null
+      try {
+        raw = localStorage.getItem(lk)
+      } catch {
+        storageCleanFailed = true
+        continue
+      }
       if (!raw) continue
       try {
         const parsed = JSON.parse(raw) as StoredExitProgress
         if (parsed?.exitId && matchIds.has(parsed.exitId)) {
-          if (!removeExitKeyIfIdMatchesLocked(lk, parsed.exitId)) removalFailed = true
+          if (removeExitKeyIfIdMatchesLocked(lk, parsed.exitId)) {
+            cleanedIds.add(parsed.exitId)
+          } else {
+            storageCleanFailed = true
+            failedIds.add(parsed.exitId)
+          }
         }
       } catch {
         // ignore
@@ -2084,22 +2288,31 @@ async function pruneOfflineProgressBeforeLocked(
       try {
         localStorage.removeItem(`${OFFLINE_PROGRESS_ITEM_PREFIX}${ownEventId}`)
       } catch {
-        removalFailed = true
+        storageCleanFailed = true
+        failedIds.add(ownEventId)
       }
     }
     if (cleanLegacyItemKeysForBookLocked(sourceId, bookUrl, normSha, normParsed, cutoff)) {
-      removalFailed = true
+      storageCleanFailed = true
     }
     for (const k of bookSlotKeys) {
-      const raw = localStorage.getItem(k)
+      let raw: string | null = null
+      try {
+        raw = localStorage.getItem(k)
+      } catch {
+        storageCleanFailed = true
+        continue
+      }
       if (!raw) continue
       try {
         const item = JSON.parse(raw) as OfflineProgressItem
         if (item && shouldSupersedeExistingItem(item, sourceId, bookUrl, normSha, normParsed, cutoff)) {
           try {
             localStorage.removeItem(k)
+            if (item.eventId) cleanedIds.add(item.eventId)
           } catch {
-            removalFailed = true
+            storageCleanFailed = true
+            if (item.eventId) failedIds.add(item.eventId)
           }
         }
       } catch {
@@ -2110,16 +2323,22 @@ async function pruneOfflineProgressBeforeLocked(
       shouldSupersedeExistingItem(item, sourceId, bookUrl, normSha, normParsed, cutoff),
     )
   } catch {
-    removalFailed = true
+    storageCleanFailed = true
+  }
+
+  // 若清理阶段发生权限/存储中断，将所有尚未确认清除的前驱保留在无截断的 pendingRemovalIds 中，直至存储恢复并实际删除后再回收
+  if (storageCleanFailed) {
+    for (const id of matchIds) {
+      if (!cleanedIds.has(id)) failedIds.add(id)
+    }
   }
 
   const prev = lastConfirmedProgressByBook.get(bookKey)
   if (!prev || prev.sha !== normSha || prev.parsed !== normParsed) {
     const trackedIds = new Set<string>()
-    for (const id of predecessorIds) addBoundedSupersededId(trackedIds, id)
-    if (removalFailed) {
-      if (ownEventId) addBoundedSupersededId(trackedIds, ownEventId)
-      if (ownExitId) addBoundedSupersededId(trackedIds, ownExitId)
+    const pendingRemovalIds = new Set<string>(failedIds)
+    for (const id of predecessorIds) {
+      if (!pendingRemovalIds.has(id)) addBoundedSupersededId(trackedIds, id)
     }
     lastConfirmedProgressByBook.set(bookKey, {
       sha: normSha,
@@ -2127,6 +2346,7 @@ async function pruneOfflineProgressBeforeLocked(
       pruneLegacy: true,
       maxSeqByClientId: new Map(cutoff.maxSeqByClientId),
       supersededEventIds: trackedIds,
+      pendingRemovalIds,
       confirmedStartAt,
       confirmedExitId: ownExitId ?? null,
       confirmedEventId: ownEventId ?? null,
@@ -2142,10 +2362,10 @@ async function pruneOfflineProgressBeforeLocked(
       const existing = prev.maxSeqByClientId.get(cid) ?? 0
       if (seq > existing) prev.maxSeqByClientId.set(cid, seq)
     }
-    for (const id of predecessorIds) addBoundedSupersededId(prev.supersededEventIds, id)
-    if (removalFailed) {
-      if (ownEventId) addBoundedSupersededId(prev.supersededEventIds, ownEventId)
-      if (ownExitId) addBoundedSupersededId(prev.supersededEventIds, ownExitId)
+    for (const id of cleanedIds) prev.pendingRemovalIds.delete(id)
+    for (const id of failedIds) prev.pendingRemovalIds.add(id)
+    for (const id of predecessorIds) {
+      if (!prev.pendingRemovalIds.has(id)) addBoundedSupersededId(prev.supersededEventIds, id)
     }
   }
 }
@@ -2240,6 +2460,7 @@ export function confirmOfflineProgressSubmitted(item: OfflineProgressItem): Prom
           pruneLegacy: false,
           maxSeqByClientId: new Map([[item.clientId, item.clientSeq]]),
           supersededEventIds: new Set<string>(),
+          pendingRemovalIds: new Set<string>(),
           confirmedStartAt: item.updatedAt || 0,
           confirmedExitId: item.originExitId ?? null,
           confirmedEventId: item.eventId ?? null,
@@ -2277,6 +2498,7 @@ export function removeOfflineProgress(
             // ignore
           }
         }
+        markPendingRemovalCleaned(sourceId, bookUrl, eventId)
       } catch {
         // ignore
       }
@@ -2347,6 +2569,7 @@ export function getPendingLocalProgressForBook(
     const slotRaw = localStorage.getItem(slotKey)
     if (slotRaw) {
       const parsed = JSON.parse(slotRaw) as OfflineProgressItem
+      observePersistedClientWatermark(parsed)
       if (parsed && matchesExactVersion(parsed) && !isOfflineProgressSupersededInMemory(parsed)) {
         slotCandidate = parsed
       }
@@ -2370,6 +2593,7 @@ export function getPendingLocalProgressForBook(
         if (!raw) continue
         try {
           const parsed = JSON.parse(raw) as OfflineProgressItem
+          observePersistedClientWatermark(parsed)
           const id = typeof parsed?.eventId === 'string' && parsed.eventId.length > 0
             ? parsed.eventId
             : key.slice(OFFLINE_PROGRESS_ITEM_PREFIX.length)
@@ -2384,6 +2608,7 @@ export function getPendingLocalProgressForBook(
     }
     if (localStorage.getItem(OFFLINE_PROGRESS_QUEUE_KEY) !== null) {
       for (const legacy of readUnmigratedLegacyQueue()) {
+        observePersistedClientWatermark(legacy)
         if (matchesExactVersion(legacy) && !isOfflineProgressSupersededInMemory(legacy)) {
           legacyCandidates.push(legacy)
         }
@@ -2395,9 +2620,13 @@ export function getPendingLocalProgressForBook(
 
   const candidates: OfflineProgressItem[] = []
   if (exitEntries.length > 0) {
+    const legacyKeySet = new Set(deterministicLegacyExitKeys(sourceId, bookUrl, normSha, normParsed))
     const { winner, ancestorExitIds, observedSlotEventIds } = selectCausalExitWinner(exitEntries)
     const exitStrictlyAfter = (existing: OfflineProgressItem | null): boolean =>
       existing !== null && (
+        (legacyKeySet.has(winner.key) &&
+          existing.originExitId != null &&
+          (existing.updatedAt || 0) === (winner.record.item.updatedAt || 0)) ||
         (existing.eventId != null && observedSlotEventIds.has(existing.eventId)) ||
         (existing.originExitId != null && ancestorExitIds.has(existing.originExitId))
       )
