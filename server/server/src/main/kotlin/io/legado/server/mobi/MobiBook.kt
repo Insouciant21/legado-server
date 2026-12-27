@@ -296,13 +296,21 @@ abstract class MobiBook(
             array.add(it)
         }
 
-        fun getChildren(item: NCX): NCX {
-            if (item.firstChild == null) return item
-            item.children = parentItemMap[item.index]?.map(::getChildren)
+        val visited = hashSetOf<Int>()
+        fun getChildren(item: NCX, depth: Int): NCX {
+            if (depth >= MAX_TOC_DEPTH || !visited.add(item.index)) return item
+            if (item.firstChild != null) {
+                val kids = parentItemMap[item.index]
+                    ?.filter { it.index !in visited }
+                    ?.map { getChildren(it, depth + 1) }
+                item.children = kids?.takeIf { it.isNotEmpty() }
+            }
             return item
         }
 
-        return items.filter { it.headingLevel == 0 }.map(::getChildren)
+        return items.filter { it.headingLevel == 0 }.mapNotNull { root ->
+            if (root.index in visited) null else getChildren(root, 0)
+        }
     }
 
     fun getCover(): ByteArray? {
@@ -527,6 +535,7 @@ abstract class MobiBook(
     companion object {
         const val MAX_MOBI_TOTAL_TEXT_BYTES: Long = 64L * 1024 * 1024
         const val MAX_MOBI_SECTION_BYTES: Int = MAX_MOBI_TOTAL_TEXT_BYTES.toInt()
+        const val MAX_TOC_DEPTH: Int = 32
         private val emptyByteArrayInputStream = ByteArrayInputStream(ByteArray(0))
     }
 

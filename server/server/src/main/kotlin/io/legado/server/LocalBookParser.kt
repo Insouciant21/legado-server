@@ -186,6 +186,7 @@ object LocalBookParser {
             val indexByPath = LinkedHashMap<String, ZipEntry>()
             val indexByLower = LinkedHashMap<String, ZipEntry>()
             var entryCount = 0
+            var totalDeclaredExpanded = 0L
             val enumeration = zip.entries()
             while (enumeration.hasMoreElements()) {
                 val entry = enumeration.nextElement()
@@ -194,6 +195,16 @@ object LocalBookParser {
                     "EPUB 条目数量超出安全限制（${LocalBookFormats.MAX_ZIP_ENTRIES}）"
                 }
                 if (!entry.isDirectory) {
+                    val declaredSize = entry.size
+                    if (declaredSize > 0L) {
+                        require(declaredSize <= LocalBookFormats.MAX_ZIP_SINGLE_ENTRY_BYTES) {
+                            "EPUB 单文件体积超出安全限制（${LocalBookFormats.MAX_ZIP_SINGLE_ENTRY_BYTES / 1024 / 1024} MiB）"
+                        }
+                        totalDeclaredExpanded += declaredSize
+                        require(totalDeclaredExpanded <= LocalBookFormats.MAX_ZIP_EXPANDED_BYTES) {
+                            "EPUB 解压体积超出安全限制（${LocalBookFormats.MAX_ZIP_EXPANDED_BYTES / 1024 / 1024} MiB）"
+                        }
+                    }
                     val norm = normalizeZipPath(entry.name)
                     indexByPath[norm] = entry
                     indexByLower.putIfAbsent(norm.lowercase(), entry)

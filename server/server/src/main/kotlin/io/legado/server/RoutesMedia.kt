@@ -70,6 +70,7 @@ internal fun Route.registerMediaRoutes(ctx: ApiRouteContext) {
     val audioFetcher = ctx.audioFetcher
     val audioPrefetch = ctx.audioPrefetch
     val illustrationCache = ctx.illustrationCache
+    val localBookImporter = ctx.localBookImport
 
         post("/books/details") {
             if (auth.requireSession(call, true) == null) return@post
@@ -92,13 +93,57 @@ internal fun Route.registerMediaRoutes(ctx: ApiRouteContext) {
         post("/books/chapters") {
             if (auth.requireSession(call, true) == null) return@post
             val request = call.receive<BookRequest>()
-            if (request.sourceId == LocalBookParser.LOC_BOOK_SOURCE_ID && !request.expectedLocalFileSha256.isNullOrBlank()) {
-                val shelf = database.getBookshelf(request.sourceId, request.bookUrl)
-                val currentSha = shelf?.localFileSha256?.trim()?.lowercase()
-                if (currentSha == null || currentSha != request.expectedLocalFileSha256.trim().lowercase()) {
-                    call.respond(HttpStatusCode.Conflict, ApiError("local_file_version_mismatch", "本地书籍已更新，请刷新书架后重新打开"))
+            if (request.sourceId == LocalBookParser.LOC_BOOK_SOURCE_ID) {
+                val expectedSha = request.expectedLocalFileSha256?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+                val expectedParsed = request.expectedLocalParsedVersion?.trim()?.takeIf { it.isNotEmpty() }
+                val requestTocUrlHint = request.tocUrl?.takeIf { it.isNotBlank() && it != request.bookUrl }
+                var errorResponse: Pair<HttpStatusCode, ApiError>? = null
+                var chaptersResponse: List<Chapter>? = null
+                localBookImporter.withLocalReadLock {
+                    val shelf = database.getBookshelf(request.sourceId, request.bookUrl)
+                    if (expectedSha != null) {
+                        val currentSha = shelf?.localFileSha256?.trim()?.lowercase()
+                        if (currentSha == null || currentSha != expectedSha) {
+                            errorResponse = HttpStatusCode.Conflict to ApiError(
+                                "local_file_version_mismatch",
+                                "本地书籍已更新，请刷新书架后重新打开",
+                            )
+                            return@withLocalReadLock
+                        }
+                    }
+                    if (expectedParsed != null) {
+                        val currentParsed = shelf?.localParsedVersion?.trim()
+                        if (currentParsed == null || currentParsed != expectedParsed) {
+                            errorResponse = HttpStatusCode.Conflict to ApiError(
+                                "local_file_version_mismatch",
+                                "本地书籍目录已重新解析，请刷新书架后重新打开",
+                            )
+                            return@withLocalReadLock
+                        }
+                    }
+                    val cachedToc = if (requestTocUrlHint != null) {
+                        database.getTocCache(request.sourceId, requestTocUrlHint)
+                    } else {
+                        database.getTocCache(request.sourceId, request.bookUrl)
+                            ?: database.getTocCache(request.sourceId, request.bookUrl.removeSuffix("/toc") + "/toc")
+                    }
+                    if (cachedToc != null && cachedToc.isNotEmpty()) {
+                        chaptersResponse = cachedToc
+                        return@withLocalReadLock
+                    }
+                    val fallbackFromContent = database.getCachedChaptersFallback(request.sourceId, request.bookUrl)
+                    if (fallbackFromContent.isNotEmpty()) {
+                        chaptersResponse = fallbackFromContent
+                    } else {
+                        errorResponse = HttpStatusCode.NotFound to ApiError("not_found", "本地书籍目录不存在")
+                    }
+                }
+                errorResponse?.let { (status, err) ->
+                    call.respond(status, err)
                     return@post
                 }
+                call.respond(chaptersResponse!!)
+                return@post
             }
             val requestTocUrlHint = request.tocUrl?.takeIf { it.isNotBlank() && it != request.bookUrl }
             val cachedToc = if (requestTocUrlHint != null) {
@@ -112,14 +157,6 @@ internal fun Route.registerMediaRoutes(ctx: ApiRouteContext) {
                 return@post
             }
             val fallbackFromContent = database.getCachedChaptersFallback(request.sourceId, request.bookUrl)
-            if (request.sourceId == LocalBookParser.LOC_BOOK_SOURCE_ID) {
-                if (fallbackFromContent.isNotEmpty()) {
-                    call.respond(fallbackFromContent)
-                } else {
-                    call.respond(HttpStatusCode.NotFound, ApiError("not_found", "本地书籍目录不存在"))
-                }
-                return@post
-            }
             val source = database.getSource(request.sourceId) ?: run {
                 call.respond(HttpStatusCode.NotFound, ApiError("not_found", "书源不存在"))
                 return@post
@@ -161,31 +198,62 @@ internal fun Route.registerMediaRoutes(ctx: ApiRouteContext) {
             val bookUrl = request.bookUrl ?: if (request.chapterUrl.startsWith("local://")) {
                 request.chapterUrl.substringBeforeLast('/')
             } else null
+
+            if (request.sourceId == LocalBookParser.LOC_BOOK_SOURCE_ID) {
+                val expectedSha = request.expectedLocalFileSha256?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+                val expectedParsed = request.expectedLocalParsedVersion?.trim()?.takeIf { it.isNotEmpty() }
+                var errorResponse: Pair<HttpStatusCode, ApiError>? = null
+                var localCached: ChapterContent? = null
+                var localBookName: String? = request.bookName
+                localBookImporter.withLocalReadLock {
+                    if (bookUrl != null) {
+                        val shelf = database.getBookshelf(request.sourceId, bookUrl)
+                        if (expectedSha != null) {
+                            val currentSha = shelf?.localFileSha256?.trim()?.lowercase()
+                            if (currentSha == null || currentSha != expectedSha) {
+                                errorResponse = HttpStatusCode.Conflict to ApiError(
+                                    "local_file_version_mismatch",
+                                    "本地书籍已更新，请刷新页面后重新阅读",
+                                )
+                                return@withLocalReadLock
+                            }
+                        }
+                        if (expectedParsed != null) {
+                            val currentParsed = shelf?.localParsedVersion?.trim()
+                            if (currentParsed == null || currentParsed != expectedParsed) {
+                                errorResponse = HttpStatusCode.Conflict to ApiError(
+                                    "local_file_version_mismatch",
+                                    "本地书籍正文已重新解析，请刷新页面后重新阅读",
+                                )
+                                return@withLocalReadLock
+                            }
+                        }
+                        if (localBookName == null) {
+                            localBookName = shelf?.name ?: database.cacheBookName(request.sourceId, bookUrl)
+                        }
+                        localCached = database.cachedContent(request.sourceId, bookUrl, request.chapterUrl)
+                    }
+                    if (localCached == null) {
+                        errorResponse = HttpStatusCode.NotFound to ApiError("not_found", "本地章节内容不存在")
+                    }
+                }
+                errorResponse?.let { (status, err) ->
+                    call.respond(status, err)
+                    return@post
+                }
+                val contentRecord = localCached!!
+                val rules = database.getEnabledReplaceRulesForScope(localBookName, "local://")
+                val jsSandbox = JsSandbox(runner)
+                val cleaned = ContentProcessor.processContent(contentRecord.content, rules, jsSandbox = jsSandbox, bookName = localBookName, chapterTitle = contentRecord.title)
+                val cleanedTitle = contentRecord.title?.let { ContentProcessor.processTitle(it, rules, jsSandbox = jsSandbox, bookName = localBookName) }
+                call.respond(ChapterContent(title = cleanedTitle ?: contentRecord.title, content = cleaned))
+                return@post
+            }
+
             val bookName = request.bookName ?: bookUrl?.let { url ->
                 database.cacheBookName(request.sourceId, url)
             }
             val cached = bookUrl?.let { database.cachedContent(request.sourceId, it, request.chapterUrl) }
-
-            if (request.sourceId == LocalBookParser.LOC_BOOK_SOURCE_ID) {
-                if (!request.expectedLocalFileSha256.isNullOrBlank() && bookUrl != null) {
-                    val shelf = database.getBookshelf(request.sourceId, bookUrl)
-                    val currentSha = shelf?.localFileSha256?.trim()?.lowercase()
-                    if (currentSha == null || currentSha != request.expectedLocalFileSha256.trim().lowercase()) {
-                        call.respond(HttpStatusCode.Conflict, ApiError("local_file_version_mismatch", "本地书籍已更新，请刷新页面后重新阅读"))
-                        return@post
-                    }
-                }
-                if (cached != null) {
-                    val rules = database.getEnabledReplaceRulesForScope(bookName, "local://")
-                    val jsSandbox = JsSandbox(runner)
-                    val cleaned = ContentProcessor.processContent(cached.content, rules, jsSandbox = jsSandbox, bookName = bookName, chapterTitle = cached.title)
-                    val cleanedTitle = cached.title?.let { ContentProcessor.processTitle(it, rules, jsSandbox = jsSandbox, bookName = bookName) }
-                    call.respond(ChapterContent(title = cleanedTitle ?: cached.title, content = cleaned))
-                } else {
-                    call.respond(HttpStatusCode.NotFound, ApiError("not_found", "本地章节内容不存在"))
-                }
-                return@post
-            }
 
             val source = database.getSource(request.sourceId) ?: run {
                 call.respond(HttpStatusCode.NotFound, ApiError("not_found", "书源不存在"))

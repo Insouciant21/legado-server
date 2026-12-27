@@ -386,6 +386,7 @@ data class SourceLoginStateRecord(
     val bookKind: String? = null,
     val variables: Map<String, String> = emptyMap(),
     val expectedLocalFileSha256: String? = null,
+    val expectedLocalParsedVersion: String? = null,
 )
 @Serializable data class BookDetails(
     val sourceId: String,
@@ -440,6 +441,7 @@ data class SourceLoginStateRecord(
     val bookKind: String? = null,
     val variables: Map<String, String> = emptyMap(),
     val expectedLocalFileSha256: String? = null,
+    val expectedLocalParsedVersion: String? = null,
 )
 @Serializable data class ChapterContent(
     val title: String? = null,
@@ -616,6 +618,8 @@ data class SourceLoginStateRecord(
     val positionMs: Long? = null,
     /** 可选：本地书写入进度时声明当前阅读的原文件 SHA-256，防止旧标签页或离线重试覆盖新替换版本进度。 */
     val expectedLocalFileSha256: String? = null,
+    /** 可选：本地书写入进度时声明当前阅读的解析版本，防止同 SHA 重解析后旧标签页覆盖重映射进度。 */
+    val expectedLocalParsedVersion: String? = null,
     /**
      * 书籍类别（`novel` / `audio` / `comic` / `local` 等）。
      * 区分 WebDAV 进度镜像文件：小说无后缀，有声带 `_audio`，漫画带 `_comic`，互不覆盖。
@@ -716,6 +720,8 @@ enum class SourceStateKind {
     val bookKind: String? = null,
     /** 可选：本地书声明当前客户端持有的原件 SHA-256，防止合并旧目录进度到新替换版本。 */
     val expectedLocalFileSha256: String? = null,
+    /** 可选：本地书声明当前客户端持有的解析版本，防止同 SHA 重解析后合并旧目录进度。 */
+    val expectedLocalParsedVersion: String? = null,
 )
 @Serializable data class ProgressMergeResponse(
     /** `file` = 采用了进度文件；`database` = 采用数据库（文件不存在/更旧）。 */
@@ -900,6 +906,8 @@ data class BookCacheReadiness(
     val localDeliveryMode: String? = null,
     /** 本地固定版式文档（PDF / CBZ / CBR）的结构化总页数。 */
     val localPageCount: Int? = null,
+    /** 本地书解析版本号（每次导入、替换、重解析或重新净化时更新），用于隔离同 SHA 解析变化。 */
+    val localParsedVersion: String? = null,
 )
 
 @Serializable data class ShelfReadingGroups(

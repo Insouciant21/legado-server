@@ -179,6 +179,7 @@ fun Database.importLocalBook(
             }
         } else null
 
+        val parsedVersion = "pv_" + java.util.UUID.randomUUID().toString().replace("-", "").take(16)
         val conflictUpdate = if (preserveUserMetadata) {
             // 显式/重复替换时严格保留用户已设置的书名、作者与自定义封面，仅在原书缺少封面时才填入新封面
             """
@@ -190,7 +191,8 @@ fun Database.importLocalBook(
                 local_file_ext = coalesce(excluded.local_file_ext, book_shelf.local_file_ext),
                 local_file_size = coalesce(excluded.local_file_size, book_shelf.local_file_size),
                 local_delivery_mode = coalesce(excluded.local_delivery_mode, book_shelf.local_delivery_mode),
-                local_page_count = excluded.local_page_count
+                local_page_count = excluded.local_page_count,
+                local_parsed_version = excluded.local_parsed_version
             """.trimIndent()
         } else {
             """
@@ -203,16 +205,18 @@ fun Database.importLocalBook(
                 local_file_ext = coalesce(excluded.local_file_ext, book_shelf.local_file_ext),
                 local_file_size = coalesce(excluded.local_file_size, book_shelf.local_file_size),
                 local_delivery_mode = coalesce(excluded.local_delivery_mode, book_shelf.local_delivery_mode),
-                local_page_count = excluded.local_page_count
+                local_page_count = excluded.local_page_count,
+                local_parsed_version = excluded.local_parsed_version
             """.trimIndent()
         }
         db.prepareStatement("""
             insert into book_shelf(
                 source_id, book_url, name, author, toc_url, cover_url, cover_key,
                 last_read_at, completed, alternate_sources, book_kind, catalog_chapters,
-                local_file_sha256, local_file_ext, local_file_size, local_delivery_mode, local_page_count
+                local_file_sha256, local_file_ext, local_file_size, local_delivery_mode,
+                local_page_count, local_parsed_version
             )
-            values(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            values(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             on conflict(source_id, book_url) do update set
                 $conflictUpdate
         """.trimIndent()).use { stmt ->
@@ -233,6 +237,7 @@ fun Database.importLocalBook(
             if (fileSize != null) stmt.setLong(15, fileSize) else stmt.setNull(15, java.sql.Types.INTEGER)
             stmt.setString(16, resolvedMode)
             if (parsed.pageCount != null && parsed.pageCount > 0) stmt.setInt(17, parsed.pageCount) else stmt.setNull(17, java.sql.Types.INTEGER)
+            stmt.setString(18, parsedVersion)
             stmt.executeUpdate()
         }
 
@@ -470,6 +475,7 @@ fun Database.replaceLocalBookCache(
             val normExt = LocalBookFormats.normalizeExtension(fileExt ?: existing.localFileExt)
             val resolvedMode = existing.localDeliveryMode?.takeIf { it.isNotBlank() }
                 ?: LocalBookFormats.defaultDeliveryMode(normExt)
+            val newParsedVersion = "pv_" + java.util.UUID.randomUUID().toString().replace("-", "").take(16)
             db.prepareStatement("""
                 update book_shelf
                 set catalog_chapters = ?,
@@ -477,7 +483,8 @@ fun Database.replaceLocalBookCache(
                     local_file_ext = coalesce(?, local_file_ext),
                     local_file_size = coalesce(?, local_file_size),
                     local_delivery_mode = coalesce(local_delivery_mode, ?),
-                    local_page_count = ?
+                    local_page_count = ?,
+                    local_parsed_version = ?
                 where source_id = ? and book_url = ?
             """.trimIndent()).use { stmt ->
                 stmt.setInt(1, count)
@@ -486,8 +493,9 @@ fun Database.replaceLocalBookCache(
                 if (fileSize != null) stmt.setLong(4, fileSize) else stmt.setNull(4, java.sql.Types.INTEGER)
                 stmt.setString(5, resolvedMode)
                 if (parsed.pageCount != null && parsed.pageCount > 0) stmt.setInt(6, parsed.pageCount) else stmt.setNull(6, java.sql.Types.INTEGER)
-                stmt.setString(7, sourceId)
-                stmt.setString(8, bookUrl)
+                stmt.setString(7, newParsedVersion)
+                stmt.setString(8, sourceId)
+                stmt.setString(9, bookUrl)
                 stmt.executeUpdate()
             }
             db.commit()
@@ -833,18 +841,18 @@ fun Database.cacheBookContent(
     }
 }
 fun Database.recleanBookCache(sourceId: String, bookUrl: String, jsSandbox: JsSandbox? = null): BookRecleanResponse {
-    val shelfItem = listBookshelf().firstOrNull { it.sourceId == sourceId && it.bookUrl == bookUrl }
-    val bookName = shelfItem?.name
-    val sourceRecord = if (sourceId != LocalBookParser.LOC_BOOK_SOURCE_ID) getSource(sourceId) else null
-    val parsedSource = sourceRecord?.let { runCatching { SourceCodec.parse(it.json) }.getOrNull() }
-    val sourceUrl = if (sourceId == LocalBookParser.LOC_BOOK_SOURCE_ID) "local://" else parsedSource?.url ?: sourceId
-    val sourceName = parsedSource?.name
-
-    val rules = getEnabledReplaceRulesForScope(bookName, sourceUrl, sourceName)
-
+    val isLocal = BookKind.isLocalRef(sourceId, bookUrl)
     data class ChapterRaw(val chapterUrl: String, val rawTitle: String?, val rawContent: String)
-    val cachedList = connect { db ->
-        db.prepareStatement("select chapter_url, coalesce(raw_title, title), coalesce(raw_content, content) from book_content_cache where source_id = ? and book_url = ?").use { stmt ->
+    data class RecleanSnapshot(
+        val bookName: String?,
+        val localSha: String?,
+        val localParsedVersion: String?,
+        val chapters: List<ChapterRaw>,
+    )
+
+    val snapshot = connect { db ->
+        val shelfItem = getBookshelf(db, sourceId, bookUrl)
+        val chapters = db.prepareStatement("select chapter_url, coalesce(raw_title, title), coalesce(raw_content, content) from book_content_cache where source_id = ? and book_url = ?").use { stmt ->
             stmt.setString(1, sourceId)
             stmt.setString(2, bookUrl)
             stmt.executeQuery().use { rs ->
@@ -855,45 +863,96 @@ fun Database.recleanBookCache(sourceId: String, bookUrl: String, jsSandbox: JsSa
                 list
             }
         }
+        RecleanSnapshot(
+            bookName = shelfItem?.name,
+            localSha = shelfItem?.localFileSha256?.trim()?.lowercase(),
+            localParsedVersion = shelfItem?.localParsedVersion,
+            chapters = chapters,
+        )
     }
 
-    if (cachedList.isEmpty()) {
+    if (snapshot.chapters.isEmpty()) {
         return BookRecleanResponse(sourceId, bookUrl, 0, 0)
     }
 
-    val total = cachedList.size
-    var recleaned = 0
-    write { db ->
-        db.prepareStatement("""
-            update book_content_cache
-            set title = ?, content = ?, raw_title = ?, raw_content = ?
-            where source_id = ? and book_url = ? and chapter_url = ?
-        """.trimIndent()).use { stmt ->
-            for (item in cachedList) {
-                val rawTitle = item.rawTitle
-                val rawContent = item.rawContent
-                val cleanedContent = if (rules.isNotEmpty()) {
-                    ContentProcessor.processContent(rawContent, rules, jsSandbox, bookName, rawTitle)
-                } else rawContent
-                val cleanedTitle = if (rules.isNotEmpty() && rawTitle != null) {
-                    ContentProcessor.processTitle(rawTitle, rules, jsSandbox, bookName)
-                } else rawTitle
+    val bookName = snapshot.bookName
+    val sourceRecord = if (sourceId != LocalBookParser.LOC_BOOK_SOURCE_ID) getSource(sourceId) else null
+    val parsedSource = sourceRecord?.let { runCatching { SourceCodec.parse(it.json) }.getOrNull() }
+    val sourceUrl = if (sourceId == LocalBookParser.LOC_BOOK_SOURCE_ID) "local://" else parsedSource?.url ?: sourceId
+    val sourceName = parsedSource?.name
+    val rules = getEnabledReplaceRulesForScope(bookName, sourceUrl, sourceName)
 
-                stmt.setString(1, cleanedTitle)
-                stmt.setString(2, cleanedContent)
-                stmt.setString(3, rawTitle)
-                stmt.setString(4, rawContent)
-                stmt.setString(5, sourceId)
-                stmt.setString(6, bookUrl)
-                stmt.setString(7, item.chapterUrl)
-                stmt.addBatch()
-                recleaned++
+    val prepared = snapshot.chapters.map { item ->
+        val rawTitle = item.rawTitle
+        val rawContent = item.rawContent
+        val cleanedContent = if (rules.isNotEmpty()) {
+            ContentProcessor.processContent(rawContent, rules, jsSandbox, bookName, rawTitle)
+        } else rawContent
+        val cleanedTitle = if (rules.isNotEmpty() && rawTitle != null) {
+            ContentProcessor.processTitle(rawTitle, rules, jsSandbox, bookName)
+        } else rawTitle
+        Triple(item.chapterUrl, cleanedTitle to rawTitle, cleanedContent to rawContent)
+    }
+
+    val total = prepared.size
+    val recleaned = write { db ->
+        db.autoCommit = false
+        try {
+            if (isLocal) {
+                val currentShelf = getBookshelf(db, sourceId, bookUrl)
+                val currentSha = currentShelf?.localFileSha256?.trim()?.lowercase()
+                if (currentShelf == null ||
+                    currentSha != snapshot.localSha ||
+                    currentShelf.localParsedVersion != snapshot.localParsedVersion
+                ) {
+                    // 并发替换或重解析已发生，放弃本次旧正文写回，防止旧版正文覆盖新书
+                    db.rollback()
+                    return@write 0
+                }
             }
-            stmt.executeBatch()
+            var count = 0
+            db.prepareStatement("""
+                update book_content_cache
+                set title = ?, content = ?, raw_title = ?, raw_content = ?
+                where source_id = ? and book_url = ? and chapter_url = ?
+            """.trimIndent()).use { stmt ->
+                for ((chapterUrl, titles, contents) in prepared) {
+                    stmt.setString(1, titles.first)
+                    stmt.setString(2, contents.first)
+                    stmt.setString(3, titles.second)
+                    stmt.setString(4, contents.second)
+                    stmt.setString(5, sourceId)
+                    stmt.setString(6, bookUrl)
+                    stmt.setString(7, chapterUrl)
+                    stmt.addBatch()
+                    count++
+                }
+                stmt.executeBatch()
+            }
+            if (isLocal && count > 0) {
+                val bumped = "pv_" + java.util.UUID.randomUUID().toString().replace("-", "").take(16)
+                db.prepareStatement("update book_shelf set local_parsed_version = ? where source_id = ? and book_url = ?").use { stmt ->
+                    stmt.setString(1, bumped)
+                    stmt.setString(2, sourceId)
+                    stmt.setString(3, bookUrl)
+                    stmt.executeUpdate()
+                }
+            }
+            db.commit()
+            if (isLocal && count > 0) {
+                recordKindleChange(KindleChangeSignal.PLAN_CHANGED)
+                recordKindleChange(KindleChangeSignal.CACHE_STATE)
+            }
+            count
+        } catch (e: Throwable) {
+            db.rollback()
+            throw e
+        } finally {
+            db.autoCommit = true
         }
     }
 
-    return BookRecleanResponse(sourceId, bookUrl, recleaned, total)
+    return BookRecleanResponse(sourceId, bookUrl, recleaned, if (recleaned == 0) 0 else total)
 }
 fun Database.beginBookCache(
     sourceId: String,

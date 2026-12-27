@@ -51,7 +51,7 @@ object LocalBookFormats {
         "cbz", "cbr",
     )
 
-    const val SUPPORTED_FORMATS_LABEL = "TXT / EPUB / MOBI / AZW3 / UMD / PDF / CBZ / CBR"
+    const val SUPPORTED_FORMATS_LABEL = "TXT / EPUB / MOBI / AZW / AZW3 / UMD / PDF / CBZ / CBR"
 
     fun normalizeExtension(filenameOrExt: String?): String? {
         if (filenameOrExt.isNullOrBlank()) return null

@@ -801,10 +801,19 @@ class KindleSyncService(
         )
 
     /**
-     * 计算本地书当前解析结果（目录结构 + 正文统计）指纹，用于识别同 SHA 重解析或跨格式解析语义变化。
+     * 获取本地书解析版本指纹：
+     * - 优先直接读取持久化在 `book_shelf.local_parsed_version` 的版本号（O(1)，不在写锁内扫正文表）；
+     * - 历史未写入版本号的存量本地书退回基于 `book_toc_cache` 与 `book_content_cache.cached_at` 的轻量摘要。
      */
-    private fun localParsedFingerprint(db: Connection, sourceId: String, bookUrl: String, tocUrl: String): String? {
+    private fun localParsedFingerprint(
+        db: Connection,
+        sourceId: String,
+        bookUrl: String,
+        tocUrl: String,
+        shelfParsedVersion: String? = null,
+    ): String? {
         if (!isLocalBinding(sourceId, bookUrl)) return null
+        shelfParsedVersion?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
         val tocJson = db.prepareStatement("select chapters_json from book_toc_cache where source_id=? and toc_url=?").use { stmt ->
             stmt.setString(1, sourceId); stmt.setString(2, tocUrl)
             stmt.executeQuery().use { rs -> if (rs.next()) rs.getString(1) else null }
@@ -813,11 +822,11 @@ class KindleSyncService(
             stmt.executeQuery().use { rs -> if (rs.next()) rs.getString(1) else null }
         } ?: ""
         val contentSummary = db.prepareStatement(
-            "select count(*), coalesce(sum(length(content)), 0), coalesce(max(updated_at), 0) from book_content_cache where source_id=? and book_url=?"
+            "select count(*), coalesce(max(cached_at), 0) from book_content_cache where source_id=? and book_url=?"
         ).use { stmt ->
             stmt.setString(1, sourceId); stmt.setString(2, bookUrl)
             stmt.executeQuery().use { rs ->
-                if (rs.next()) "${rs.getInt(1)}:${rs.getLong(2)}:${rs.getLong(3)}" else "0:0:0"
+                if (rs.next()) "${rs.getInt(1)}:${rs.getLong(2)}" else "0:0"
             }
         }
         return sha("$tocJson\u0000$contentSummary")
@@ -854,7 +863,7 @@ class KindleSyncService(
                     sourceFingerprint(sourceRecord?.json).also { sourceFingerprints[shelf.sourceId] = it }
                 }
                 val (localMode, localExt, localSha) = resolveLocalFileInfo(shelf)
-                val parsedFp = localParsedFingerprint(db, shelf.sourceId, shelf.bookUrl, shelf.tocUrl)
+                val parsedFp = localParsedFingerprint(db, shelf.sourceId, shelf.bookUrl, shelf.tocUrl, shelf.localParsedVersion)
                 KindleDraftEntry(
                     bookId, shelf.name, shelf.author, shelf.sourceId, shelf.bookUrl, shelf.tocUrl,
                     sourceRecord?.json, fingerprint, coverRef(shelf),
@@ -1451,7 +1460,7 @@ class KindleSyncService(
         if (currentSha != null && currentSha != pubSha) return false
         val pubParsedFp = (publishedParsedFp ?: summary?.localParsedFingerprint)?.takeIf { it.isNotBlank() }
         if (pubParsedFp != null) {
-            val currentParsedFp = localParsedFingerprint(db, sourceId, bookUrl, currentShelf.tocUrl)
+            val currentParsedFp = localParsedFingerprint(db, sourceId, bookUrl, currentShelf.tocUrl, currentShelf.localParsedVersion)
             if (currentParsedFp != pubParsedFp) return false
         }
         return true

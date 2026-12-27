@@ -16,6 +16,7 @@ type PendingComicSave = {
   sourceId: string
   bookUrl: string
   localFileSha256?: string
+  localParsedVersion?: string
   chapterUrl: string
   chapterTitle: string
   bookKind: string
@@ -72,12 +73,14 @@ export function LocalComicViewer({ openBook, onClose, onBookChange }: Props) {
       undefined,
       pending.bookKind,
       pending.localFileSha256,
+      pending.localParsedVersion,
     ).then(saved => {
       if (
         mountedRef.current &&
         openBookRef.current.bookUrl === pending.bookUrl &&
         openBookRef.current.details.sourceId === pending.sourceId &&
-        openBookRef.current.localFileSha256 === pending.localFileSha256
+        openBookRef.current.localFileSha256 === pending.localFileSha256 &&
+        openBookRef.current.localParsedVersion === pending.localParsedVersion
       ) {
         onBookChangeRef.current({ ...openBookRef.current, progress: saved }, 0)
       }
@@ -93,6 +96,7 @@ export function LocalComicViewer({ openBook, onClose, onBookChange }: Props) {
       sourceId: book.details.sourceId,
       bookUrl: book.bookUrl,
       localFileSha256: book.localFileSha256,
+      localParsedVersion: book.localParsedVersion,
       chapterUrl: book.chapters[0]?.url || `${book.bookUrl}/chapter_1`,
       chapterTitle: book.chapters[0]?.title || book.details.name,
       bookKind: book.bookKind || 'local',

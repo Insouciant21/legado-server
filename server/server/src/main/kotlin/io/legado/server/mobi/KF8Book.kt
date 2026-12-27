@@ -50,14 +50,15 @@ class KF8Book(
         if (toc == null) {
             return
         }
-        fun fmap(item: TOC) {
+        fun fmap(item: TOC, depth: Int) {
+            if (depth > MAX_TOC_DEPTH) return
             val index = getIndexByHref(item.href)
             if (index == -1) return
             val array = sectionIdMap.getOrPut(index) { arrayListOf() }
             array.add(item)
-            item.subitems?.forEach(::fmap)
+            item.subitems?.forEach { fmap(it, depth + 1) }
         }
-        toc!!.forEach(::fmap)
+        toc!!.forEach { fmap(it, 0) }
     }
 
     fun parsePosURI(href: String): KF8Pos? {
@@ -218,13 +219,17 @@ class KF8Book(
     private fun getRaw(offset: Int, len: Int): ByteArray = readTextRange(offset, len)
 
     private fun processNCX() {
-        val ncx = getNCX() ?: return
-        fun fmap(item: NCX): TOC {
-            val (fid, off) = item.pos!!
+        val ncx = runCatching { getNCX() }.getOrNull() ?: return
+        fun fmap(item: NCX, depth: Int): TOC {
+            require(depth <= MAX_TOC_DEPTH) { "KF8 NCX nesting depth exceeds limit" }
+            val pos = item.pos
+            require(pos != null && pos.size >= 2) { "KF8 NCX entry missing position" }
+            val fid = pos[0]
+            val off = pos[1]
             val href = makePosURI(fid, off)
-            return TOC(item.label, href, item.children?.map(::fmap))
+            return TOC(item.label, href, item.children?.map { fmap(it, depth + 1) })
         }
-        toc = ncx.map(::fmap)
+        toc = runCatching { ncx.map { fmap(it, 0) } }.getOrNull()
     }
 
     private fun makePosURI(fid: Int, off: Int): String {

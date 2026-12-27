@@ -252,7 +252,7 @@ class Database(private val path: String) : Closeable, AutoCloseable {
                   book_kind text, variable text,
                   local_file_sha256 text, local_file_ext text,
                   local_file_size integer, local_delivery_mode text,
-                  local_page_count integer,
+                  local_page_count integer, local_parsed_version text,
                   primary key (source_id, book_url)
                 );
                 create index if not exists book_shelf_last_read_idx on book_shelf(last_read_at desc);
@@ -734,6 +734,7 @@ class Database(private val path: String) : Closeable, AutoCloseable {
             localFileSize = runCatching { (getObject(31) as? Number)?.toLong() }.getOrNull(),
             localDeliveryMode = runCatching { getString(32) }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() },
             localPageCount = runCatching { (getObject(33) as? Number)?.toInt() }.getOrNull()?.takeIf { it > 0 },
+            localParsedVersion = runCatching { getString(34) }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() },
         )
     }
 

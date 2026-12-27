@@ -32,7 +32,7 @@ export const COMIC_ARCHIVE_EXTENSIONS = new Set(['cbz', 'cbr'])
 export const LOCAL_BOOK_ACCEPT =
   '.txt,.text,.epub,.mobi,.azw,.azw3,.umd,.pdf,.cbz,.cbr,application/epub+zip,application/pdf,text/plain'
 
-export const LOCAL_BOOK_FORMATS_LABEL = 'TXT / EPUB / MOBI / AZW3 / UMD / PDF / CBZ / CBR'
+export const LOCAL_BOOK_FORMATS_LABEL = 'TXT / EPUB / MOBI / AZW / AZW3 / UMD / PDF / CBZ / CBR'
 
 export function normalizeLocalExt(filenameOrExt?: string | null): string | null {
   if (!filenameOrExt) return null

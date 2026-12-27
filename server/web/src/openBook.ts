@@ -8,6 +8,7 @@ export type OpenBook = {
   bookKind?: string
   localFileExt?: string
   localFileSha256?: string
+  localParsedVersion?: string
   localDeliveryMode?: string
   localPageCount?: number
 }

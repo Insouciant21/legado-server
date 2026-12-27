@@ -14,12 +14,16 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import org.slf4j.LoggerFactory
 import java.io.InputStream
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
+import java.util.Collections
+import java.util.LinkedHashMap
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -55,6 +59,18 @@ class LocalBookImportService(
     private val localLock = ReentrantReadWriteLock(true)
     private val started = AtomicBoolean(false)
     private val stopping = AtomicBoolean(false)
+    private val verifiedLocalFiles: MutableMap<Path, VerifiedFileMeta> = Collections.synchronizedMap(
+        object : LinkedHashMap<Path, VerifiedFileMeta>(64, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Path, VerifiedFileMeta>?): Boolean =
+                size > MAX_VERIFIED_FILE_CACHE
+        },
+    )
+
+    private data class VerifiedFileMeta(
+        val size: Long,
+        val mtimeMillis: Long,
+        val sha256: String,
+    )
 
     private data class JobEntry(
         val createdAt: Long,
@@ -90,6 +106,65 @@ class LocalBookImportService(
     /** 本地原件并发读锁：多个下载/漫画读请求并发执行，同时阻止并发替换在打开句柄前删除目标文件。 */
     fun <T> withLocalReadLock(block: () -> T): T = localLock.readLock().withLock(block)
 
+    /**
+     * 校验磁盘原件完整性（用于原件下载与漫画读取）：
+     * - 校验实际长度与数据库 `expectedSize` 一致（若存在）；
+     * - 按 `(path, size, mtime)` 缓存已校验 SHA-256，首次访问或磁盘元数据变更时重算 SHA-256（优先读取已打开的
+     *   `openedChannel` 避免 TOCTOU），捕获截断及等长磁盘损坏，杜绝损坏文件携带旧 ETag 被 `immutable` 长期缓存。
+     */
+    fun verifyLocalFileIntegrity(
+        file: Path,
+        expectedSha256: String?,
+        expectedSize: Long?,
+        openedChannel: FileChannel? = null,
+    ): String? {
+        val normalized = file.toAbsolutePath().normalize()
+        val actualSize = runCatching {
+            openedChannel?.size() ?: Files.size(normalized)
+        }.getOrNull() ?: return null
+        if (actualSize <= 0L) return null
+        if (expectedSize != null && expectedSize > 0L && actualSize != expectedSize) {
+            verifiedLocalFiles.remove(normalized)
+            return null
+        }
+        val mtimeMillis = runCatching { Files.getLastModifiedTime(normalized).toMillis() }.getOrNull() ?: return null
+        val cached = verifiedLocalFiles[normalized]
+        val actualSha = if (cached != null && cached.size == actualSize && cached.mtimeMillis == mtimeMillis) {
+            cached.sha256
+        } else {
+            val computed = runCatching {
+                if (openedChannel != null) {
+                    computeChannelSha256(openedChannel)
+                } else {
+                    computeFileSha256(normalized)
+                }
+            }.getOrNull() ?: return null
+            verifiedLocalFiles[normalized] = VerifiedFileMeta(actualSize, mtimeMillis, computed)
+            computed
+        }
+        val normExpected = expectedSha256?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+        if (normExpected != null && actualSha != normExpected) {
+            verifiedLocalFiles.remove(normalized)
+            return null
+        }
+        return actualSha
+    }
+
+    private fun computeChannelSha256(channel: FileChannel): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        val buf = ByteBuffer.allocate(64 * 1024)
+        var pos = 0L
+        while (true) {
+            buf.clear()
+            val n = channel.read(buf, pos)
+            if (n <= 0) break
+            buf.flip()
+            digest.update(buf)
+            pos += n.toLong()
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
     /** 统一幂等回收整批暂存结果与任何额外临时路径，并同步注销 `activeStagedFiles`。 */
     fun cleanupStagedResults(
         results: Collection<StageResult>,
@@ -118,7 +193,10 @@ class LocalBookImportService(
                     val name = path.fileName.toString()
                     LocalBookFormats.isLocalBookFileForId(name, bookId) &&
                         Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)
-                }.forEach { Files.deleteIfExists(it) }
+                }.forEach { path ->
+                    verifiedLocalFiles.remove(path.toAbsolutePath().normalize())
+                    Files.deleteIfExists(path)
+                }
             }
         }
     }
@@ -480,6 +558,11 @@ class LocalBookImportService(
                         moveAtomicallyOrReplace(staged.tempFile, targetPath)
                         createdNewTarget = !existedBefore
                     }
+                    runCatching {
+                        val normTarget = targetPath.toAbsolutePath().normalize()
+                        val mtime = Files.getLastModifiedTime(normTarget).toMillis()
+                        verifiedLocalFiles[normTarget] = VerifiedFileMeta(staged.sizeBytes, mtime, staged.sha256)
+                    }
 
                     val item = database.importLocalBook(
                         bookId = bookId,
@@ -519,7 +602,10 @@ class LocalBookImportService(
                                     Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) &&
                                         LocalBookFormats.isLocalBookFileForId(name, bookId) &&
                                         name != targetName
-                                }.forEach { Files.deleteIfExists(it) }
+                                }.forEach { path ->
+                    verifiedLocalFiles.remove(path.toAbsolutePath().normalize())
+                    Files.deleteIfExists(path)
+                }
                             }
                         }
                     }
@@ -731,8 +817,14 @@ class LocalBookImportService(
         }
         runningJobs[jobId] = job
         job.invokeOnCompletion { cause ->
-            if (cause is CancellationException && entry.status.state != "completed" && entry.status.state != "failed") {
-                entry.status = entry.status.copy(state = "failed", error = "任务已取消")
+            if (cause != null && entry.status.state != "completed" && entry.status.state != "failed") {
+                val errorMessage = if (cause is CancellationException) {
+                    "任务已取消"
+                } else {
+                    cause.message?.takeIf { it.isNotBlank() }
+                        ?: "后台导入任务异常终止（${cause.javaClass.simpleName}）"
+                }
+                entry.status = entry.status.copy(state = "failed", error = errorMessage)
             }
             stagedItems.forEach { if (it is StageResult.Ok) it.staged.cleanup() }
             runningJobs.remove(jobId, job)
@@ -766,6 +858,7 @@ class LocalBookImportService(
         const val MAX_BATCH_STAGING_BYTES = 512L * 1024 * 1024 // 单次请求累计暂存上限 512 MiB
         const val MAX_ACTIVE_JOBS = 16
         const val MAX_RETAINED_JOBS = 64
+        private const val MAX_VERIFIED_FILE_CACHE = 256
 
         private val VERSIONED_FILENAME_REGEX = Regex("^([A-Za-z0-9_-]{1,64})-([0-9a-f]{64})\\.[a-z0-9]{1,8}$")
 

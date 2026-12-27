@@ -64,14 +64,15 @@ class KF6Book(
         if (toc == null) {
             return
         }
-        fun fmap(item: TOC) {
+        fun fmap(item: TOC, depth: Int) {
+            if (depth > MAX_TOC_DEPTH) return
             val index = getIndexByHref(item.href)
             if (index == -1) return
             val array = sectionIdMap.getOrPut(index) { arrayListOf() }
             array.add(item)
-            item.subitems?.forEach(::fmap)
+            item.subitems?.forEach { fmap(it, depth + 1) }
         }
-        toc!!.forEach(::fmap)
+        toc!!.forEach { fmap(it, 0) }
     }
 
     private fun getIndexByHref(href: String): Int {
@@ -80,13 +81,15 @@ class KF6Book(
     }
 
     private fun processNCX() {
-        val ncx = getNCX() ?: return
-        fun fmap(item: NCX): TOC {
-            val filepos = item.offset!!
+        val ncx = runCatching { getNCX() }.getOrNull() ?: return
+        fun fmap(item: NCX, depth: Int): TOC {
+            require(depth <= MAX_TOC_DEPTH) { "KF6 NCX nesting depth exceeds limit" }
+            val filepos = item.offset ?: error("KF6 NCX entry missing offset")
+            require(filepos >= 0) { "KF6 NCX negative offset" }
             val href = "filepos:${filepos.toString().padStart(10, '0')}"
-            return TOC(item.label, href, item.children?.map(::fmap))
+            return TOC(item.label, href, item.children?.map { fmap(it, depth + 1) })
         }
-        toc = ncx.map(::fmap)
+        toc = runCatching { ncx.map { fmap(it, 0) } }.getOrNull()
     }
 
     private fun processSections() {

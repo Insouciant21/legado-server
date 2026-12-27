@@ -370,15 +370,40 @@ export interface OfflineProgressItem {
   positionMs?: number
   bookKind?: string
   expectedLocalFileSha256?: string
+  expectedLocalParsedVersion?: string
+}
+
+function generateProgressEventId(seed?: number): string {
+  return `${seed ?? Date.now()}-${Math.random().toString(36).slice(2, 10)}`
 }
 
 function readOfflineProgressQueue(): OfflineProgressItem[] {
   try {
     const raw = localStorage.getItem(OFFLINE_PROGRESS_QUEUE_KEY)
-    return raw ? (JSON.parse(raw) as OfflineProgressItem[]) : []
+    if (!raw) return []
+    const parsed = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return []
+    let migrated = false
+    const normalized = (parsed as OfflineProgressItem[]).map((item) => {
+      if (item && typeof item.eventId === 'string' && item.eventId.length > 0) {
+        return item
+      }
+      migrated = true
+      return { ...item, eventId: generateProgressEventId(item?.updatedAt) }
+    })
+    if (migrated) {
+      writeOfflineProgressQueue(normalized)
+    }
+    return normalized
   } catch {
     return []
   }
+}
+
+export function isOfflineProgressPending(eventId?: string): boolean {
+  if (!eventId) return false
+  const queue = readOfflineProgressQueue()
+  return queue.some((item) => item.eventId === eventId)
 }
 
 function writeOfflineProgressQueue(queue: OfflineProgressItem[]): void {
@@ -394,16 +419,18 @@ function writeOfflineProgressQueue(queue: OfflineProgressItem[]): void {
 }
 
 export function enqueueOfflineProgress(progress: OfflineProgressItem): string {
-  const eventId = progress.eventId || `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+  const eventId = progress.eventId || generateProgressEventId()
   const entry: OfflineProgressItem = { ...progress, eventId }
   const normSha = entry.expectedLocalFileSha256?.trim().toLowerCase() || ''
+  const normParsed = entry.expectedLocalParsedVersion?.trim() || ''
   try {
     const queue = readOfflineProgressQueue()
-    // 仅去重同一本书且同一本地文件版本的旧待发事件，绝不用旧版本事件删掉新版本事件
+    // 仅去重同一本书且同一本地文件/解析版本的旧待发事件，绝不用旧版本事件删掉新版本事件
     const filtered = queue.filter((item) => {
       if (item.sourceId !== entry.sourceId || item.bookUrl !== entry.bookUrl) return true
       const itemSha = item.expectedLocalFileSha256?.trim().toLowerCase() || ''
-      return itemSha !== normSha
+      const itemParsed = item.expectedLocalParsedVersion?.trim() || ''
+      return itemSha !== normSha || itemParsed !== normParsed
     })
     filtered.push(entry)
     writeOfflineProgressQueue(filtered)
@@ -418,18 +445,21 @@ export function removeOfflineProgress(
   bookUrl: string,
   expectedLocalFileSha256?: string,
   eventId?: string,
+  expectedLocalParsedVersion?: string,
 ): void {
   try {
     const queue = readOfflineProgressQueue()
     if (!queue.length) return
     const normSha = expectedLocalFileSha256?.trim().toLowerCase() || ''
+    const normParsed = expectedLocalParsedVersion?.trim() || ''
     const filtered = queue.filter((item) => {
       if (eventId && item.eventId) {
         return item.eventId !== eventId
       }
       if (item.sourceId !== sourceId || item.bookUrl !== bookUrl) return true
       const itemSha = item.expectedLocalFileSha256?.trim().toLowerCase() || ''
-      return itemSha !== normSha
+      const itemParsed = item.expectedLocalParsedVersion?.trim() || ''
+      return itemSha !== normSha || itemParsed !== normParsed
     })
     writeOfflineProgressQueue(filtered)
   } catch {
@@ -446,16 +476,34 @@ export async function flushOfflineProgress(
 
     let flushedCount = 0
     for (const item of snapshot) {
+      if (item.eventId && !isOfflineProgressPending(item.eventId)) {
+        continue
+      }
       try {
-        await sendProgressApi(item)
+        const res = await sendProgressApi(item)
+        if (res === null) {
+          continue
+        }
         flushedCount++
         // 仅从当前最新队列中移除这一条已确认事件，避免覆盖异步发送期间新入队的进度
-        removeOfflineProgress(item.sourceId, item.bookUrl, item.expectedLocalFileSha256, item.eventId)
+        removeOfflineProgress(
+          item.sourceId,
+          item.bookUrl,
+          item.expectedLocalFileSha256,
+          item.eventId,
+          item.expectedLocalParsedVersion,
+        )
       } catch (err) {
-        // 409 (如 local_file_version_mismatch) 代表服务端已替换版本，仅丢弃当前陈旧事件
+        // 409 (如 local_file_version_mismatch) 代表服务端已替换或重解析版本，仅丢弃当前陈旧事件
         const status = (err as { status?: number } | null)?.status
         if (status === 409) {
-          removeOfflineProgress(item.sourceId, item.bookUrl, item.expectedLocalFileSha256, item.eventId)
+          removeOfflineProgress(
+            item.sourceId,
+            item.bookUrl,
+            item.expectedLocalFileSha256,
+            item.eventId,
+            item.expectedLocalParsedVersion,
+          )
         }
       }
     }

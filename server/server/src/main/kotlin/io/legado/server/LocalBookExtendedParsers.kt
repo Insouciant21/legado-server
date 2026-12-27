@@ -15,6 +15,7 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Collections
+import java.util.IdentityHashMap
 import java.util.LinkedHashMap
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
@@ -33,6 +34,9 @@ import java.util.zip.ZipFile
 object LocalBookExtendedParsers {
     private val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp", "gif", "bmp")
     private const val MAX_UMD_EXPANDED_BYTES = LocalBookFormats.MAX_TEXT_BYTES
+    private const val MAX_UMD_CHAPTERS = 50_000
+    private const val MAX_UMD_TITLE_TOTAL_BYTES = 4L * 1024 * 1024
+    private const val MAX_TOC_FLATTEN_DEPTH = 32
     private const val MAX_COMIC_INDEX_CACHE = 32
     private val comicExtractSemaphore = Semaphore(4, true)
     private val inFlightComicIndex = ConcurrentHashMap<String, CompletableFuture<List<String>>>()
@@ -124,14 +128,16 @@ object LocalBookExtendedParsers {
     private fun flattenToc(toc: List<TOC>?): List<FlatTocRef> {
         if (toc.isNullOrEmpty()) return emptyList()
         val result = mutableListOf<FlatTocRef>()
-        fun visit(item: TOC) {
+        val visited = Collections.newSetFromMap(IdentityHashMap<TOC, Boolean>())
+        fun visit(item: TOC, depth: Int) {
+            if (depth > MAX_TOC_FLATTEN_DEPTH || !visited.add(item)) return
             val label = item.label.trim().ifBlank { "章节" }
             val href = item.href.trim()
             val isVolume = !item.subitems.isNullOrEmpty()
             result.add(FlatTocRef(label, href, isVolume))
-            item.subitems?.forEach(::visit)
+            item.subitems?.forEach { visit(it, depth + 1) }
         }
-        toc.forEach(::visit)
+        toc.forEach { visit(it, 0) }
         return result
     }
 
@@ -242,12 +248,21 @@ object LocalBookExtendedParsers {
 
             var tocReliable = true
             val resolved = mutableListOf<ResolvedKf8Entry>()
+            val verifiedSectionFrags = hashSetOf<Int>()
             for (entry in flatToc) {
                 val pos = book.parsePosURI(entry.href)
                 val sec = if (pos != null) book.getSectionByHref(entry.href) else null
-                if (pos == null || pos.offset < 0 || sec == null) {
+                val targetFrag = if (pos != null && sec != null) sec.frags.firstOrNull { it.index == pos.fid } else null
+                if (pos == null || sec == null || targetFrag == null || pos.offset < 0 || pos.offset > targetFrag.length) {
                     tocReliable = false
                     break
+                }
+                if (verifiedSectionFrags.add(sec.index)) {
+                    val fragsOrdered = sec.frags.zipWithNext().all { (a, b) -> a.index < b.index }
+                    if (!fragsOrdered) {
+                        tocReliable = false
+                        break
+                    }
                 }
                 resolved.add(ResolvedKf8Entry(entry.label, entry.href, entry.isVolume, sec.index, pos.fid, pos.offset))
             }
@@ -356,6 +371,7 @@ object LocalBookExtendedParsers {
         var contentLength = 0
         var chapterOffsets = IntArray(0)
         val chapterTitles = mutableListOf<String>()
+        var totalTitleMetaBytes = 0L
         val fullStream = BoundedByteArrayOutputStream(MAX_UMD_EXPANDED_BYTES, "UMD 解压正文")
         // 严格对齐工作区 Android `UmdReader.java` 状态机：
         // - `0x000A` (CONTENT ID) 与 `0x00F1` (LICENCE KEY) 恢复前一个段类型 `prevSegType` 并继续解析；
@@ -424,6 +440,9 @@ object LocalBookExtendedParsers {
                         when (segType) {
                             0x0083 -> {
                                 val count = dataLen / 4
+                                require(count <= MAX_UMD_CHAPTERS) {
+                                    "UMD 章节数量超出安全上限（$MAX_UMD_CHAPTERS）"
+                                }
                                 val offs = IntArray(count)
                                 for (i in 0 until count) {
                                     offs[i] = buf.getInt(dataStart + i * 4)
@@ -435,9 +454,16 @@ object LocalBookExtendedParsers {
                                     var p = dataStart
                                     val end = dataStart + dataLen
                                     while (p < end) {
+                                        require(chapterTitles.size < MAX_UMD_CHAPTERS) {
+                                            "UMD 章节标题数量超出安全上限（$MAX_UMD_CHAPTERS）"
+                                        }
                                         val strLen = bytes[p].toInt() and 0xFF
                                         p += 1
                                         require(p + strLen <= end) { "UMD 章节标题表被截断" }
+                                        totalTitleMetaBytes += strLen.toLong().coerceAtLeast(2L)
+                                        require(totalTitleMetaBytes <= MAX_UMD_TITLE_TOTAL_BYTES) {
+                                            "UMD 章节标题元数据超出安全上限"
+                                        }
                                         chapterTitles.add(readUtf16Le(p, strLen).ifBlank { "第 ${chapterTitles.size + 1} 章" })
                                         p += strLen
                                     }
@@ -776,13 +802,14 @@ object LocalBookExtendedParsers {
         }
 
         val totalLeaves = plainLeafCount + objStmLeafCount
-        // 存在加密、间接 /Count 引用、不可读 /ObjStm 或 /ObjStm 截断时统一返回 null（页数未知）
-        if (sawEncrypt || sawIndirectCount || unreadableObjStmCount > 0 || objStmTruncated) {
+        // 存在加密、间接 /Count 引用、不可读 /ObjStm、/ObjStm 截断或增量更新（多 %%EOF）时统一返回 null（页数未知）：
+        // 增量更新后删除页面的 PDF 往往在旧修订中保留更高的旧 `/Count`，全局扫描无法在未解析最新 xref/Root 时确认页数。
+        if (sawEncrypt || sawIndirectCount || unreadableObjStmCount > 0 || objStmTruncated || eofCount > 1) {
             return null
         }
         if (maxPagesCount > 0) {
             // 非增量 PDF 中若观测到的叶子数明显超过最大 /Count，说明根页面树可能未被完整捕获，宁可返回页数未知
-            if (eofCount <= 1 && totalLeaves > maxPagesCount) return null
+            if (totalLeaves > maxPagesCount) return null
             return maxPagesCount
         }
         return totalLeaves.takeIf { it > 0 }

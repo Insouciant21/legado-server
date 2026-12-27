@@ -39,6 +39,20 @@ local function artifact_extension(descriptor)
     return mapped or "epub"
 end
 
+local function is_managed_artifact_name(name)
+    if type(name) ~= "string" then return false end
+    local base = name
+    if base:sub(-5) == ".part" then
+        base = base:sub(1, -6)
+    end
+    local legacy_ext = base:match("^book%.([a-z0-9]+)$")
+    if legacy_ext then
+        return ARTIFACT_ALLOWED_EXTENSIONS[legacy_ext] == true
+    end
+    local sha, ext = base:match("^book%-([0-9a-f]+)%.([a-z0-9]+)$")
+    return sha ~= nil and #sha == 64 and ARTIFACT_ALLOWED_EXTENSIONS[ext] == true
+end
+
 local function valid_artifact_media_type(descriptor)
     if type(descriptor) ~= "table" or type(descriptor.media_type) ~= "string" then return false end
     local expected_ext = ARTIFACT_MEDIA_EXTENSIONS[descriptor.media_type]
@@ -697,7 +711,7 @@ function Store:_cleanup_dir_artifacts(dir, active_name, previous_descriptor)
         local entries = self.fs:list(dir)
         if type(entries) == "table" then
             for entry_index, name in ipairs(entries) do
-                if type(name) == "string" and name ~= active_name and name:match("^book") then
+                if type(name) == "string" and name ~= active_name and is_managed_artifact_name(name) then
                     pcall(self.fs.remove, self.fs, dir .. "/" .. name)
                 end
             end
@@ -747,7 +761,7 @@ function Store:_cleanup_unreferenced_shelf_dirs(active_books)
         end
     end
     for dir_index, dir_name in ipairs(dirs) do
-        if type(dir_name) == "string" and not active_hashes[dir_name] then
+        if type(dir_name) == "string" and checksum(dir_name) and not active_hashes[dir_name] then
             self:_cleanup_dir_artifacts(shelf_root .. "/" .. dir_name, nil, nil)
         end
     end

@@ -51,7 +51,10 @@ import java.net.URLEncoder
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionException
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.resumeWithException
+
+private class LocalUploadTooManyFilesException(message: String) : IllegalArgumentException(message)
 
 
 /**
@@ -118,30 +121,22 @@ internal fun Route.registerBookshelfRoutes(ctx: ApiRouteContext) {
                             val originalFilename = part.originalFileName ?: "book.txt"
                             fileCount++
                             if (fileCount > LocalBookImportService.MAX_FILES_PER_REQUEST) {
-                                staged.add(
-                                    LocalBookImportService.StageResult.Failed(
-                                        LocalBookImportItem(
-                                            filename = originalFilename.replace('\\', '/').substringAfterLast('/'),
-                                            success = false,
-                                            status = "failed",
-                                            error = "单次批量上传最多支持 ${LocalBookImportService.MAX_FILES_PER_REQUEST} 个文件",
-                                        ),
-                                    ),
+                                throw LocalUploadTooManyFilesException(
+                                    "单次批量上传最多支持 ${LocalBookImportService.MAX_FILES_PER_REQUEST} 个文件",
                                 )
-                            } else {
-                                val remaining = (LocalBookImportService.MAX_BATCH_STAGING_BYTES - stagedBytes).coerceAtLeast(0L)
-                                val stageResult = withContext(Dispatchers.IO) {
-                                    part.streamProvider().use { input ->
-                                        localBookImporter.stageStream(originalFilename, input, remaining) { created ->
-                                            createdTempFiles.add(created)
-                                        }
+                            }
+                            val remaining = (LocalBookImportService.MAX_BATCH_STAGING_BYTES - stagedBytes).coerceAtLeast(0L)
+                            val stageResult = withContext(Dispatchers.IO) {
+                                part.streamProvider().use { input ->
+                                    localBookImporter.stageStream(originalFilename, input, remaining) { created ->
+                                        createdTempFiles.add(created)
                                     }
                                 }
-                                if (stageResult is LocalBookImportService.StageResult.Ok) {
-                                    stagedBytes += stageResult.staged.sizeBytes
-                                }
-                                staged.add(stageResult)
                             }
+                            if (stageResult is LocalBookImportService.StageResult.Ok) {
+                                stagedBytes += stageResult.staged.sizeBytes
+                            }
+                            staged.add(stageResult)
                         }
                         else -> Unit
                     }
@@ -373,7 +368,12 @@ internal fun Route.registerBookshelfRoutes(ctx: ApiRouteContext) {
         }
         post("/bookshelf/import-local") {
             if (auth.requireSession(call, true) == null) return@post
-            val upload = stageMultipartLocalFiles(call)
+            val upload = try {
+                stageMultipartLocalFiles(call)
+            } catch (tooMany: LocalUploadTooManyFilesException) {
+                call.respond(HttpStatusCode.BadRequest, ApiError("too_many_files", tooMany.message ?: "单次批量上传文件数超限"))
+                return@post
+            }
             val isSingleFile = upload.staged.size == 1
             val results = try {
                 withContext(Dispatchers.IO) {
@@ -405,7 +405,12 @@ internal fun Route.registerBookshelfRoutes(ctx: ApiRouteContext) {
         }
         post("/bookshelf/import-local/jobs") {
             if (auth.requireSession(call, true) == null) return@post
-            val upload = stageMultipartLocalFiles(call)
+            val upload = try {
+                stageMultipartLocalFiles(call)
+            } catch (tooMany: LocalUploadTooManyFilesException) {
+                call.respond(HttpStatusCode.BadRequest, ApiError("too_many_files", tooMany.message ?: "单次批量上传文件数超限"))
+                return@post
+            }
             val status = try {
                 localBookImporter.startAsyncJob(
                     stagedItems = upload.staged,
@@ -441,40 +446,53 @@ internal fun Route.registerBookshelfRoutes(ctx: ApiRouteContext) {
                 ?: return@get call.respond(HttpStatusCode.BadRequest, ApiError("invalid_book", "无效的本地书籍标识"))
             val requestedVersion = call.request.queryParameters["v"]?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
 
-            // 在并发读锁内原子确认版本并打开 FileChannel，随后立即释放锁流式传输；
-            // 即使并发替换删除旧路径，已打开的 FileChannel 仍保持版本一致且不会被中断。
+            // 在并发读锁内原子确认版本并打开 FileChannel，随后立即释放锁并校验完整性后流式传输；
+            // 外层 try/finally 覆盖句柄打开全过程，消除协程取消导致的 FileChannel 泄漏窗口。
             data class OpenedLocalFile(
                 val shelf: BookshelfItem,
                 val file: Path,
                 val channel: FileChannel,
-                val etag: String,
+                val expectedSha: String?,
             )
-            var opened: OpenedLocalFile? = null
-            val openResult: Pair<HttpStatusCode, ApiError>? = withContext(Dispatchers.IO) {
-                localBookImporter.withLocalReadLock {
-                    val shelf = database.getBookshelf(LocalBookParser.LOC_BOOK_SOURCE_ID, bookUrl)
-                        ?: return@withLocalReadLock HttpStatusCode.NotFound to ApiError("not_found", "本地书籍不存在")
-                    if (requestedVersion != null && shelf.localFileSha256 != null && requestedVersion != shelf.localFileSha256.lowercase()) {
-                        return@withLocalReadLock HttpStatusCode.Conflict to ApiError("version_mismatch", "本地文件已更新，请刷新页面")
-                    }
-                    val file = LocalBookFormats.findLocalBookFile(localBooksDirectory, bookId, shelf.localFileExt, shelf.localFileSha256)
-                        ?: return@withLocalReadLock HttpStatusCode.NotFound to ApiError("file_missing", "原始文件不存在")
-                    val etag = shelf.localFileSha256 ?: fileSha256(file)
-                    if (requestedVersion != null && requestedVersion != etag.lowercase()) {
-                        return@withLocalReadLock HttpStatusCode.Conflict to ApiError("version_mismatch", "本地文件已更新，请刷新页面")
-                    }
-                    val channel = runCatching { FileChannel.open(file, StandardOpenOption.READ) }.getOrNull()
-                        ?: return@withLocalReadLock HttpStatusCode.NotFound to ApiError("file_missing", "原始文件不可读")
-                    opened = OpenedLocalFile(shelf, file, channel, etag)
-                    null
-                }
-            }
-            if (openResult != null || opened == null) {
-                val (status, err) = openResult ?: (HttpStatusCode.NotFound to ApiError("file_missing", "原始文件不存在"))
-                return@get call.respond(status, err)
-            }
-            val target = opened!!
+            val openedRef = AtomicReference<OpenedLocalFile?>(null)
             try {
+                val openResult: Pair<HttpStatusCode, ApiError>? = withContext(Dispatchers.IO) {
+                    localBookImporter.withLocalReadLock {
+                        val shelf = database.getBookshelf(LocalBookParser.LOC_BOOK_SOURCE_ID, bookUrl)
+                            ?: return@withLocalReadLock HttpStatusCode.NotFound to ApiError("not_found", "本地书籍不存在")
+                        if (requestedVersion != null && shelf.localFileSha256 != null && requestedVersion != shelf.localFileSha256.lowercase()) {
+                            return@withLocalReadLock HttpStatusCode.Conflict to ApiError("version_mismatch", "本地文件已更新，请刷新页面")
+                        }
+                        val file = LocalBookFormats.findLocalBookFile(localBooksDirectory, bookId, shelf.localFileExt, shelf.localFileSha256)
+                            ?: return@withLocalReadLock HttpStatusCode.NotFound to ApiError("file_missing", "原始文件不存在")
+                        val channel = runCatching { FileChannel.open(file, StandardOpenOption.READ) }.getOrNull()
+                            ?: return@withLocalReadLock HttpStatusCode.NotFound to ApiError("file_missing", "原始文件不可读")
+                        openedRef.set(OpenedLocalFile(shelf, file, channel, shelf.localFileSha256))
+                        null
+                    }
+                }
+                val target = openedRef.get()
+                if (openResult != null || target == null) {
+                    val (status, err) = openResult ?: (HttpStatusCode.NotFound to ApiError("file_missing", "原始文件不存在"))
+                    return@get call.respond(status, err)
+                }
+                val verifiedSha = withContext(Dispatchers.IO) {
+                    localBookImporter.verifyLocalFileIntegrity(
+                        file = target.file,
+                        expectedSha256 = target.expectedSha,
+                        expectedSize = target.shelf.localFileSize,
+                        openedChannel = target.channel,
+                    )
+                }
+                if (verifiedSha == null) {
+                    return@get call.respond(
+                        HttpStatusCode.ServiceUnavailable,
+                        ApiError("file_corrupted", "本地原文件校验失败或已损坏，请重新上传替换"),
+                    )
+                }
+                if (requestedVersion != null && requestedVersion != verifiedSha.lowercase()) {
+                    return@get call.respond(HttpStatusCode.Conflict, ApiError("version_mismatch", "本地文件已更新，请刷新页面"))
+                }
                 val ext = LocalBookFormats.normalizeExtension(target.shelf.localFileExt ?: target.file.fileName.toString()) ?: "bin"
                 val mediaType = runCatching { ContentType.parse(LocalBookFormats.mediaTypeFor(ext)) }
                     .getOrDefault(ContentType.Application.OctetStream)
@@ -486,7 +504,7 @@ internal fun Route.registerBookshelfRoutes(ctx: ApiRouteContext) {
                     HttpHeaders.ContentDisposition,
                     "$dispositionType; filename=\"$bookId.$ext\"; filename*=UTF-8''$encodedName",
                 )
-                val isVersionedFile = target.file.fileName.toString().startsWith("$bookId-${target.etag.lowercase()}.")
+                val isVersionedFile = target.file.fileName.toString().startsWith("$bookId-${verifiedSha.lowercase()}.")
                 val cacheControl = if (requestedVersion != null && isVersionedFile) {
                     "private, max-age=31536000, immutable"
                 } else {
@@ -495,13 +513,13 @@ internal fun Route.registerBookshelfRoutes(ctx: ApiRouteContext) {
                 call.respondFileRange(
                     file = target.file,
                     contentType = mediaType,
-                    etag = target.etag,
+                    etag = verifiedSha,
                     cacheControl = cacheControl,
                     honorIfRange = true,
                     openedChannel = target.channel,
                 )
             } finally {
-                runCatching { target.channel.close() }
+                runCatching { openedRef.getAndSet(null)?.channel?.close() }
             }
         }
         get("/bookshelf/local-comic/pages") {
@@ -524,7 +542,14 @@ internal fun Route.registerBookshelfRoutes(ctx: ApiRouteContext) {
                     if (!LocalBookFormats.isComicArchive(ext)) {
                         return@withLocalReadLock HttpStatusCode.BadRequest to ApiError("not_comic", "该书籍不是 CBZ/CBR 漫画归档")
                     }
-                    val fileVersion = shelf.localFileSha256 ?: fileSha256(file)
+                    val fileVersion = localBookImporter.verifyLocalFileIntegrity(
+                        file = file,
+                        expectedSha256 = shelf.localFileSha256,
+                        expectedSize = shelf.localFileSize,
+                    ) ?: return@withLocalReadLock HttpStatusCode.ServiceUnavailable to ApiError(
+                        "file_corrupted",
+                        "本地漫画原文件校验失败或已损坏，请重新上传替换",
+                    )
                     if (requestedVersion != null && requestedVersion != fileVersion.lowercase()) {
                         return@withLocalReadLock HttpStatusCode.Conflict to ApiError("version_mismatch", "本地漫画文件已更新，请刷新页面")
                     }
@@ -577,7 +602,14 @@ internal fun Route.registerBookshelfRoutes(ctx: ApiRouteContext) {
                     if (!LocalBookFormats.isComicArchive(ext)) {
                         return@withLocalReadLock HttpStatusCode.BadRequest to ApiError("not_comic", "该书籍不是 CBZ/CBR 漫画归档")
                     }
-                    val fileVersion = shelf.localFileSha256 ?: fileSha256(file)
+                    val fileVersion = localBookImporter.verifyLocalFileIntegrity(
+                        file = file,
+                        expectedSha256 = shelf.localFileSha256,
+                        expectedSize = shelf.localFileSize,
+                    ) ?: return@withLocalReadLock HttpStatusCode.ServiceUnavailable to ApiError(
+                        "file_corrupted",
+                        "本地漫画原文件校验失败或已损坏，请重新上传替换",
+                    )
                     if (requestedVersion != null && requestedVersion != fileVersion.lowercase()) {
                         return@withLocalReadLock HttpStatusCode.Conflict to ApiError("version_mismatch", "本地漫画文件已更新，请刷新页面")
                     }
@@ -904,7 +936,13 @@ internal fun Route.registerBookshelfRoutes(ctx: ApiRouteContext) {
                 call.respond(HttpStatusCode.BadRequest, ApiError("invalid_request", "缺少书籍标识"))
                 return@post
             }
-            val res = database.recleanBookCache(req.sourceId, req.bookUrl, runner.jsSandbox)
+            val res = if (BookKind.isLocalRef(req.sourceId, req.bookUrl)) {
+                localBookImporter.withLocalLock {
+                    database.recleanBookCache(req.sourceId, req.bookUrl, runner.jsSandbox)
+                }
+            } else {
+                database.recleanBookCache(req.sourceId, req.bookUrl, runner.jsSandbox)
+            }
             call.respond(res)
         }
         post("/bookshelf/batch-reclean") {
@@ -912,7 +950,13 @@ internal fun Route.registerBookshelfRoutes(ctx: ApiRouteContext) {
             val req = call.receive<BatchBookRecleanRequest>()
             var totalRecleaned = 0
             val results = req.books.map { book ->
-                val res = database.recleanBookCache(book.sourceId, book.bookUrl, runner.jsSandbox)
+                val res = if (BookKind.isLocalRef(book.sourceId, book.bookUrl)) {
+                    localBookImporter.withLocalLock {
+                        database.recleanBookCache(book.sourceId, book.bookUrl, runner.jsSandbox)
+                    }
+                } else {
+                    database.recleanBookCache(book.sourceId, book.bookUrl, runner.jsSandbox)
+                }
                 totalRecleaned += res.recleanedChapters
                 res
             }
@@ -1414,31 +1458,48 @@ internal fun Route.registerBookshelfRoutes(ctx: ApiRouteContext) {
             if (auth.requireSession(call, true) == null) return@post
             val request = call.receive<ProgressMergeRequest>()
             val isLocal = BookKind.isLocalRef(request.sourceId, request.bookUrl)
-            val shelf = if (isLocal) {
-                database.getBookshelf(request.sourceId, request.bookUrl)
-            } else {
-                database.getShelfBookByUrl(request.bookUrl)
-            }
             val expectedSha = request.expectedLocalFileSha256?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
-            if (isLocal && expectedSha != null) {
-                val currentSha = shelf?.localFileSha256?.trim()?.lowercase()
-                if (currentSha == null || currentSha != expectedSha) {
-                    call.respond(HttpStatusCode.Conflict, ApiError("local_file_version_mismatch", "本地书籍版本已更新，请刷新书架"))
-                    return@post
-                }
-            }
-            val dbProgress = database.getProgress(request.sourceId, request.bookUrl)
-            val kind = request.bookKind?.takeIf { it.isNotBlank() } ?: shelf?.bookKind
+            val expectedParsed = request.expectedLocalParsedVersion?.trim()?.takeIf { it.isNotEmpty() }
 
-            // 本地书以服务端当前版本目录为准，防止客户端提交已过期的旧目录章节列表
-            val chapters = if (isLocal && shelf != null) {
-                database.getTocCache(request.sourceId, shelf.tocUrl)
-                    ?: database.getTocCache(request.sourceId, request.bookUrl)
-                    ?: request.chapters
+            var shelf: BookshelfItem? = null
+            var dbProgress: ReadingProgress? = null
+            var chapters: List<Chapter> = request.chapters
+            var conflictError: ApiError? = null
+
+            if (isLocal) {
+                localBookImporter.withLocalReadLock {
+                    shelf = database.getBookshelf(request.sourceId, request.bookUrl)
+                    if (expectedSha != null) {
+                        val currentSha = shelf?.localFileSha256?.trim()?.lowercase()
+                        if (currentSha == null || currentSha != expectedSha) {
+                            conflictError = ApiError("local_file_version_mismatch", "本地书籍版本已更新，请刷新书架")
+                            return@withLocalReadLock
+                        }
+                    }
+                    if (expectedParsed != null) {
+                        val currentParsed = shelf?.localParsedVersion?.trim()
+                        if (currentParsed == null || currentParsed != expectedParsed) {
+                            conflictError = ApiError("local_file_version_mismatch", "本地书籍目录已重新解析，请刷新书架")
+                            return@withLocalReadLock
+                        }
+                    }
+                    dbProgress = database.getProgress(request.sourceId, request.bookUrl)
+                    // 本地书以服务端当前版本目录为准，防止客户端提交已过期的旧目录章节列表
+                    chapters = shelf?.let { s ->
+                        database.getTocCache(request.sourceId, s.tocUrl)
+                            ?: database.getTocCache(request.sourceId, request.bookUrl)
+                    } ?: request.chapters
+                }
             } else {
-                request.chapters
+                shelf = database.getShelfBookByUrl(request.bookUrl)
+                dbProgress = database.getProgress(request.sourceId, request.bookUrl)
             }
-            val fileProgress = if (shelf != null) progressSync.read(shelf.name, shelf.author, kind) else null
+            if (conflictError != null) {
+                call.respond(HttpStatusCode.Conflict, conflictError!!)
+                return@post
+            }
+            val kind = request.bookKind?.takeIf { it.isNotBlank() } ?: shelf?.bookKind
+            val fileProgress = shelf?.let { s -> progressSync.read(s.name, s.author, kind) }
 
             if (fileProgress == null || chapters.isEmpty()) {
                 call.respond(ProgressMergeResponse(source = "database", progress = dbProgress, fileFound = fileProgress != null))
@@ -1493,6 +1554,7 @@ internal fun Route.registerBookshelfRoutes(ctx: ApiRouteContext) {
                             chapterTitle = aligned.title,
                             bookKind = kind,
                             expectedLocalFileSha256 = if (isLocal) (expectedSha ?: shelf?.localFileSha256) else null,
+                            expectedLocalParsedVersion = if (isLocal) (expectedParsed ?: shelf?.localParsedVersion) else null,
                         )
                     )
                 } catch (mismatch: LocalFileVersionMismatchException) {

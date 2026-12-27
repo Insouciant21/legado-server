@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import '../ui/m3Boot'
-import { api, BookDetails, BookshelfItem, Chapter, setCsrfToken, SourceSummary } from '../api'
+import { api, ApiRequestError, BookDetails, BookshelfItem, Chapter, setCsrfToken, SourceSummary } from '../api'
 import { AppHeader } from '../AppHeader'
 import {
   deviceTaskTabFromLocation,
@@ -292,7 +292,8 @@ export default function App() {
       if (
         current.book.bookUrl !== book.bookUrl ||
         current.book.details.sourceId !== book.details.sourceId ||
-        current.book.localFileSha256 !== book.localFileSha256
+        current.book.localFileSha256 !== book.localFileSha256 ||
+        current.book.localParsedVersion !== book.localParsedVersion
       ) {
         return current
       }
@@ -340,6 +341,7 @@ export default function App() {
           bookKind: safeDetails.bookKind,
           variables: safeDetails.variables,
           expectedLocalFileSha256: item.localFileSha256,
+          expectedLocalParsedVersion: item.localParsedVersion,
         }),
         api.progress(safeDetails.sourceId, item.bookUrl).catch(() => undefined),
       ])
@@ -352,10 +354,14 @@ export default function App() {
           chapters,
           bookKind: item.bookKind,
           expectedLocalFileSha256: item.localFileSha256,
+          expectedLocalParsedVersion: item.localParsedVersion,
         })
         if (merged?.progress) mergedProgress = merged.progress
-      } catch {
-        // ignore merge errors
+      } catch (mergeErr) {
+        if (mergeErr instanceof ApiRequestError && mergeErr.status === 409) {
+          throw mergeErr
+        }
+        // ignore transient merge errors
       }
 
       const resumeIdx = mergedProgress?.chapterIndex ?? item.chapterIndex ?? 0
@@ -366,6 +372,7 @@ export default function App() {
         bookKind: item.bookKind,
         localFileExt: item.localFileExt,
         localFileSha256: item.localFileSha256,
+        localParsedVersion: item.localParsedVersion,
         localDeliveryMode: item.localDeliveryMode,
         localPageCount: item.localPageCount,
         progress: mergedProgress || (item.chapterIndex !== undefined ? {
@@ -377,7 +384,12 @@ export default function App() {
           updatedAt: item.lastReadAt,
         } : undefined),
       }, resumeIdx, 'shelf')
-    } catch {
+    } catch (err) {
+      if (err instanceof ApiRequestError && err.status === 409) {
+        toast.warning(err.message || t('reader.localVersionConflict', '本地书籍已更新，正在刷新书架，请重新打开'))
+        setDataRefreshVersion(v => v + 1)
+        return
+      }
       const resumeIdx = item.chapterIndex ?? 0
       const fallbackChapters: Chapter[] = [
         { index: resumeIdx, title: t('shelf.chapterAt', '第 {{count}} 章', { count: resumeIdx + 1 }), url: item.tocUrl },
@@ -397,6 +409,7 @@ export default function App() {
         bookKind: item.bookKind,
         localFileExt: item.localFileExt,
         localFileSha256: item.localFileSha256,
+        localParsedVersion: item.localParsedVersion,
         localDeliveryMode: item.localDeliveryMode,
         localPageCount: item.localPageCount,
       }, resumeIdx, 'shelf')

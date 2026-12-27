@@ -146,6 +146,7 @@ export function TextReaderScreen({ openBook, startIndex, onClose, onBookChange, 
     bookKind: openBook.bookKind || openBook.details.bookKind,
     variables: openBook.details.variables,
     expectedLocalFileSha256: openBook.localFileSha256,
+    expectedLocalParsedVersion: openBook.localParsedVersion,
   }), [openBook])
 
   useEffect(() => {
@@ -213,6 +214,7 @@ export function TextReaderScreen({ openBook, startIndex, onClose, onBookChange, 
       undefined,
       openBook.bookKind || openBook.details.bookKind,
       openBook.localFileSha256,
+      openBook.localParsedVersion,
     ).catch(() => undefined)
   }
 
