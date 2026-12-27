@@ -385,6 +385,8 @@ data class SourceLoginStateRecord(
     val author: String? = null,
     val bookKind: String? = null,
     val variables: Map<String, String> = emptyMap(),
+    val expectedLocalFileSha256: String? = null,
+    val expectedLocalParsedVersion: String? = null,
 )
 @Serializable data class BookDetails(
     val sourceId: String,
@@ -438,6 +440,8 @@ data class SourceLoginStateRecord(
     val bookAuthor: String? = null,
     val bookKind: String? = null,
     val variables: Map<String, String> = emptyMap(),
+    val expectedLocalFileSha256: String? = null,
+    val expectedLocalParsedVersion: String? = null,
 )
 @Serializable data class ChapterContent(
     val title: String? = null,
@@ -612,6 +616,13 @@ data class SourceLoginStateRecord(
      * 非 audio 的书一律为 `null`。
      */
     val positionMs: Long? = null,
+    /** 可选：本地书写入进度时声明当前阅读的原文件 SHA-256，防止旧标签页或离线重试覆盖新替换版本进度。 */
+    val expectedLocalFileSha256: String? = null,
+    /** 可选：本地书写入进度时声明当前阅读的解析版本，防止同 SHA 重解析后旧标签页覆盖重映射进度。 */
+    val expectedLocalParsedVersion: String? = null,
+    /** 可选：同一浏览器实例多标签页共享的客户端标识与单调序号，防止慢请求覆盖同浏览器新进度同时保留主动回翻语义。 */
+    val clientId: String? = null,
+    val clientSeq: Long? = null,
     /**
      * 书籍类别（`novel` / `audio` / `comic` / `local` 等）。
      * 区分 WebDAV 进度镜像文件：小说无后缀，有声带 `_audio`，漫画带 `_comic`，互不覆盖。
@@ -710,6 +721,10 @@ enum class SourceStateKind {
     val chapters: List<Chapter> = emptyList(),
     /** 书籍类别（`novel` / `audio` / `comic` / `local` 等），用于精准匹配 WebDAV 进度文件。 */
     val bookKind: String? = null,
+    /** 可选：本地书声明当前客户端持有的原件 SHA-256，防止合并旧目录进度到新替换版本。 */
+    val expectedLocalFileSha256: String? = null,
+    /** 可选：本地书声明当前客户端持有的解析版本，防止同 SHA 重解析后合并旧目录进度。 */
+    val expectedLocalParsedVersion: String? = null,
 )
 @Serializable data class ProgressMergeResponse(
     /** `file` = 采用了进度文件；`database` = 采用数据库（文件不存在/更旧）。 */
@@ -763,6 +778,13 @@ enum class SourceStateKind {
      * 让服务端做合并（而不是信任前端拼的 JSON）才能保证"编辑音色"永远不会误删别的键。
      */
     val customVariable: String? = null,
+    /**
+     * 本地书的 Kindle 分发模式（仅对 `loc_book` 生效）：
+     * - `null` ⇒ 保留原值；
+     * - `"raw_file"` ⇒ 原文件直传（EPUB/MOBI/AZW3/PDF/CBZ/CBR）；
+     * - `"parsed_epub"` ⇒ 重新打包为纯文本 EPUB（TXT/EPUB/MOBI/AZW3/UMD）。
+     */
+    val localDeliveryMode: String? = null,
 )
 @Serializable data class CoverUploadResponse(
     val coverKey: String,
@@ -877,6 +899,18 @@ data class BookCacheReadiness(
      * 前端编辑弹窗只编辑它，但底层存的始终是**整张表**的 JSON。
      */
     val variable: String? = null,
+    /** 本地书原始文件 SHA-256（用于去重与原文件直传校验）。 */
+    val localFileSha256: String? = null,
+    /** 本地书原始扩展名（不含点，如 `epub`/`pdf`/`mobi`/`cbz`）。 */
+    val localFileExt: String? = null,
+    /** 本地书原始文件字节数。 */
+    val localFileSize: Long? = null,
+    /** 本地书的 Kindle 分发模式：`raw_file`（默认源文件直传）或 `parsed_epub`（可选重打包）。 */
+    val localDeliveryMode: String? = null,
+    /** 本地固定版式文档（PDF / CBZ / CBR）的结构化总页数。 */
+    val localPageCount: Int? = null,
+    /** 本地书解析版本号（每次导入、替换、重解析或重新净化时更新），用于隔离同 SHA 解析变化。 */
+    val localParsedVersion: String? = null,
 )
 
 @Serializable data class ShelfReadingGroups(
@@ -1224,7 +1258,11 @@ data class BackupImportPreview(
  * 备份包导入的是「书源/规则/书架/分组/书签」，而这里只导入「一本可读的书」。
  */
 @Serializable
-data class WebDavBookImportRequest(val path: String)
+data class WebDavBookImportRequest(
+    val path: String,
+    val deliveryMode: String? = null,
+    val duplicateAction: String = LocalBookFormats.DUPLICATE_SKIP,
+)
 
 /** 备份导入结果统计（供页面提示使用）。 */
 @Serializable
@@ -1404,6 +1442,15 @@ data class LocalBookImportItem(
     val author: String? = null,
     val totalChapters: Int = 0,
     val error: String? = null,
+    /** `imported` / `duplicate` / `replaced` / `failed` */
+    val status: String = if (success) "imported" else "failed",
+    val sha256: String? = null,
+    val fileExt: String? = null,
+    val fileSize: Long? = null,
+    val deliveryMode: String? = null,
+    val existingBookUrl: String? = null,
+    val existingName: String? = null,
+    val existingSha256: String? = null,
 )
 
 /** 本地图书导入批量响应 */
@@ -1413,6 +1460,39 @@ data class LocalBookImportResponse(
     val imported: Int,
     val failed: Int,
     val results: List<LocalBookImportItem> = emptyList(),
+    val duplicated: Int = 0,
+    val replaced: Int = 0,
+)
+
+/** 异步本地图书导入任务状态 */
+@Serializable
+data class LocalBookImportJobStatus(
+    val jobId: String,
+    /** `queued` / `processing` / `completed` / `failed` */
+    val state: String,
+    val total: Int = 0,
+    val processed: Int = 0,
+    val imported: Int = 0,
+    val duplicated: Int = 0,
+    val replaced: Int = 0,
+    val failed: Int = 0,
+    val results: List<LocalBookImportItem> = emptyList(),
+    val error: String? = null,
+)
+
+@Serializable
+data class LocalComicPage(
+    val index: Int,
+    val name: String,
+    val url: String,
+)
+
+@Serializable
+data class LocalComicPagesResponse(
+    val bookUrl: String,
+    val name: String,
+    val totalPages: Int,
+    val pages: List<LocalComicPage>,
 )
 
 /** 语言偏好设置请求与响应 */

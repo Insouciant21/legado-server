@@ -97,8 +97,15 @@ export function shelfModalReducer(state: ShelfModalState, action: ShelfModalActi
       if (
         fresh.cachedChapters === prev.cachedChapters
         && fresh.totalChapters === prev.totalChapters
+        && fresh.catalogChapters === prev.catalogChapters
         && fresh.cacheState === prev.cacheState
         && fresh.cacheError === prev.cacheError
+        && fresh.localFileSha256 === prev.localFileSha256
+        && fresh.localParsedVersion === prev.localParsedVersion
+        && fresh.localFileExt === prev.localFileExt
+        && fresh.localFileSize === prev.localFileSize
+        && fresh.localDeliveryMode === prev.localDeliveryMode
+        && fresh.localPageCount === prev.localPageCount
       ) return state
       return {
         layer: state.layer,
@@ -106,8 +113,15 @@ export function shelfModalReducer(state: ShelfModalState, action: ShelfModalActi
           ...prev,
           cachedChapters: fresh.cachedChapters,
           totalChapters: fresh.totalChapters,
+          catalogChapters: fresh.catalogChapters,
           cacheState: fresh.cacheState,
           cacheError: fresh.cacheError,
+          localFileSha256: fresh.localFileSha256,
+          localParsedVersion: fresh.localParsedVersion,
+          localFileExt: fresh.localFileExt,
+          localFileSize: fresh.localFileSize,
+          localDeliveryMode: fresh.localDeliveryMode,
+          localPageCount: fresh.localPageCount,
         },
       }
     }

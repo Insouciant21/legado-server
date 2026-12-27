@@ -211,7 +211,16 @@ class Database(private val path: String) : Closeable, AutoCloseable {
                   source_id text not null, book_url text not null, chapter_url text not null,
                   chapter_index integer not null, position_started integer not null default 0,
                   updated_at integer not null,
+                  last_client_id text, last_client_seq integer,
                   primary key (source_id, book_url)
+                );
+                create table if not exists reading_progress_client_seq (
+                  source_id text not null,
+                  book_url text not null,
+                  client_id text not null,
+                  last_seq integer not null,
+                  updated_at integer not null,
+                  primary key (source_id, book_url, client_id)
                 );
                 create table if not exists cover_cache (
                   cache_key text primary key, content_type text not null,
@@ -250,6 +259,9 @@ class Database(private val path: String) : Closeable, AutoCloseable {
                   can_update integer not null default 1, update_error integer not null default 0,
                   alternate_sources text, group_name text,
                   book_kind text, variable text,
+                  local_file_sha256 text, local_file_ext text,
+                  local_file_size integer, local_delivery_mode text,
+                  local_page_count integer, local_parsed_version text,
                   primary key (source_id, book_url)
                 );
                 create index if not exists book_shelf_last_read_idx on book_shelf(last_read_at desc);
@@ -726,6 +738,12 @@ class Database(private val path: String) : Closeable, AutoCloseable {
             // 有声书的毫秒位置（文本/漫画恒为 null，语义不可混用）；导出行回、进度同步都用它
             positionMs = positionMs,
             variable = runCatching { getString(19) }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() },
+            localFileSha256 = runCatching { getString(29) }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() },
+            localFileExt = runCatching { getString(30) }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() },
+            localFileSize = runCatching { (getObject(31) as? Number)?.toLong() }.getOrNull(),
+            localDeliveryMode = runCatching { getString(32) }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() },
+            localPageCount = runCatching { (getObject(33) as? Number)?.toInt() }.getOrNull()?.takeIf { it > 0 },
+            localParsedVersion = runCatching { getString(34) }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() },
         )
     }
 

@@ -57,8 +57,9 @@ internal suspend fun ApplicationCall.respondFileRange(
     cacheControl: String? = null,
     strictRange: Boolean = false,
     honorIfRange: Boolean = false,
+    openedChannel: FileChannel? = null,
 ): Boolean {
-    val size = java.nio.file.Files.size(file)
+    val size = openedChannel?.size() ?: java.nio.file.Files.size(file)
     response.header(HttpHeaders.AcceptRanges, "bytes")
     etag?.let { response.header(HttpHeaders.ETag, "\"$it\"") }
     cacheControl?.let { response.header(HttpHeaders.CacheControl, it) }
@@ -84,35 +85,55 @@ internal suspend fun ApplicationCall.respondFileRange(
         is ByteRange.Satisfiable -> {
             response.header(HttpHeaders.ContentRange, "bytes ${range.start}-${range.endExclusive - 1}/$size")
             respondBytesWriter(contentType, HttpStatusCode.PartialContent, range.endExclusive - range.start) {
-                writeFileRange(this, file, range.start, range.endExclusive)
+                if (openedChannel != null) {
+                    writeOpenFileRange(this, openedChannel, range.start, range.endExclusive)
+                } else {
+                    writeFileRange(this, file, range.start, range.endExclusive)
+                }
             }
         }
         null -> respondBytesWriter(contentType, HttpStatusCode.OK, size) {
-            writeFileRange(this, file, 0, size)
+            if (openedChannel != null) {
+                writeOpenFileRange(this, openedChannel, 0, size)
+            } else {
+                writeFileRange(this, file, 0, size)
+            }
         }
     }
     return true
+}
+
+/** 从已打开的 `FileChannel` 有界流式写出，即使并发替换删除路径也不会中断正在读取的句柄。 */
+internal suspend fun writeOpenFileRange(
+    output: ByteWriteChannel,
+    channel: FileChannel,
+    start: Long,
+    endExclusive: Long,
+) {
+    withContext(Dispatchers.IO) {
+        channel.position(start)
+        val buffer = ByteBuffer.allocate(COPY_BUFFER_BYTES)
+        var remaining = endExclusive - start
+        while (remaining > 0) {
+            buffer.clear()
+            buffer.limit(minOf(buffer.capacity().toLong(), remaining).toInt())
+            val read = channel.read(buffer)
+            if (read <= 0) break
+            buffer.flip()
+            val bytes = ByteArray(read)
+            buffer.get(bytes)
+            output.writeFully(bytes)
+            remaining -= read
+        }
+        output.flush()
+    }
 }
 
 /** `FileChannel.position(offset)` + 有界缓冲拷贝：**绝不把整文件读进内存**（音频 60 MiB × 并发 = OOM）。 */
 internal suspend fun writeFileRange(output: ByteWriteChannel, file: Path, start: Long, endExclusive: Long) {
     withContext(Dispatchers.IO) {
         FileChannel.open(file, StandardOpenOption.READ).use { channel ->
-            channel.position(start)
-            val buffer = ByteBuffer.allocate(COPY_BUFFER_BYTES)
-            var remaining = endExclusive - start
-            while (remaining > 0) {
-                buffer.clear()
-                buffer.limit(minOf(buffer.capacity().toLong(), remaining).toInt())
-                val read = channel.read(buffer)
-                if (read <= 0) break
-                buffer.flip()
-                val bytes = ByteArray(read)
-                buffer.get(bytes)
-                output.writeFully(bytes)
-                remaining -= read
-            }
-            output.flush()
+            writeOpenFileRange(output, channel, start, endExclusive)
         }
     }
 }

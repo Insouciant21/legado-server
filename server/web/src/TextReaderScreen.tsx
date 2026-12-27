@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { api, BookRequestContext, SourceLoginBookRefresh, SourceLoginContext, SourceSummary } from './api'
+import { api, ApiRequestError, BookRequestContext, SourceLoginBookRefresh, SourceLoginContext, SourceSummary } from './api'
 import { APP_THEMES } from './AppHeader'
 import { Icon } from './icons'
 import { isLocalBook } from './localBook'
@@ -119,9 +119,19 @@ function contentLines(
   return result
 }
 
+function chapterLogicalIndex(targetChapter: { index?: number } | undefined, arrayIndex: number): number {
+  return typeof targetChapter?.index === 'number' && Number.isFinite(targetChapter.index)
+    ? targetChapter.index
+    : arrayIndex
+}
+
 export function TextReaderScreen({ openBook, startIndex, onClose, onBookChange, onThemeChange, source, theme }: Props) {
   const { t } = useTranslation()
-  const initial = Math.min(Math.max(startIndex, 0), Math.max(openBook.chapters.length - 1, 0))
+  const matchedStart = openBook.chapters.findIndex(item => item.index === startIndex)
+  const initial = matchedStart >= 0
+    ? matchedStart
+    : Math.min(Math.max(startIndex, 0), Math.max(openBook.chapters.length - 1, 0))
+  const initialLogicalIndex = chapterLogicalIndex(openBook.chapters[initial], initial)
   const [index, setIndex] = useState(initial)
   const [content, setContent] = useState('')
   const [title, setTitle] = useState(openBook.chapters[initial]?.title || openBook.details.name)
@@ -130,10 +140,17 @@ export function TextReaderScreen({ openBook, startIndex, onClose, onBookChange, 
   const [tocOpen, setTocOpen] = useState(false)
   const [loginOpen, setLoginOpen] = useState(false)
   const scrollRef = useRef<HTMLElement>(null)
+  const userScrolledRef = useRef(false)
   const refreshedChapter = useRef<{ url: string; content: NonNullable<SourceLoginBookRefresh['content']> } | null>(null)
   const scrollSaveTimer = useRef<number | null>(null)
+  const versionConflictNotifiedRef = useRef(false)
+  const unpersistedNotifiedRef = useRef(false)
+  useEffect(() => {
+    versionConflictNotifiedRef.current = false
+    unpersistedNotifiedRef.current = false
+  }, [openBook.bookUrl, openBook.localFileSha256, openBook.localParsedVersion])
   const restorePosition = useRef<number | null>(
-    openBook.progress?.chapterIndex === initial
+    openBook.progress?.chapterIndex === initialLogicalIndex
       ? Math.min(Math.max(openBook.progress.scrollPosition, 0), 1)
       : 0,
   )
@@ -145,6 +162,8 @@ export function TextReaderScreen({ openBook, startIndex, onClose, onBookChange, 
     tocUrl: openBook.details.tocUrl,
     bookKind: openBook.bookKind || openBook.details.bookKind,
     variables: openBook.details.variables,
+    expectedLocalFileSha256: openBook.localFileSha256,
+    expectedLocalParsedVersion: openBook.localParsedVersion,
   }), [openBook])
 
   useEffect(() => {
@@ -194,24 +213,49 @@ export function TextReaderScreen({ openBook, startIndex, onClose, onBookChange, 
     return () => controller.abort()
   }, [chapter, context, openBook.bookUrl, openBook.bookKind, openBook.details.sourceId])
 
-  const scrollPosition = () => {
+  const scrollPosition = (targetChapter = chapter, targetIndex = index) => {
     const element = scrollRef.current
     const maxScroll = element ? Math.max(0, element.scrollHeight - element.clientHeight) : 0
-    return maxScroll > 0 ? Math.min(1, Math.max(0, (element?.scrollTop ?? 0) / maxScroll)) : 0
+    if (maxScroll > 0) {
+      return Math.min(1, Math.max(0, (element?.scrollTop ?? 0) / maxScroll))
+    }
+    if (!userScrolledRef.current) {
+      const logicalIndex = chapterLogicalIndex(targetChapter, targetIndex)
+      if (restorePosition.current !== null && targetIndex === index) {
+        return Math.min(1, Math.max(0, restorePosition.current))
+      }
+      if (openBook.progress?.chapterIndex === logicalIndex) {
+        return Math.min(1, Math.max(0, openBook.progress.scrollPosition))
+      }
+    }
+    return 0
   }
 
   const persistPosition = (targetIndex = index, targetChapter = chapter, targetTitle = title) => {
     if (!targetChapter || targetChapter.isVolume) return
+    const logicalIndex = chapterLogicalIndex(targetChapter, targetIndex)
     void api.saveProgress(
       openBook.details.sourceId,
       openBook.bookUrl,
       targetChapter.url,
-      targetIndex,
-      scrollPosition(),
+      logicalIndex,
+      scrollPosition(targetChapter, targetIndex),
       targetTitle || targetChapter.title,
       undefined,
       openBook.bookKind || openBook.details.bookKind,
-    )
+      openBook.localFileSha256,
+      openBook.localParsedVersion,
+    ).then(saved => {
+      if (saved?.unpersisted && !unpersistedNotifiedRef.current) {
+        unpersistedNotifiedRef.current = true
+        toast.warning('当前网络不可用且浏览器本地存储空间不足，本次阅读进度未能保存')
+      }
+    }).catch(err => {
+      if (err instanceof ApiRequestError && err.status === 409 && !versionConflictNotifiedRef.current) {
+        versionConflictNotifiedRef.current = true
+        toast.warning(err.message || '本地书籍已更新，当前阅读进度未能保存，请返回书架重新打开')
+      }
+    })
   }
 
   useLayoutEffect(() => {
@@ -227,6 +271,10 @@ export function TextReaderScreen({ openBook, startIndex, onClose, onBookChange, 
   }, [])
 
   const closeReader = () => {
+    if (scrollSaveTimer.current !== null) {
+      window.clearTimeout(scrollSaveTimer.current)
+      scrollSaveTimer.current = null
+    }
     persistPosition()
     onClose()
   }
@@ -260,6 +308,7 @@ export function TextReaderScreen({ openBook, startIndex, onClose, onBookChange, 
       scrollSaveTimer.current = null
     }
     setIndex(nextIndex)
+    const nextLogicalIndex = chapterLogicalIndex(nextChapter, nextIndex)
     onBookChange(nextChapter ? {
       ...book,
       progress: {
@@ -267,17 +316,23 @@ export function TextReaderScreen({ openBook, startIndex, onClose, onBookChange, 
         sourceId: book.details.sourceId,
         bookUrl: book.bookUrl,
         chapterUrl: nextChapter.url,
-        chapterIndex: nextIndex,
+        chapterIndex: nextLogicalIndex,
         scrollPosition: position,
         updatedAt: Date.now(),
       },
-    } : book, nextIndex)
+    } : book, nextLogicalIndex)
   }
 
   const selectChapter = (next: number) => {
     if (next === index) { setTocOpen(false); return }
+    if (scrollSaveTimer.current !== null) {
+      window.clearTimeout(scrollSaveTimer.current)
+      scrollSaveTimer.current = null
+    }
     persistPosition()
-    restorePosition.current = openBook.progress?.chapterIndex === next
+    const nextLogicalIndex = chapterLogicalIndex(openBook.chapters[next], next)
+    userScrolledRef.current = false
+    restorePosition.current = openBook.progress?.chapterIndex === nextLogicalIndex
       ? Math.min(Math.max(openBook.progress.scrollPosition, 0), 1)
       : 0
     setContent('')
@@ -293,6 +348,7 @@ export function TextReaderScreen({ openBook, startIndex, onClose, onBookChange, 
   }
 
   const handleScroll = () => {
+    userScrolledRef.current = true
     if (scrollSaveTimer.current !== null) return
     scrollSaveTimer.current = window.setTimeout(() => {
       scrollSaveTimer.current = null
@@ -305,7 +361,8 @@ export function TextReaderScreen({ openBook, startIndex, onClose, onBookChange, 
     persistPosition(index, chapter, title)
   }, [content, index, loading, title])
 
-  const lines = contentLines(content, openBook.details.sourceId, chapter?.url || '', openBook.bookUrl, index)
+  const currentLogicalIndex = chapterLogicalIndex(chapter, index)
+  const lines = contentLines(content, openBook.details.sourceId, chapter?.url || '', openBook.bookUrl, currentLogicalIndex)
   const progressPct = openBook.chapters.length > 0 ? Math.round(((index + 1) / openBook.chapters.length) * 100) : 0
 
   return (

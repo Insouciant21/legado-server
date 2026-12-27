@@ -5,6 +5,71 @@ local Store = {}
 Store.__index = Store
 local JSON_LIMIT = 16 * 1024 * 1024
 
+local ARTIFACT_MEDIA_EXTENSIONS = {
+    ["application/epub+zip"] = "epub",
+    ["application/x-mobipocket-ebook"] = "mobi",
+    ["application/vnd.amazon.ebook"] = "azw",
+    ["application/vnd.amazon.mobi8-ebook"] = "azw3",
+    ["application/pdf"] = "pdf",
+    ["application/vnd.comicbook+zip"] = "cbz",
+    ["application/vnd.comicbook-rar"] = "cbr",
+}
+
+local ARTIFACT_ALLOWED_EXTENSIONS = {
+    epub = true,
+    mobi = true,
+    azw = true,
+    azw3 = true,
+    pdf = true,
+    cbz = true,
+    cbr = true,
+}
+
+local FIXED_LAYOUT_EXTENSIONS = {
+    pdf = true,
+    cbz = true,
+    cbr = true,
+}
+
+local function artifact_extension(descriptor)
+    if type(descriptor) ~= "table" then return "epub" end
+    local ext = type(descriptor.file_ext) == "string" and descriptor.file_ext:lower() or nil
+    if ext and ARTIFACT_ALLOWED_EXTENSIONS[ext] then return ext end
+    local mapped = type(descriptor.media_type) == "string" and ARTIFACT_MEDIA_EXTENSIONS[descriptor.media_type] or nil
+    return mapped or "epub"
+end
+
+local function is_managed_artifact_name(name)
+    if type(name) ~= "string" then return false end
+    local base = name
+    if base:sub(-5) == ".part" then
+        base = base:sub(1, -6)
+    end
+    local legacy_ext = base:match("^book%.([a-z0-9]+)$")
+    if legacy_ext then
+        return ARTIFACT_ALLOWED_EXTENSIONS[legacy_ext] == true
+    end
+    local sha, ext = base:match("^book%-([0-9a-f]+)%.([a-z0-9]+)$")
+    return sha ~= nil and #sha == 64 and ARTIFACT_ALLOWED_EXTENSIONS[ext] == true
+end
+
+local function valid_artifact_media_type(descriptor)
+    if type(descriptor) ~= "table" or type(descriptor.media_type) ~= "string" then return false end
+    local expected_ext = ARTIFACT_MEDIA_EXTENSIONS[descriptor.media_type]
+    if not expected_ext then return false end
+    if descriptor.file_ext ~= nil then
+        if type(descriptor.file_ext) ~= "string" or descriptor.file_ext:lower() ~= expected_ext then
+            return false
+        end
+    end
+    if descriptor.fixed_layout ~= nil then
+        if type(descriptor.fixed_layout) ~= "boolean" then return false end
+        local expected_fixed = FIXED_LAYOUT_EXTENSIONS[expected_ext] == true
+        if descriptor.fixed_layout ~= expected_fixed then return false end
+    end
+    return true
+end
+
 local function checked(callback)
     local ok, value, other = pcall(callback)
     if not ok then return nil, tostring(value) end
@@ -64,7 +129,7 @@ function Store.new(options)
         max_bundle_bytes = options.max_bundle_bytes or 16 * 1024 * 1024,
         max_content_bytes = options.max_content_bytes or 8 * 1024 * 1024,
         max_expanded_bytes = options.max_expanded_bytes or 32 * 1024 * 1024,
-        max_epub_bytes = options.max_epub_bytes or 128 * 1024 * 1024,
+        max_epub_bytes = options.max_epub_bytes or 260 * 1024 * 1024,
     }, Store)
     need(object.fs:mkdir(object.root))
     need(object.fs:mkdir(object.root .. "/objects"))
@@ -612,9 +677,94 @@ function Store:content_path(hash)
     return self.root .. "/objects/" .. hash:sub(1, 2) .. "/" .. hash .. ".xhtml"
 end
 
-function Store:epub_path(book_id)
+function Store:_artifact_filename(descriptor)
+    local ext = artifact_extension(descriptor)
+    if type(descriptor) == "table" and checksum(descriptor.sha256) then
+        return "book-" .. descriptor.sha256 .. "." .. ext
+    end
+    return "book." .. ext
+end
+
+function Store:_legacy_epub_path(book_id, descriptor)
     need(identifier(book_id), "invalid published book identity")
-    return self.root .. "/shelf/" .. Digest.hex(book_id) .. "/book.epub"
+    local ext = artifact_extension(descriptor)
+    return self.root .. "/shelf/" .. Digest.hex(book_id) .. "/book." .. ext
+end
+
+function Store:epub_path(book_id, descriptor)
+    need(identifier(book_id), "invalid published book identity")
+    local dir = self.root .. "/shelf/" .. Digest.hex(book_id)
+    local versioned = dir .. "/" .. self:_artifact_filename(descriptor)
+    if type(descriptor) == "table" and checksum(descriptor.sha256) then
+        if self.fs:exists(versioned) then return versioned end
+        local legacy = self:_legacy_epub_path(book_id, descriptor)
+        if self.fs:exists(legacy) and self.fs:size(legacy) == descriptor.size_bytes
+                and (self:epub_verification_matches(book_id, descriptor) or self.digest_file(legacy) == descriptor.sha256) then
+            return legacy
+        end
+    end
+    return versioned
+end
+
+function Store:_cleanup_dir_artifacts(dir, active_name, previous_descriptor)
+    if type(self.fs.list) == "function" then
+        local entries = self.fs:list(dir)
+        if type(entries) == "table" then
+            for entry_index, name in ipairs(entries) do
+                if type(name) == "string" and name ~= active_name and is_managed_artifact_name(name) then
+                    pcall(self.fs.remove, self.fs, dir .. "/" .. name)
+                end
+            end
+            return
+        end
+    end
+    if type(previous_descriptor) == "table" and not self:is_null(previous_descriptor) then
+        local prev_name = self:_artifact_filename(previous_descriptor)
+        if prev_name ~= active_name then
+            local stale = dir .. "/" .. prev_name
+            if self.fs:exists(stale) then pcall(self.fs.remove, self.fs, stale) end
+            local stale_part = stale .. ".part"
+            if self.fs:exists(stale_part) then pcall(self.fs.remove, self.fs, stale_part) end
+        end
+    end
+    for ext_name in pairs(ARTIFACT_ALLOWED_EXTENSIONS) do
+        local legacy = "book." .. ext_name
+        if legacy ~= active_name then
+            local stale = dir .. "/" .. legacy
+            if self.fs:exists(stale) then pcall(self.fs.remove, self.fs, stale) end
+            local stale_part = stale .. ".part"
+            if self.fs:exists(stale_part) then pcall(self.fs.remove, self.fs, stale_part) end
+        end
+    end
+end
+
+function Store:_cleanup_other_artifacts(book_id, active_descriptor, previous_descriptor)
+    if not identifier(book_id) then return end
+    local dir = self.root .. "/shelf/" .. Digest.hex(book_id)
+    local active_name = nil
+    if type(active_descriptor) == "table" and not self:is_null(active_descriptor) then
+        local active_path = self:epub_path(book_id, active_descriptor)
+        active_name = active_path:match("([^/]+)$")
+    end
+    self:_cleanup_dir_artifacts(dir, active_name, previous_descriptor)
+end
+
+function Store:_cleanup_unreferenced_shelf_dirs(active_books)
+    if type(self.fs.list) ~= "function" then return end
+    local shelf_root = self.root .. "/shelf"
+    local dirs = self.fs:list(shelf_root)
+    if type(dirs) ~= "table" then return end
+    local active_hashes = {}
+    for book_id in pairs(active_books or {}) do
+        if identifier(book_id) then
+            active_hashes[Digest.hex(book_id)] = true
+        end
+    end
+    for dir_index, dir_name in ipairs(dirs) do
+        if type(dir_name) == "string" and checksum(dir_name) and not active_hashes[dir_name] then
+            self:_cleanup_dir_artifacts(shelf_root .. "/" .. dir_name, nil, nil)
+        end
+    end
 end
 
 function Store:_epub_verifications()
@@ -647,7 +797,7 @@ end
 function Store:book_epub_valid(book, verify_hash)
     local epub = type(book) == "table" and book.epub or nil
     if not epub or self:is_null(epub) then return false end
-    local path = self:epub_path(book.book_id)
+    local path = self:epub_path(book.book_id, epub)
     if not self.fs:exists(path) or self.fs:size(path) ~= epub.size_bytes then return false end
     if self:epub_verification_matches(book.book_id, epub) then return true end
     if verify_hash ~= true or self.digest_file(path) ~= epub.sha256 then return false end
@@ -659,16 +809,20 @@ function Store:install_book_epub(book_id, descriptor, fetch)
         need(identifier(book_id) and type(descriptor) == "table"
             and checksum(descriptor.sha256) and integer(descriptor.size_bytes)
             and descriptor.size_bytes > 0 and descriptor.size_bytes <= self.max_epub_bytes
-            and descriptor.media_type == "application/epub+zip"
+            and valid_artifact_media_type(descriptor)
             and identifier(descriptor.binding_version) and identifier(descriptor.toc_version),
-            "invalid published EPUB descriptor")
-        local target = self:epub_path(book_id)
-        if self.fs:exists(target) and self.fs:size(target) == descriptor.size_bytes
+            "invalid published artifact descriptor")
+        -- Versioned path (book-<sha256>.<ext>) guarantees same-extension replacements
+        -- never overwrite the currently active artifact before state.json commits.
+        local dir = self.root .. "/shelf/" .. Digest.hex(book_id)
+        local target = dir .. "/" .. self:_artifact_filename(descriptor)
+        local existing = self:epub_path(book_id, descriptor)
+        if self.fs:exists(existing) and self.fs:size(existing) == descriptor.size_bytes
         then
             if self:epub_verification_matches(book_id, descriptor) then
                 return true
             end
-            if self.digest_file(target) == descriptor.sha256 then
+            if self.digest_file(existing) == descriptor.sha256 then
                 need(self:_record_epub_verification(book_id, descriptor))
                 return true
             end
@@ -710,10 +864,10 @@ function Store:install_book_epub(book_id, descriptor, fetch)
             return true
         end
         need(fetched, type(fetch_err) == "table" and fetch_err.message or fetch_err)
-        need(closed and writer:size() == descriptor.size_bytes, close_err or "incomplete EPUB download")
+        need(closed and writer:size() == descriptor.size_bytes, close_err or "incomplete book download")
         if self.digest_file(pending) ~= descriptor.sha256 then
             self.fs:remove(pending)
-            error("EPUB checksum mismatch", 0)
+            error("book artifact checksum mismatch", 0)
         end
         need(self.fs:rename(pending, target))
         need(self:_record_epub_verification(book_id, descriptor))
@@ -873,10 +1027,10 @@ function Store:_validate_book(book)
         need(type(epub) == "table" and checksum(epub.sha256)
             and integer(epub.size_bytes) and epub.size_bytes > 0
             and epub.size_bytes <= self.max_epub_bytes
-            and epub.media_type == "application/epub+zip"
+            and valid_artifact_media_type(epub)
             and epub.binding_version == book.binding_version
             and epub.toc_version == book.toc_version,
-            "invalid published EPUB identity")
+            "invalid published artifact identity")
     end
     local ids = {}
     for array_index, chapter in ipairs(book.chapters) do
@@ -921,6 +1075,7 @@ function Store:apply_sync(response)
             and (identifier(response.publication_id) or empty_reset)
             and type(response.reset) == "boolean", "invalid sync batch identity")
         local next_state
+        local previous_epubs = {}
         local meta, meta_err = self:_sync_meta()
         need(meta, meta_err)
         if response.reset then
@@ -942,6 +1097,11 @@ function Store:apply_sync(response)
             end
             if meta.last_sync_id == response.sync_id and meta.cursor == response.next_cursor then return true, false end
             need(response.from_cursor == meta.cursor, "sync cursor does not match local confirmed version")
+            for prev_id, prev_book in pairs(state.books or {}) do
+                if type(prev_book) == "table" and not self:is_null(prev_book.epub) then
+                    previous_epubs[prev_id] = prev_book.epub
+                end
+            end
             next_state = state
         end
         self:_progress_transaction(function()
@@ -991,6 +1151,17 @@ function Store:apply_sync(response)
             need(self:_save("progress", progress))
         end)
         self:_save("state", next_state)
+        -- Only clean up stale/deleted format artifacts AFTER the new shelf snapshot is durably saved.
+        for book_index, book in ipairs(response.books) do
+            local active_desc = not self:is_null(book.epub) and book.epub or nil
+            self:_cleanup_other_artifacts(book.book_id, active_desc, previous_epubs[book.book_id])
+        end
+        for tombstone_index, tombstone in ipairs(response.deleted_books) do
+            self:_cleanup_other_artifacts(tombstone.book_id, nil, previous_epubs[tombstone.book_id])
+        end
+        if response.reset then
+            self:_cleanup_unreferenced_shelf_dirs(next_state.books)
+        end
         -- The old cursor deliberately remains until the server has accepted
         -- this exact ack. A crash between activation and ack is recoverable.
         return true, true
@@ -1042,6 +1213,12 @@ function Store:apply_v2_library(response)
         end
         if stream.last_sync_id == response.batch_id and stream.cursor == response.next_cursor then return true, false end
         if not response.reset then need(response.from_cursor == stream.cursor, "v2 library cursor mismatch") end
+        local previous_epubs = {}
+        for prev_id, prev_book in pairs(state.books or {}) do
+            if type(prev_book) == "table" and not self:is_null(prev_book.epub) then
+                previous_epubs[prev_id] = prev_book.epub
+            end
+        end
         local next_state = response.reset and {
             protocol_version = 1,
             progress_stream_version = 2,
@@ -1095,6 +1272,22 @@ function Store:apply_v2_library(response)
             last_sync_id = stream.last_sync_id,
         }
         need(self:_save("state", next_state))
+        -- Only clean up stale/deleted format artifacts AFTER the new shelf snapshot is durably saved.
+        for book_index, wire_book in ipairs(response.books) do
+            local active_desc = not self:is_null(wire_book.epub) and wire_book.epub or nil
+            self:_cleanup_other_artifacts(wire_book.book_id, active_desc, previous_epubs[wire_book.book_id])
+        end
+        for tombstone_index, tombstone in ipairs(response.deleted_books) do
+            self:_cleanup_other_artifacts(tombstone.book_id, nil, previous_epubs[tombstone.book_id])
+        end
+        for prev_id, prev_desc in pairs(previous_epubs) do
+            if not next_state.books[prev_id] then
+                self:_cleanup_other_artifacts(prev_id, nil, prev_desc)
+            end
+        end
+        if response.reset then
+            self:_cleanup_unreferenced_shelf_dirs(next_state.books)
+        end
         return true, true
     end)
 end

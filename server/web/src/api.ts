@@ -3,8 +3,19 @@ import {
   getOfflineChapter,
   saveShelfSnapshot,
   getShelfSnapshot,
-  enqueueOfflineProgress,
+  enqueueOfflineProgressLocked,
+  confirmOfflineProgressSubmitted,
+  pruneOfflineProgressBefore,
+  writeSyncExitProgress,
+  clearSyncExitProgress,
+  withBookNetworkLock,
+  withBookStorageLock,
+  trackBookRegistration,
+  trackBookSave,
+  prepareOfflineProgressForSubmit,
+  nextProgressClientStamp,
   flushOfflineProgress,
+  type OfflineProgressItem,
 } from './offlineStorage'
 import i18n, { getCurrentLocale } from './i18n'
 
@@ -63,11 +74,11 @@ export type Chapter = {
   tag?: string
   wordCount?: string
 }
-export type ReadingProgress = { sourceId: string; bookUrl: string; chapterUrl: string; chapterIndex: number; scrollPosition: number; positionStarted?: boolean; updatedAt: number; positionMs?: number | null; bookKind?: string }
+export type ReadingProgress = { sourceId: string; bookUrl: string; chapterUrl: string; chapterIndex: number; scrollPosition: number; positionStarted?: boolean; updatedAt: number; positionMs?: number | null; bookKind?: string; unpersisted?: boolean }
 /** 手机端进度文件（bookProgress/*.json）同步配置 */
 
 export type ProgressMergeResponse = { source: 'file' | 'database'; progress?: ReadingProgress; fileFound: boolean; alignedIndex?: number }
-export type BookshelfItem = { sourceId: string; bookUrl: string; name: string; author?: string; tocUrl: string; coverKey?: string; coverUrl?: string; chapterIndex?: number; scrollPosition?: number; lastReadAt: number; cachedChapters: number; totalChapters: number; catalogChapters: number; latestChapterTitle?: string | null; latestChapterTime: number; lastCheckTime: number; lastCheckCount: number; canUpdate: boolean; updateError: boolean; cacheState: 'idle' | 'pending' | 'caching' | 'ready' | 'failed' | 'paused'; cacheError?: string; completed: boolean; isUnread: boolean; isReading: boolean; isReadFinished: boolean; alternateSources?: SearchResult[]; groupName?: string; bookKind?: string; variable?: string }
+export type BookshelfItem = { sourceId: string; bookUrl: string; name: string; author?: string; tocUrl: string; coverKey?: string; coverUrl?: string; chapterIndex?: number; scrollPosition?: number; lastReadAt: number; cachedChapters: number; totalChapters: number; catalogChapters: number; latestChapterTitle?: string | null; latestChapterTime: number; lastCheckTime: number; lastCheckCount: number; canUpdate: boolean; updateError: boolean; cacheState: 'idle' | 'pending' | 'caching' | 'ready' | 'failed' | 'paused'; cacheError?: string; completed: boolean; isUnread: boolean; isReading: boolean; isReadFinished: boolean; alternateSources?: SearchResult[]; groupName?: string; bookKind?: string; variable?: string; localFileSha256?: string; localFileExt?: string; localFileSize?: number; localDeliveryMode?: string; localPageCount?: number; localParsedVersion?: string }
 export type BookshelfWrite = { sourceId: string; bookUrl: string; name: string; author?: string; tocUrl: string; coverUrl?: string; alternateSources?: SearchResult[]; groupName?: string; bookKind?: string; catalogChapters?: number }
 export type BookshelfRefreshTarget = { sourceId: string; bookUrl: string }
 export type BookshelfRefreshItemStatus = { sourceId: string; bookUrl: string; name: string; state: 'queued' | 'running' | 'succeeded' | 'failed'; error?: string | null; previousChapters: number; totalChapters: number; newChapters: number }
@@ -229,8 +240,20 @@ export type KindleConflictResolutionResponse = {
 }
 
 // Safari momentum scrolling can schedule several saves while a production request is still in flight.
-// Serialize saves per book so an older response cannot arrive after a newer position and overwrite it.
-const progressSaveQueues = new Map<string, Promise<void>>()
+// Network submission lock (`withBookNetworkLock`) is shared with orphan exit promotion so both follow
+// the strict lock order: `legado-progress:<book>` (outer) -> `legado-progress-reg:<book>` (inner).
+const latestProgressSeqByBook = new Map<string, number>()
+
+function serializeBookProgress<T>(sourceId: string, bookUrl: string, task: () => Promise<T>): Promise<T> {
+  return withBookNetworkLock(sourceId, bookUrl, task)
+}
+
+function localContentCacheVersion(context?: BookRequestContext): string | undefined {
+  const sha = context?.expectedLocalFileSha256?.trim().toLowerCase()
+  const parsed = context?.expectedLocalParsedVersion?.trim()
+  if (sha && parsed) return `${sha}:${parsed}`
+  return parsed || sha || undefined
+}
 export type BookshelfSourceSwitch = { oldSourceId: string; oldBookUrl: string; book: BookshelfWrite; alternateSources?: SearchResult[] }
 export type BookGroup = { id: number; name: string; sortOrder: number; bookCount: number }
 export type BookshelfBatchRequest = {
@@ -488,8 +511,61 @@ export type NetworkImportPreview = {
   invalidCount: number
   sources: NetworkImportPreviewItem[]
 }
-export type LocalBookImportItem = { filename: string; success: boolean; bookUrl?: string; name?: string; author?: string; totalChapters: number; error?: string }
-export type LocalBookImportResponse = { total: number; imported: number; failed: number; results: LocalBookImportItem[] }
+export type LocalBookImportItem = {
+  filename: string
+  success: boolean
+  bookUrl?: string
+  name?: string
+  author?: string
+  totalChapters: number
+  error?: string
+  status?: 'imported' | 'duplicate' | 'replaced' | 'failed'
+  sha256?: string
+  fileExt?: string
+  fileSize?: number
+  deliveryMode?: string
+  existingBookUrl?: string
+  existingName?: string
+  existingSha256?: string
+}
+export type LocalBookImportResponse = {
+  total: number
+  imported: number
+  failed: number
+  results: LocalBookImportItem[]
+  duplicated?: number
+  replaced?: number
+}
+export type LocalBookImportJobStatus = {
+  jobId: string
+  state: 'queued' | 'processing' | 'completed' | 'failed'
+  total: number
+  processed: number
+  imported: number
+  duplicated: number
+  replaced: number
+  failed: number
+  results: LocalBookImportItem[]
+  error?: string | null
+}
+export type LocalBookUploadOptions = {
+  deliveryMode?: 'raw_file' | 'parsed_epub'
+  duplicateAction?: 'skip' | 'replace' | 'keep_both'
+  replaceBookUrl?: string
+  expectedReplaceSha256?: string
+  onProgress?: (loaded: number, total: number, percent: number) => void
+}
+export type LocalComicPage = {
+  index: number
+  name: string
+  url: string
+}
+export type LocalComicPagesResponse = {
+  bookUrl: string
+  name: string
+  totalPages: number
+  pages: LocalComicPage[]
+}
 /** 单本本地书的重新解析结果。`status` 取 `reparsed` / `skipped` / `failed`。 */
 export type LocalReparseItem = { bookUrl: string; name: string; chapters: number; status: 'reparsed' | 'skipped' | 'failed'; error?: string | null }
 export type LocalReparseResponse = { total: number; reparsed: number; skipped: number; failed: number; chapters: number; items: LocalReparseItem[] }
@@ -514,6 +590,8 @@ export type BookRequestContext = {
   tocUrl?: string
   bookKind?: string
   variables?: Record<string, string>
+  expectedLocalFileSha256?: string
+  expectedLocalParsedVersion?: string
 }
 
 export type BatchSourceAction = 'enable' | 'disable' | 'delete' | 'set_group'
@@ -871,6 +949,59 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   return response.status === 204 ? undefined as T : response.json() as Promise<T>
 }
 
+function uploadMultipartWithProgress<T>(
+  url: string,
+  files: File[],
+  options?: LocalBookUploadOptions,
+): Promise<T> {
+  const formData = new FormData()
+  if (options?.deliveryMode) formData.append('deliveryMode', options.deliveryMode)
+  if (options?.duplicateAction) formData.append('duplicateAction', options.duplicateAction)
+  if (options?.replaceBookUrl) formData.append('replaceBookUrl', options.replaceBookUrl)
+  if (options?.expectedReplaceSha256) formData.append('expectedReplaceSha256', options.expectedReplaceSha256)
+  for (const file of files) {
+    formData.append('file', file, file.name)
+  }
+  return new Promise<T>((resolve, reject) => {
+    const xhr = new XMLHttpRequest()
+    xhr.open('POST', url, true)
+    xhr.withCredentials = true
+    if (csrfToken) xhr.setRequestHeader('X-CSRF-Token', csrfToken)
+    xhr.setRequestHeader('Accept-Language', getCurrentLocale())
+    if (options?.onProgress) {
+      xhr.upload.onprogress = event => {
+        if (event.lengthComputable && event.total > 0) {
+          const percent = Math.min(100, Math.max(0, Math.round((event.loaded / event.total) * 100)))
+          options.onProgress?.(event.loaded, event.total, percent)
+        }
+      }
+    }
+    xhr.onerror = () => reject(new Error(i18n.t('shelf.importLocalBooksFailed', '本地书籍上传失败')))
+    xhr.onabort = () => reject(new Error('上传已取消'))
+    xhr.onload = () => {
+      let body: unknown = null
+      try {
+        body = xhr.responseText ? JSON.parse(xhr.responseText) : null
+      } catch {
+        body = null
+      }
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve(body as T)
+      } else {
+        const errBody = body as { message?: string; error?: { message?: string; code?: string } } | null
+        reject(
+          new ApiRequestError(
+            errBody?.error?.message ?? errBody?.message ?? xhr.statusText ?? i18n.t('shelf.importLocalBooksFailed', '本地书籍上传失败'),
+            xhr.status,
+            errBody?.error?.code,
+          ),
+        )
+      }
+    }
+    xhr.send(formData)
+  })
+}
+
 export const api = {
   session: () => request<{ authenticated: boolean; csrfToken?: string }>('/api/auth/session'),
   login: (password: string) => request<{ csrfToken: string }>('/api/auth/login', { method: 'POST', body: JSON.stringify({ password }) }),
@@ -1060,6 +1191,7 @@ export const api = {
   chapters: (sourceId: string, bookUrl: string, tocUrl?: string, context?: BookRequestContext, signal?: AbortSignal) =>
     request<Chapter[]>('/api/books/chapters', { method: 'POST', body: JSON.stringify({ sourceId, bookUrl, tocUrl, ...context }), signal }),
   content: async (sourceId: string, chapterUrl: string, bookUrl?: string, signal?: AbortSignal, context?: BookRequestContext) => {
+    const cacheVersion = localContentCacheVersion(context)
     try {
       const res = await request<{ title?: string; content: string }>('/api/books/content', {
         method: 'POST',
@@ -1071,16 +1203,22 @@ export const api = {
           bookAuthor: context?.author,
           bookKind: context?.bookKind,
           variables: context?.variables,
+          expectedLocalFileSha256: context?.expectedLocalFileSha256,
+          expectedLocalParsedVersion: context?.expectedLocalParsedVersion,
         }),
         signal,
       })
       if (res?.content && bookUrl) {
-        void putOfflineChapter(sourceId, bookUrl, chapterUrl, res.title || null, res.content)
+        void putOfflineChapter(sourceId, bookUrl, chapterUrl, res.title || null, res.content, cacheVersion)
       }
       return res
     } catch (err) {
+      // 版本冲突 (409) 时严禁回退到其他版本的离线缓存
+      if (err instanceof ApiRequestError && err.status === 409) {
+        throw err
+      }
       if (bookUrl) {
-        const offline = await getOfflineChapter(sourceId, bookUrl, chapterUrl)
+        const offline = await getOfflineChapter(sourceId, bookUrl, chapterUrl, cacheVersion)
         if (offline && offline.content) {
           return { title: offline.title ?? undefined, content: offline.content }
         }
@@ -1109,32 +1247,187 @@ export const api = {
       signal,
     }),
   progress: (sourceId: string, bookUrl: string, signal?: AbortSignal) => request<ReadingProgress | undefined>(`/api/reading-progress?sourceId=${encodeURIComponent(sourceId)}&bookUrl=${encodeURIComponent(bookUrl)}`, { signal }),
-  saveProgress: async (sourceId: string, bookUrl: string, chapterUrl: string, chapterIndex: number, scrollPosition: number, chapterTitle?: string, positionMs?: number, bookKind?: string) => {
-    const progressItem = { sourceId, bookUrl, chapterUrl, chapterIndex, scrollPosition, positionMs, bookKind, updatedAt: Date.now() }
-    const queueKey = `${sourceId}\u0000${bookUrl}`
-    const previous = progressSaveQueues.get(queueKey) ?? Promise.resolve()
-    const operation = previous.catch(() => undefined).then(async () => {
-      enqueueOfflineProgress(progressItem)
-      try {
-        // chapterTitle 一并提交，服务端写 bookProgress 进度文件时直接用，免去回查目录缓存；
-        // positionMs 只在有声书里带（服务端 `position_ms`，与手机端 durChapterPos 同语义）；
-        // bookKind 用于区分小说/听书/漫画进度文件，避免同名书籍互相覆盖
-        const res = await request<ReadingProgress>('/api/reading-progress', { method: 'PUT', body: JSON.stringify({ sourceId, bookUrl, chapterUrl, chapterIndex, scrollPosition, chapterTitle, positionMs, bookKind }) })
-        void flushOfflineProgress(async (item) => {
-          await request<ReadingProgress>('/api/reading-progress', { method: 'PUT', body: JSON.stringify(item) })
-        })
-        return res
-      } catch {
-        return { sourceId, bookUrl, chapterUrl, chapterIndex, scrollPosition, positionMs, bookKind, updatedAt: progressItem.updatedAt }
+  /** 直接提交单条离线进度（在按书网络锁内通过存储锁原子重读、核实有效性并按需定序，避免跨标签页竞争与过期退出记录抢占高序号）。 */
+  submitOfflineProgress: (item: OfflineProgressItem): Promise<ReadingProgress | null> =>
+    serializeBookProgress(item.sourceId, item.bookUrl, async () => {
+      const liveItem = await prepareOfflineProgressForSubmit(item)
+      if (!liveItem) {
+        return null
       }
-    })
-    const marker = operation.then(() => undefined, () => undefined)
-    progressSaveQueues.set(queueKey, marker)
-    try {
-      return await operation
-    } finally {
-      if (progressSaveQueues.get(queueKey) === marker) progressSaveQueues.delete(queueKey)
+      try {
+        const res = await request<ReadingProgress>('/api/reading-progress', {
+          method: 'PUT',
+          body: JSON.stringify({
+            sourceId: liveItem.sourceId,
+            bookUrl: liveItem.bookUrl,
+            chapterUrl: liveItem.chapterUrl,
+            chapterIndex: liveItem.chapterIndex,
+            scrollPosition: liveItem.scrollPosition,
+            chapterTitle: liveItem.chapterTitle,
+            positionMs: liveItem.positionMs,
+            bookKind: liveItem.bookKind,
+            expectedLocalFileSha256: liveItem.expectedLocalFileSha256,
+            expectedLocalParsedVersion: liveItem.expectedLocalParsedVersion,
+            clientId: liveItem.clientId,
+            clientSeq: liveItem.clientSeq,
+          }),
+        })
+        await confirmOfflineProgressSubmitted(liveItem)
+        return res
+      } catch (err) {
+        if (err instanceof ApiRequestError && err.status === 409) {
+          await confirmOfflineProgressSubmitted(liveItem)
+        }
+        throw err
+      }
+    }),
+  saveProgress: (
+    sourceId: string,
+    bookUrl: string,
+    chapterUrl: string,
+    chapterIndex: number,
+    scrollPosition: number,
+    chapterTitle?: string,
+    positionMs?: number,
+    bookKind?: string,
+    expectedLocalFileSha256?: string,
+    expectedLocalParsedVersion?: string,
+  ) => {
+    const queueKey = `${sourceId}\u0000${bookUrl}`
+    const memSeq = (latestProgressSeqByBook.get(queueKey) ?? 0) + 1
+    latestProgressSeqByBook.set(queueKey, memSeq)
+    const now = Date.now()
+    const baseProgressItem: OfflineProgressItem = {
+      sourceId,
+      bookUrl,
+      chapterUrl,
+      chapterIndex,
+      scrollPosition,
+      chapterTitle,
+      positionMs,
+      bookKind,
+      expectedLocalFileSha256,
+      expectedLocalParsedVersion,
+      updatedAt: now,
     }
+    // 页面退出同步兜底：按独立 exitId 键同步写入，常规路径经由 18 字符头指针哨兵零扫描链接前驱
+    const { exitId, prevExitId, extraPrevExitIds, startAt, observedConfirmNonce } = writeSyncExitProgress(baseProgressItem)
+    // 将整笔保存（登记 + 在线 PUT）登记到本书在飞保存表，确保存储不可写时快速重开也能等待在飞 PUT 完成
+    const saveOperation = (async () => {
+      // 阶段 1：直接申请跨标签页 FIFO 短时存储锁，在操作发生当下完成定序与单键原子落盘（同时持久化 originExitId）
+      let registered: {
+        stamp: ReturnType<typeof nextProgressClientStamp>
+        eventId: string
+        persisted: boolean
+        exitRetained: boolean
+        supersededEventIds: string[]
+      }
+      try {
+        registered = await trackBookRegistration(
+          sourceId,
+          bookUrl,
+          withBookStorageLock(sourceId, bookUrl, async () => {
+            const stamp = nextProgressClientStamp(sourceId, bookUrl)
+            const progressItem: OfflineProgressItem = {
+              ...baseProgressItem,
+              originExitId: exitId ?? undefined,
+              clientId: stamp.clientId,
+              clientSeq: stamp.clientSeq,
+            }
+            const { eventId, persisted, exitRetained, supersededEventIds } = await enqueueOfflineProgressLocked(
+              progressItem,
+              stamp,
+              {
+                ownExitId: exitId,
+                prevExitId,
+                extraPrevExitIds,
+                saveStartAt: startAt,
+                observedConfirmNonce,
+              },
+            )
+            return { stamp, eventId, persisted, exitRetained, supersededEventIds }
+          }),
+        )
+      } catch (regErr) {
+        await clearSyncExitProgress(sourceId, bookUrl, exitId, expectedLocalFileSha256, expectedLocalParsedVersion)
+        throw regErr
+      }
+      const { stamp, eventId, persisted, exitRetained, supersededEventIds } = registered
+
+      // 阶段 2：在按书网络提交锁内执行 PUT；确认或 409 后通过同一把存储锁原子清理，彻底消除跨标签页读→删竞争。
+      return serializeBookProgress(sourceId, bookUrl, async () => {
+        if ((latestProgressSeqByBook.get(queueKey) ?? 0) > memSeq) {
+          return { sourceId, bookUrl, chapterUrl, chapterIndex, scrollPosition, positionMs, bookKind, updatedAt: now }
+        }
+        try {
+          const res = await request<ReadingProgress>('/api/reading-progress', {
+            method: 'PUT',
+            body: JSON.stringify({
+              sourceId,
+              bookUrl,
+              chapterUrl,
+              chapterIndex,
+              scrollPosition,
+              chapterTitle,
+              positionMs,
+              bookKind,
+              expectedLocalFileSha256,
+              expectedLocalParsedVersion,
+              clientId: stamp.clientId,
+              clientSeq: stamp.clientSeq,
+            }),
+          })
+          await pruneOfflineProgressBefore(
+            sourceId,
+            bookUrl,
+            stamp,
+            expectedLocalFileSha256,
+            expectedLocalParsedVersion,
+            supersededEventIds,
+            eventId,
+            exitId,
+            {
+              saveStartAt: startAt,
+              ownPersisted: persisted,
+              ownExitPersisted: exitRetained,
+            },
+          )
+          void flushOfflineProgress(item => api.submitOfflineProgress(item))
+          return res
+        } catch (err) {
+          if (err instanceof ApiRequestError && err.status === 409) {
+            await pruneOfflineProgressBefore(
+              sourceId,
+              bookUrl,
+              stamp,
+              expectedLocalFileSha256,
+              expectedLocalParsedVersion,
+              supersededEventIds,
+              eventId,
+              exitId,
+              {
+                saveStartAt: startAt,
+                ownPersisted: persisted,
+                ownExitPersisted: exitRetained,
+              },
+            )
+            throw err
+          }
+          return {
+            sourceId,
+            bookUrl,
+            chapterUrl,
+            chapterIndex,
+            scrollPosition,
+            positionMs,
+            bookKind,
+            updatedAt: now,
+            unpersisted: !persisted && !exitRetained,
+          }
+        }
+      })
+    })()
+    return trackBookSave(sourceId, bookUrl, saveOperation)
   },
   bookshelf: async () => {
     try {
@@ -1262,27 +1555,22 @@ export const api = {
     request<LocalReparseResponse>('/api/bookshelf/reparse-local', { method: 'POST', body: JSON.stringify(filter ?? {}) }),
   // customVariable：书籍变量里的 `custom` 键（Legado 的 `putCustomVariable`）。
   // 省略 = 不动已有变量；传字符串 = 写入。有声书用它切换朗读者/音色。
-  updateBookshelfInfo: (data: { sourceId: string; bookUrl: string; name: string; author?: string; coverUrl?: string; coverKey?: string; groupName?: string; alternateSources?: SearchResult[]; customVariable?: string }) => request<BookshelfItem>('/api/bookshelf/info', { method: 'PUT', body: JSON.stringify(data) }),
+  updateBookshelfInfo: (data: { sourceId: string; bookUrl: string; name: string; author?: string; coverUrl?: string; coverKey?: string; groupName?: string; alternateSources?: SearchResult[]; customVariable?: string; localDeliveryMode?: string }) => request<BookshelfItem>('/api/bookshelf/info', { method: 'PUT', body: JSON.stringify(data) }),
   switchBookshelfSource: (value: BookshelfSourceSwitch) => request<BookshelfItem>('/api/bookshelf/switch-source', { method: 'POST', body: JSON.stringify(value) }),
-  importLocalBooks: async (files: File[]): Promise<LocalBookImportResponse> => {
-    const formData = new FormData()
-    for (const file of files) {
-      formData.append('file', file, file.name)
-    }
-    const headers = new Headers()
-    if (csrfToken) headers.set('X-CSRF-Token', csrfToken)
-    const response = await fetch('/api/bookshelf/import-local', {
-      method: 'POST',
-      headers,
-      credentials: 'same-origin',
-      body: formData,
-    })
-    if (!response.ok) {
-      const err = await response.json().catch(() => ({ message: response.statusText })) as { message?: string }
-      throw new Error(err.message ?? i18n.t('shelf.importLocalBooksFailed', '本地书籍上传失败'))
-    }
-    return response.json() as Promise<LocalBookImportResponse>
+  importLocalBooks: (files: File[], options?: LocalBookUploadOptions): Promise<LocalBookImportResponse> => {
+    return uploadMultipartWithProgress<LocalBookImportResponse>('/api/bookshelf/import-local', files, options)
   },
+  startLocalBookImportJob: (files: File[], options?: LocalBookUploadOptions): Promise<LocalBookImportJobStatus> => {
+    return uploadMultipartWithProgress<LocalBookImportJobStatus>('/api/bookshelf/import-local/jobs', files, options)
+  },
+  getLocalBookImportJob: (jobId: string): Promise<LocalBookImportJobStatus> =>
+    request<LocalBookImportJobStatus>(`/api/bookshelf/import-local/jobs/${encodeURIComponent(jobId)}`),
+  localBookFileUrl: (bookUrl: string, download = false, version?: string): string =>
+    `/api/bookshelf/local-file?bookUrl=${encodeURIComponent(bookUrl)}${download ? '&download=1' : ''}${version ? `&v=${encodeURIComponent(version)}` : ''}`,
+  localComicPages: (bookUrl: string, version?: string): Promise<LocalComicPagesResponse> =>
+    request<LocalComicPagesResponse>(
+      `/api/bookshelf/local-comic/pages?bookUrl=${encodeURIComponent(bookUrl)}${version ? `&v=${encodeURIComponent(version)}` : ''}`,
+    ),
   bookGroups: () => request<BookGroup[]>('/api/bookshelf/groups'),
   createBookGroup: (name: string) => request<BookGroup>('/api/bookshelf/groups', { method: 'POST', body: JSON.stringify({ name }) }),
   renameBookGroup: (oldName: string, newName: string) => request<BookGroup>('/api/bookshelf/groups/rename', { method: 'PUT', body: JSON.stringify({ oldName, newName }) }),
@@ -1308,7 +1596,7 @@ export const api = {
     }
     return response.json() as Promise<CoverUploadResponse>
   },
-  mergeProgress: (data: { sourceId: string; bookUrl: string; chapters: Chapter[]; bookKind?: string }) =>
+  mergeProgress: (data: { sourceId: string; bookUrl: string; chapters: Chapter[]; bookKind?: string; expectedLocalFileSha256?: string; expectedLocalParsedVersion?: string }) =>
     request<ProgressMergeResponse>('/api/progress-sync/merge', { method: 'POST', body: JSON.stringify(data) }),
 
   // 订阅源（RSS）接口

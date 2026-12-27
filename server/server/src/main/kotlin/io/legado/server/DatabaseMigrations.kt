@@ -46,6 +46,49 @@ internal fun Database.migrateReadingProgress(db: Connection) {
     if ("position_started" !in columns) {
         db.createStatement().use { it.executeUpdate("alter table reading_progress add column position_started integer not null default 0") }
     }
+    if ("last_client_id" !in columns) {
+        db.createStatement().use { it.executeUpdate("alter table reading_progress add column last_client_id text") }
+    }
+    if ("last_client_seq" !in columns) {
+        db.createStatement().use { it.executeUpdate("alter table reading_progress add column last_client_seq integer") }
+    }
+    db.createStatement().use {
+        it.executeUpdate(
+            """
+            create table if not exists reading_progress_client_seq (
+              source_id text not null,
+              book_url text not null,
+              client_id text not null,
+              last_seq integer not null,
+              updated_at integer not null,
+              primary key (source_id, book_url, client_id)
+            )
+            """.trimIndent(),
+        )
+    }
+    // 幂等迁移历史 reading_progress.last_client_id / last_client_seq 水位到独立序号表，冲突时保留较大序号
+    db.createStatement().use {
+        it.executeUpdate(
+            """
+            insert into reading_progress_client_seq(source_id, book_url, client_id, last_seq, updated_at)
+            select source_id, book_url, trim(last_client_id), last_client_seq, updated_at
+            from reading_progress
+            where last_client_id is not null
+              and trim(last_client_id) != ''
+              and last_client_seq is not null
+              and last_client_seq > 0
+            on conflict(source_id, book_url, client_id) do update set
+              last_seq = case
+                when excluded.last_seq > reading_progress_client_seq.last_seq then excluded.last_seq
+                else reading_progress_client_seq.last_seq
+              end,
+              updated_at = case
+                when excluded.last_seq > reading_progress_client_seq.last_seq then excluded.updated_at
+                else reading_progress_client_seq.updated_at
+              end
+            """.trimIndent(),
+        )
+    }
     db.createStatement().use {
         it.executeUpdate(
             """
@@ -74,8 +117,48 @@ internal fun Database.migrateBookshelf(db: Connection) {
     // 幂等：老库补列，新库由 create table 之外的这条也安全（列已存在则跳过）。
     if ("variable" !in columns) db.createStatement().use { it.executeUpdate("alter table book_shelf add column variable text") }
     if ("use_replace_rule" !in columns) db.createStatement().use { it.executeUpdate("alter table book_shelf add column use_replace_rule integer not null default 1") }
+    if ("local_file_sha256" !in columns) db.createStatement().use { it.executeUpdate("alter table book_shelf add column local_file_sha256 text") }
+    if ("local_file_ext" !in columns) db.createStatement().use { it.executeUpdate("alter table book_shelf add column local_file_ext text") }
+    if ("local_file_size" !in columns) db.createStatement().use { it.executeUpdate("alter table book_shelf add column local_file_size integer") }
+    if ("local_delivery_mode" !in columns) db.createStatement().use { it.executeUpdate("alter table book_shelf add column local_delivery_mode text") }
+    if ("local_page_count" !in columns) db.createStatement().use { it.executeUpdate("alter table book_shelf add column local_page_count integer") }
+    if ("local_parsed_version" !in columns) db.createStatement().use { it.executeUpdate("alter table book_shelf add column local_parsed_version text") }
+    db.createStatement().use { it.executeUpdate("create index if not exists idx_book_shelf_local_sha256 on book_shelf(local_file_sha256)") }
     backfillCatalogChapters(db)
     backfillBookKind(db)
+    backfillLocalParsedVersion(db)
+}
+
+/** 为所有历史存量本地书幂等补齐初始 `local_parsed_version`，确保首次打开与离线队列具备完整双版本隔离。 */
+internal fun Database.backfillLocalParsedVersion(db: Connection) {
+    val missing = db.prepareStatement(
+        """
+        select source_id, book_url
+        from book_shelf
+        where (source_id = ? or book_url like 'local://%')
+          and (local_parsed_version is null or trim(local_parsed_version) = '')
+        """.trimIndent(),
+    ).use { stmt ->
+        stmt.setString(1, LocalBookParser.LOC_BOOK_SOURCE_ID)
+        stmt.executeQuery().use { rs ->
+            buildList {
+                while (rs.next()) add(rs.getString(1) to rs.getString(2))
+            }
+        }
+    }
+    if (missing.isEmpty()) return
+    db.prepareStatement(
+        "update book_shelf set local_parsed_version = ? where source_id = ? and book_url = ? and (local_parsed_version is null or trim(local_parsed_version) = '')",
+    ).use { update ->
+        for ((sourceId, bookUrl) in missing) {
+            val ver = "pv_" + java.util.UUID.randomUUID().toString().replace("-", "").take(16)
+            update.setString(1, ver)
+            update.setString(2, sourceId)
+            update.setString(3, bookUrl)
+            update.addBatch()
+        }
+        update.executeBatch()
+    }
 }
 
 /**

@@ -1,5 +1,6 @@
 package io.legado.server
 
+import java.io.ByteArrayOutputStream
 import java.security.MessageDigest
 import java.util.zip.GZIPInputStream
 
@@ -30,15 +31,42 @@ object ImageBytes {
     /**
      * 按**字节魔数**兜底解压，不依赖 `Content-Encoding`。
      *
-     * `HttpResponse.BodyHandlers.ofByteArray()` **不会自动解压** gzip，而上游图床对 `.jpg`
-     * 也会返回 `Content-Encoding: gzip`。若直接落盘，磁盘上就是「Content-Type 是 image/jpeg、
-     * 内容却是 gzip」的坏文件：接口 HTTP 200、字节数正常，`<img>` 却空白/裂图。
+     * 采用流式有界解压（硬上限 `maxBytes`，默认 5 MiB），杜绝 gzip 炸弹在大小校验前分配大内存；
+     * 若解压超出上限：`throwOnOversize = true` 时直接抛 `IllegalArgumentException`，否则返回空数组让魔数校验拦截。
      */
-    fun decompressIfNeeded(raw: ByteArray): ByteArray {
+    fun decompressIfNeeded(
+        raw: ByteArray,
+        maxBytes: Int = MAX_BYTES,
+        throwOnOversize: Boolean = false,
+    ): ByteArray {
         if (raw.size < 2) return raw
         val gzipMagic = (raw[0].toInt() and 0xff) == 0x1f && (raw[1].toInt() and 0xff) == 0x8b
         if (!gzipMagic) return raw
-        return runCatching { GZIPInputStream(raw.inputStream()).use { it.readAllBytes() } }.getOrDefault(raw)
+        return try {
+            GZIPInputStream(raw.inputStream()).use { gis ->
+                val out = ByteArrayOutputStream()
+                val buf = ByteArray(8192)
+                var total = 0L
+                while (true) {
+                    val n = gis.read(buf)
+                    if (n <= 0) break
+                    total += n.toLong()
+                    if (total > maxBytes.toLong()) {
+                        if (throwOnOversize) {
+                            throw IllegalArgumentException("封面 gzip 解压超过 ${maxBytes / 1024 / 1024} MiB 限制")
+                        }
+                        return ByteArray(0)
+                    }
+                    out.write(buf, 0, n)
+                }
+                out.toByteArray()
+            }
+        } catch (oversize: IllegalArgumentException) {
+            if (throwOnOversize) throw oversize
+            ByteArray(0)
+        } catch (_: Throwable) {
+            raw
+        }
     }
 
     /** 图片魔数校验（JPEG / PNG / GIF / WebP / BMP）。 */
