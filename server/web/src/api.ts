@@ -5,7 +5,6 @@ import {
   getShelfSnapshot,
   enqueueOfflineProgressLocked,
   confirmOfflineProgressSubmitted,
-  removeOfflineProgress,
   pruneOfflineProgressBefore,
   writeSyncExitProgress,
   clearSyncExitProgress,
@@ -13,11 +12,7 @@ import {
   withBookStorageLock,
   trackBookRegistration,
   trackBookSave,
-  getOfflineProgressById,
-  ensureExitRecordStamp,
-  isOfflineProgressSupersededByConfirmed,
-  isItemSupersededByInMemoryEntry,
-  isInMemoryEntrySupersededByPersistedSlot,
+  prepareOfflineProgressForSubmit,
   nextProgressClientStamp,
   flushOfflineProgress,
   type OfflineProgressItem,
@@ -1252,31 +1247,11 @@ export const api = {
       signal,
     }),
   progress: (sourceId: string, bookUrl: string, signal?: AbortSignal) => request<ReadingProgress | undefined>(`/api/reading-progress?sourceId=${encodeURIComponent(sourceId)}&bookUrl=${encodeURIComponent(bookUrl)}`, { signal }),
-  /** 直接提交单条离线进度（在按书网络锁内通过 O(1) 主槽位重读最新事件，并在存储锁内原子移除，避免跨标签页条件删竞争）。 */
+  /** 直接提交单条离线进度（在按书网络锁内通过存储锁原子重读、核实有效性并按需定序，避免跨标签页竞争与过期退出记录抢占高序号）。 */
   submitOfflineProgress: (item: OfflineProgressItem): Promise<ReadingProgress | null> =>
     serializeBookProgress(item.sourceId, item.bookUrl, async () => {
-      const hint = {
-        sourceId: item.sourceId,
-        bookUrl: item.bookUrl,
-        expectedLocalFileSha256: item.expectedLocalFileSha256,
-        expectedLocalParsedVersion: item.expectedLocalParsedVersion,
-      }
-      const rawLiveItem = item.eventId ? getOfflineProgressById(item.eventId, hint) : item
-      if (!rawLiveItem) {
-        return null
-      }
-      const liveItem = await ensureExitRecordStamp(rawLiveItem)
-      if (isOfflineProgressSupersededByConfirmed(liveItem)) {
-        await removeOfflineProgress(
-          liveItem.sourceId,
-          liveItem.bookUrl,
-          liveItem.expectedLocalFileSha256,
-          liveItem.eventId,
-          liveItem.expectedLocalParsedVersion,
-        )
-        return null
-      }
-      if (isItemSupersededByInMemoryEntry(liveItem) || isInMemoryEntrySupersededByPersistedSlot(liveItem)) {
+      const liveItem = await prepareOfflineProgressForSubmit(item)
+      if (!liveItem) {
         return null
       }
       try {
