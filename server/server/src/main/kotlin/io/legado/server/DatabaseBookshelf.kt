@@ -442,12 +442,15 @@ fun Database.finishBookshelfRefresh(
     resolvedBookUrl: String = item.bookUrl,
 ): BookshelfItem? = writeTransaction { db ->
     val total = chapters.size
-    val hasNewChapters = total > item.catalogChapters
-    val latestChapterTime = if (hasNewChapters) checkedAt else item.latestChapterTime
+    // Read current persisted shelf inside the write transaction so a concurrent read
+    // clearing last_check_count (or Kindle update) is not overwritten by a stale snapshot.
+    val current = getBookshelf(db, item.sourceId, item.bookUrl) ?: return@writeTransaction null
+    val hasNewChapters = total > current.catalogChapters
+    val latestChapterTime = if (hasNewChapters) checkedAt else current.latestChapterTime
     val lastCheckCount = if (hasNewChapters) {
-        (total - item.catalogChapters).coerceAtLeast(0)
+        (total - current.catalogChapters).coerceAtLeast(0)
     } else {
-        item.lastCheckCount
+        current.lastCheckCount
     }
     val updated = db.prepareStatement("""
         update book_shelf set
@@ -491,17 +494,37 @@ fun Database.finishBookshelfRefresh(
     if (metaChanged) {
         recordKindleChange(KindleChangeSignal.PLAN_CHANGED)
     }
-    if (queueAutomaticCache && shelf.bookKind == BookKind.NOVEL.wire &&
-        (shelf.cacheState == "ready" || shelf.cacheState == "idle")
+    if (shelf.bookKind != BookKind.NOVEL.wire) return@writeTransaction shelf
+    val effectiveChapters = applyIgnoredBookCacheChapters(db, shelf.sourceId, shelf.bookUrl, chapters)
+    val expected = chapterCacheKeys(effectiveChapters)
+    val cached = cachedChapterCount(db, shelf.sourceId, shelf.bookUrl, expected)
+    if (queueAutomaticCache && (shelf.cacheState == "ready" || shelf.cacheState == "idle") &&
+        cached < expected.size
     ) {
-        val expected = chapterCacheKeys(chapters)
-        val cached = cachedChapterCount(db, shelf.sourceId, shelf.bookUrl, expected)
-        if (cached < expected.size) {
-            queueBookCache(db, shelf.sourceId, shelf.bookUrl, total, cached)
-            return@writeTransaction getBookshelf(db, shelf.sourceId, shelf.bookUrl)
-        }
+        queueBookCache(db, shelf.sourceId, shelf.bookUrl, total, cached)
+        return@writeTransaction getBookshelf(db, item.sourceId, item.bookUrl)
     }
-    shelf
+    db.prepareStatement(
+        "update book_cache_status set total_chapters=?, cached_chapters=?, updated_at=? where source_id=? and book_url=?"
+    ).use { stmt ->
+        stmt.setInt(1, total)
+        stmt.setInt(2, cached)
+        stmt.setLong(3, checkedAt)
+        stmt.setString(4, item.sourceId)
+        stmt.setString(5, item.bookUrl)
+        stmt.executeUpdate()
+    }
+    getBookshelf(db, item.sourceId, item.bookUrl)
+}
+
+fun Database.clearBookshelfLastCheckCount(sourceId: String, bookUrl: String) = write { db ->
+    db.prepareStatement(
+        "update book_shelf set last_check_count = 0 where source_id = ? and book_url = ? and last_check_count > 0"
+    ).use { stmt ->
+        stmt.setString(1, sourceId)
+        stmt.setString(2, bookUrl)
+        stmt.executeUpdate()
+    }
 }
 
 fun Database.markBookshelfRefreshFailed(sourceId: String, bookUrl: String): Boolean = write { db ->

@@ -1291,7 +1291,7 @@ export const api = {
     }
     return chapters
   },
-  content: async (sourceId: string, chapterUrl: string, bookUrl?: string, signal?: AbortSignal, context?: BookRequestContext, chapterIndex?: number) => {
+  content: async (sourceId: string, chapterUrl: string, bookUrl?: string, signal?: AbortSignal, context?: BookRequestContext, chapterIndex?: number, markRead = false) => {
     const cacheVersion = localContentCacheVersion(context)
     try {
       const res = await request<{ title?: string; content: string }>('/api/books/content', {
@@ -1306,6 +1306,7 @@ export const api = {
           variables: context?.variables,
           expectedLocalFileSha256: context?.expectedLocalFileSha256,
           expectedLocalParsedVersion: context?.expectedLocalParsedVersion,
+          ...(markRead ? { markRead: true } : {}),
         }),
         signal,
       })

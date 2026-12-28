@@ -393,11 +393,6 @@ class BookExportService(
             if (!localBook) {
                 val error = contentFailures.take(3).joinToString("；") { (title, reason) -> "$title：$reason" }
                     .takeIf { contentFailures.isNotEmpty() }
-                database.updateBookCacheProgress(
-                    item.sourceId,
-                    item.bookUrl,
-                    database.cachedChapterUrls(item.sourceId, item.bookUrl).size,
-                )
                 database.finishBookCache(item.sourceId, item.bookUrl, error)
             }
 

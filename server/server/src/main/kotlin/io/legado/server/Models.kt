@@ -442,6 +442,7 @@ data class SourceLoginStateRecord(
     val variables: Map<String, String> = emptyMap(),
     val expectedLocalFileSha256: String? = null,
     val expectedLocalParsedVersion: String? = null,
+    val markRead: Boolean = false,
 )
 @Serializable data class ChapterContent(
     val title: String? = null,

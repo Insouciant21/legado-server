@@ -206,7 +206,7 @@ export function TextReaderScreen({ openBook, startIndex, onClose, onBookChange, 
     setContent('')
     setTitle(chapter.title)
     scrollRef.current?.scrollTo({ top: 0 })
-    void api.content(openBook.details.sourceId, chapter.url, openBook.bookUrl, controller.signal, context, chapter.index)
+    void api.content(openBook.details.sourceId, chapter.url, openBook.bookUrl, controller.signal, context, chapter.index, true)
       .then(result => {
         if (controller.signal.aborted) return
         setContent(result.content)

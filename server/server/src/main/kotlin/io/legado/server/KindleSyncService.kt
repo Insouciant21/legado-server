@@ -1202,17 +1202,34 @@ class KindleSyncService(
             if (database.kindleTransaction(::currentForRefresh) == null) return original.book
             database.kindleTransaction { db ->
                 val current = currentForRefresh(db) ?: return@kindleTransaction
-                if (db.sharedCacheTrusted(current.binding)) {
+                val shelf = database.getBookshelf(db, current.binding.sourceId, current.binding.bookUrl)
+                val bindingMatchesShelfToc = shelf == null ||
+                    shelf.tocUrl.isNullOrBlank() ||
+                    shelf.tocUrl == current.binding.tocUrl
+                // Do not let an older immutable publication binding overwrite shared TOC
+                // aliases after the bookshelf has rebound to a different TOC URL.
+                if (bindingMatchesShelfToc && db.sharedCacheTrusted(current.binding)) {
+                    val chaptersJson = json.encodeToString(chapters)
+                    val tocUpdatedAt = System.currentTimeMillis()
+                    val aliases = linkedSetOf(current.binding.bookUrl, current.binding.tocUrl)
+                    shelf?.tocUrl?.trim()?.takeIf { it.isNotEmpty() }?.let(aliases::add)
+                    for (alias in aliases) {
+                        if (alias.isNotBlank()) {
+                            database.saveTocCache(db, current.binding.sourceId, alias, chaptersJson, tocUpdatedAt)
+                        }
+                    }
+                    val expectedKeys = chapterCacheKeys(chapters)
+                    val cachedCount = database.cachedChapterCount(db, current.binding.sourceId, current.binding.bookUrl, expectedKeys)
                     db.prepareStatement("""
-                        insert into book_toc_cache(source_id, toc_url, chapters_json, updated_at)
-                        values(?, ?, ?, ?)
-                        on conflict(source_id, toc_url) do update set
-                            chapters_json = excluded.chapters_json, updated_at = excluded.updated_at
+                        update book_cache_status
+                        set total_chapters = ?, cached_chapters = ?, updated_at = ?
+                        where source_id = ? and book_url = ?
                     """.trimIndent()).use { statement ->
-                        statement.setString(1, original.binding.sourceId)
-                        statement.setString(2, original.binding.tocUrl)
-                        statement.setString(3, json.encodeToString(chapters))
-                        statement.setLong(4, System.currentTimeMillis())
+                        statement.setInt(1, chapters.size)
+                        statement.setInt(2, cachedCount)
+                        statement.setLong(3, tocUpdatedAt)
+                        statement.setString(4, current.binding.sourceId)
+                        statement.setString(5, current.binding.bookUrl)
                         statement.executeUpdate()
                     }
                 }
@@ -1249,27 +1266,28 @@ class KindleSyncService(
                 if (content.content.isBlank()) fail(502, "content_unavailable", "新增章节正文为空")
                 if (cached == null) database.kindleTransaction { db ->
                     val current = currentForRefresh(db) ?: return@kindleTransaction false
-                    if (!db.sharedCacheTrusted(current.binding)) return@kindleTransaction false
-                    db.prepareStatement("""
-                        insert into book_content_cache(source_id, book_url, chapter_url, title, content, cached_at, raw_title, raw_content)
-                        values(?, ?, ?, ?, ?, ?, ?, ?)
-                        on conflict(source_id, book_url, chapter_url) do update set
-                            title = excluded.title,
-                            content = excluded.content,
-                            cached_at = excluded.cached_at,
-                            raw_title = coalesce(excluded.raw_title, book_content_cache.raw_title),
-                            raw_content = coalesce(excluded.raw_content, book_content_cache.raw_content)
-                    """.trimIndent()).use { statement ->
-                        statement.setString(1, original.binding.sourceId)
-                        statement.setString(2, original.binding.bookUrl)
-                        statement.setString(3, url)
-                        statement.setString(4, content.title)
-                        statement.setString(5, content.content)
-                        statement.setLong(6, System.currentTimeMillis())
-                        statement.setString(7, content.rawTitle ?: content.title)
-                        statement.setString(8, content.rawContent ?: content.content)
-                        statement.executeUpdate()
+                    val shelf = database.getBookshelf(db, current.binding.sourceId, current.binding.bookUrl)
+                    val bindingMatchesShelfToc = shelf == null ||
+                        shelf.tocUrl.isNullOrBlank() ||
+                        shelf.tocUrl == current.binding.tocUrl
+                    if (!bindingMatchesShelfToc || !db.sharedCacheTrusted(current.binding)) {
+                        return@kindleTransaction false
                     }
+                    val fallbackTitle = chapter.title.takeIf { it.isNotBlank() }
+                        ?: "第 ${chapter.chapterIndex + 1} 章"
+                    val title = content.title?.takeIf { it.isNotBlank() } ?: fallbackTitle
+                    val normalized = content.copy(
+                        title = title,
+                        rawTitle = content.rawTitle?.takeIf { it.isNotBlank() } ?: title,
+                    )
+                    database.cacheBookContentInDb(
+                        db = db,
+                        sourceId = current.binding.sourceId,
+                        bookUrl = current.binding.bookUrl,
+                        chapterUrl = url,
+                        content = normalized,
+                        reconcileProgress = true,
+                    )
                     true
                 }
                 contentOverrides[url] = content.content

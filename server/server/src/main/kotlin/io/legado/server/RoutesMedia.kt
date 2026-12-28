@@ -246,6 +246,9 @@ internal fun Route.registerMediaRoutes(ctx: ApiRouteContext) {
                 val jsSandbox = JsSandbox(runner)
                 val cleaned = ContentProcessor.processContent(contentRecord.content, rules, jsSandbox = jsSandbox, bookName = localBookName, chapterTitle = contentRecord.title)
                 val cleanedTitle = contentRecord.title?.let { ContentProcessor.processTitle(it, rules, jsSandbox = jsSandbox, bookName = localBookName) }
+                if (request.markRead && bookUrl != null && cleaned.isNotBlank()) {
+                    database.clearBookshelfLastCheckCount(request.sourceId, bookUrl)
+                }
                 call.respond(ChapterContent(title = cleanedTitle ?: contentRecord.title, content = cleaned))
                 return@post
             }
@@ -269,11 +272,17 @@ internal fun Route.registerMediaRoutes(ctx: ApiRouteContext) {
                     }
                 }
             }
+            fun markReadIfRequested(content: ChapterContent) {
+                if (request.markRead && bookUrl != null && content.content.isNotBlank()) {
+                    database.clearBookshelfLastCheckCount(request.sourceId, bookUrl)
+                }
+            }
             if (cached != null && cached.content.isNotBlank()) {
                 rememberIllustrations(cached)
+                markReadIfRequested(cached)
                 call.respond(cached)
             } else call.respondCatching {
-                try {
+                val result = try {
                     // 书籍上下文（含变量）：正文规则里 `book.getVariable('custom')` 与 `book.variable`
                     // 都靠它 —— 听书音色、按书切换线路的书源都依赖这一条。
                     // bookUrl 未知时传 null，保持与从前一致（book 各字段为空串）。
@@ -287,6 +296,8 @@ internal fun Route.registerMediaRoutes(ctx: ApiRouteContext) {
                     if (cached != null && cached.content.isNotBlank()) cached
                     else throw error
                 }
+                markReadIfRequested(result)
+                result
             }
         }
         post("/books/images/manifest") {
