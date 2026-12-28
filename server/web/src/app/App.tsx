@@ -51,6 +51,11 @@ const PAGE_TITLES: Record<Page, string> = {
   reader: '阅读正文 · 阅读',
 }
 
+function resumeUrlIsRealChapter(url: string, tocUrl?: string): boolean {
+  const trimmed = url.trim()
+  return trimmed.length > 0 && trimmed !== (tocUrl || '').trim()
+}
+
 function countShelfTasks(items: BookshelfItem[], refreshRunning: boolean): number {
   let count = refreshRunning ? 1 : 0
   for (const item of items) {
@@ -359,17 +364,22 @@ export default function App() {
 
     const openOfflineFallback = async (
       fallbackPending: Awaited<ReturnType<typeof getPendingLocalProgressForBook>>,
+      fetchedProgress: ReadingProgress | undefined,
       notifyNoCachedBody: boolean,
     ) => {
-      const resumeIdx = fallbackPending?.chapterIndex ?? item.chapterIndex ?? 0
+      const resumeIdx = fallbackPending?.chapterIndex ?? fetchedProgress?.chapterIndex ?? item.chapterIndex
+      const resumeChapterUrl = fallbackPending?.chapterUrl || fetchedProgress?.chapterUrl || undefined
+      const resumeScroll = fallbackPending?.scrollPosition ?? fetchedProgress?.scrollPosition ?? item.scrollPosition ?? 0
+      const resumePositionMs = fallbackPending?.positionMs ?? fetchedProgress?.positionMs
+      const resumeUpdatedAt = fallbackPending?.updatedAt ?? fetchedProgress?.updatedAt ?? item.lastReadAt
       const rebuilt = await buildOfflineFallbackBook({
         sourceId: safeDetails.sourceId,
         bookUrl: item.bookUrl,
         resumeIndex: resumeIdx,
-        resumeChapterUrl: fallbackPending?.chapterUrl,
-        scrollPosition: fallbackPending?.scrollPosition ?? item.scrollPosition ?? 0,
-        positionMs: fallbackPending?.positionMs,
-        updatedAt: fallbackPending?.updatedAt ?? item.lastReadAt,
+        resumeChapterUrl,
+        scrollPosition: resumeScroll,
+        positionMs: resumePositionMs ?? undefined,
+        updatedAt: resumeUpdatedAt,
         context: offlineContext,
       }).catch(() => null)
       if (rebuilt) {
@@ -378,6 +388,7 @@ export default function App() {
           bookUrl: item.bookUrl,
           chapters: rebuilt.chapters,
           progress: rebuilt.progress,
+          holdProgressOnOpen: !rebuilt.isExactResume,
           bookKind: item.bookKind,
           localFileExt: item.localFileExt,
           localFileSha256: item.localFileSha256,
@@ -388,23 +399,29 @@ export default function App() {
         toast.warning('离线目录已不可用，正在使用本机已缓存的章节阅读')
         return
       }
-      const fallbackUrl = fallbackPending?.chapterUrl || item.tocUrl
+      const pendingUrl = fallbackPending?.chapterUrl?.trim() || ''
+      const fallbackUrl = resumeUrlIsRealChapter(pendingUrl, item.tocUrl) ? pendingUrl : ''
+      const fallbackIndex = fallbackPending?.chapterIndex
+      if (!fallbackPending || !fallbackUrl || fallbackIndex === undefined || !Number.isInteger(fallbackIndex) || fallbackIndex < 0) {
+        toast.warning('暂无可用目录或离线正文，请联网后重试')
+        return
+      }
       openReader({
         details: safeDetails,
         bookUrl: item.bookUrl,
         chapters: [{
-          index: resumeIdx,
-          title: fallbackPending?.chapterTitle || t('shelf.chapterAt', '第 {{count}} 章', { count: resumeIdx + 1 }),
+          index: fallbackIndex,
+          title: fallbackPending.chapterTitle || t('shelf.chapterAt', '第 {{count}} 章', { count: fallbackIndex + 1 }),
           url: fallbackUrl,
         }],
         progress: {
           sourceId: item.sourceId,
           bookUrl: item.bookUrl,
           chapterUrl: fallbackUrl,
-          chapterIndex: resumeIdx,
-          scrollPosition: fallbackPending?.scrollPosition ?? item.scrollPosition ?? 0,
-          positionMs: fallbackPending?.positionMs,
-          updatedAt: fallbackPending?.updatedAt ?? item.lastReadAt,
+          chapterIndex: fallbackIndex,
+          scrollPosition: resumeScroll,
+          positionMs: resumePositionMs ?? undefined,
+          updatedAt: resumeUpdatedAt,
         },
         bookKind: item.bookKind,
         localFileExt: item.localFileExt,
@@ -412,7 +429,7 @@ export default function App() {
         localParsedVersion: item.localParsedVersion,
         localDeliveryMode: item.localDeliveryMode,
         localPageCount: item.localPageCount,
-      }, resumeIdx, 'shelf')
+      }, fallbackIndex, 'shelf')
       toast.warning(
         notifyNoCachedBody
           ? '本机暂无该位置的离线正文缓存，请联网后重试'
@@ -420,14 +437,30 @@ export default function App() {
       )
     }
 
+    const normSha = item.localFileSha256?.trim().toLowerCase() || ''
+    const normParsed = item.localParsedVersion?.trim() || ''
+    let currentVersionConflict: ApiRequestError | null = null
+    let fetchedProgress: ReadingProgress | undefined
     try {
       // 打开书籍前先等待本书在飞登记并尝试补发待同步/退出记录；
       // 若补发因临时网络故障（如 503）未能提交，仍保留本地同版本未提交进度并优先用其恢复阅读，防止旧服务端进度覆盖它。
       await flushOfflineProgressForBook(
         safeDetails.sourceId,
         item.bookUrl,
-        entry => api.submitOfflineProgress(entry),
+        async entry => {
+          try {
+            return await api.submitOfflineProgress(entry)
+          } catch (err) {
+            const entrySha = entry.expectedLocalFileSha256?.trim().toLowerCase() || ''
+            const entryParsed = entry.expectedLocalParsedVersion?.trim() || ''
+            if (err instanceof ApiRequestError && err.status === 409 && entrySha === normSha && entryParsed === normParsed) {
+              currentVersionConflict = err
+            }
+            throw err
+          }
+        },
       ).catch(() => 0)
+      if (currentVersionConflict) throw currentVersionConflict
       const pendingLocal = getPendingLocalProgressForBook(
         safeDetails.sourceId,
         item.bookUrl,
@@ -441,6 +474,8 @@ export default function App() {
         ),
         pendingLocal ? Promise.resolve(undefined) : api.progress(safeDetails.sourceId, item.bookUrl).catch(() => undefined),
       ])
+      fetchedProgress = progress
+      if (currentVersionConflict) throw currentVersionConflict
       if (chaptersResult.failed) {
         const chapterErr = (chaptersResult as { error?: unknown }).error
         if (chapterErr instanceof ApiRequestError && chapterErr.status === 409) throw chapterErr
@@ -450,7 +485,7 @@ export default function App() {
           item.localFileSha256,
           item.localParsedVersion,
         )
-        await openOfflineFallback(fallbackPending, false)
+        await openOfflineFallback(fallbackPending, progress, false)
         return
       }
       const chapters = chaptersResult.chapters
@@ -461,7 +496,7 @@ export default function App() {
           item.localFileSha256,
           item.localParsedVersion,
         )
-        await openOfflineFallback(fallbackPending, false)
+        await openOfflineFallback(fallbackPending, progress, false)
         return
       }
 
@@ -528,7 +563,7 @@ export default function App() {
         item.localFileSha256,
         item.localParsedVersion,
       )
-      await openOfflineFallback(fallbackPending, true)
+      await openOfflineFallback(fallbackPending, fetchedProgress, true)
     }
   }
 

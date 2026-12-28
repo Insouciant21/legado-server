@@ -42,6 +42,29 @@ export function isRestorableReaderState(value: unknown): value is ReaderSessionS
 }
 export const isMediaReaderState = isRestorableReaderState
 
+export const READER_SESSION_STORAGE_KEY = 'legado-open-book-v1'
+
+export function clearReaderSessionIfMatches(
+  storage: Pick<Storage, 'getItem' | 'removeItem'>,
+  key: string,
+  match: { sourceId: string; bookUrl: string; localFileSha256?: string; localParsedVersion?: string },
+): void {
+  try {
+    const raw = storage.getItem(key)
+    if (!raw) return
+    const parsed = JSON.parse(raw) as {
+      book?: { details?: { sourceId?: string }; bookUrl?: string; localFileSha256?: string; localParsedVersion?: string }
+    } | null
+    const book = parsed?.book
+    if (!book || book.details?.sourceId !== match.sourceId || book.bookUrl !== match.bookUrl) return
+    if (match.localFileSha256 !== undefined && (book.localFileSha256 || undefined) !== (match.localFileSha256 || undefined)) return
+    if (match.localParsedVersion !== undefined && (book.localParsedVersion || undefined) !== (match.localParsedVersion || undefined)) return
+    storage.removeItem(key)
+  } catch {
+    // Session cleanup is best-effort and must never break error handling.
+  }
+}
+
 export function loadMediaReaderState<T extends MediaReaderState>(
   storage: Pick<Storage, 'getItem' | 'removeItem'>,
   key: string,

@@ -273,13 +273,13 @@ function localContentCacheVersion(context?: BookRequestContext): string | undefi
 export async function buildOfflineFallbackBook(params: {
   sourceId: string
   bookUrl: string
-  resumeIndex: number
+  resumeIndex?: number
   resumeChapterUrl?: string
   scrollPosition?: number
   positionMs?: number | null
   updatedAt?: number
   context?: BookRequestContext
-}): Promise<{ chapters: Chapter[]; index: number; progress: ReadingProgress } | null> {
+}): Promise<{ chapters: Chapter[]; index: number; isExactResume: boolean; progress: ReadingProgress } | null> {
   const { sourceId, bookUrl, context } = params
   const version = localContentCacheVersion(context)
   const cachedToc = getOfflineBookToc(sourceId, bookUrl, version)
@@ -295,10 +295,18 @@ export async function buildOfflineFallbackBook(params: {
       ...(item.isVolume ? { isVolume: true } : {}),
     })
   }
+  const resumeUrl = params.resumeChapterUrl?.trim() || ''
+  const hasResumeIndex = typeof params.resumeIndex === 'number' && Number.isFinite(params.resumeIndex) && params.resumeIndex >= 0
+  const safeResume = hasResumeIndex ? Math.trunc(params.resumeIndex!) : undefined
+
   for (const item of cachedBodies) {
     if (!item.url || byUrl.has(item.url)) continue
+    const confirmedIndex = typeof item.chapterIndex === 'number' && Number.isInteger(item.chapterIndex) && item.chapterIndex >= 0
+      ? item.chapterIndex
+      : (resumeUrl && item.url === resumeUrl && safeResume !== undefined ? safeResume : undefined)
+    if (confirmedIndex === undefined) continue
     byUrl.set(item.url, {
-      index: item.chapterIndex ?? byUrl.size,
+      index: confirmedIndex,
       title: item.title || `已缓存章节`,
       url: item.url,
     })
@@ -306,39 +314,43 @@ export async function buildOfflineFallbackBook(params: {
 
   if (byUrl.size === 0) return null
 
-  const safeResume = Number.isFinite(params.resumeIndex) && params.resumeIndex >= 0 ? Math.trunc(params.resumeIndex) : 0
-  const chapters = [...byUrl.values()].sort((a, b) => a.index - b.index)
-  const cachedBodyUrls = new Set(cachedBodies.map(item => item.url))
-  const preferredPool = cachedBodyUrls.size > 0
-    ? chapters.filter(item => !item.isVolume && cachedBodyUrls.has(item.url))
-    : chapters.filter(item => !item.isVolume)
-  const pool = preferredPool.length > 0 ? preferredPool : chapters
-
-  const resumeUrl = params.resumeChapterUrl?.trim()
-  let chosen: Chapter | undefined = resumeUrl ? pool.find(c => c.url === resumeUrl) : undefined
-  if (!chosen) chosen = pool.find(c => c.index === safeResume)
-  if (!chosen && pool.length > 0) {
-    chosen = pool[0]
-    let bestDist = Math.abs(chosen.index - safeResume)
-    for (let i = 1; i < pool.length; i++) {
-      const dist = Math.abs(pool[i].index - safeResume)
-      if (dist < bestDist) {
-        chosen = pool[i]
-        bestDist = dist
-      }
+  const byIndex = new Map<number, Chapter>()
+  for (const item of byUrl.values()) {
+    const existing = byIndex.get(item.index)
+    if (!existing) {
+      byIndex.set(item.index, item)
+      continue
     }
+    if (resumeUrl && item.url === resumeUrl && existing.url !== resumeUrl) {
+      byIndex.set(item.index, item)
+    }
+  }
+  const chapters = [...byIndex.values()].sort((a, b) => a.index - b.index)
+
+  const cachedBodyUrls = new Set(cachedBodies.map(item => item.url))
+  const nonVolume = chapters.filter(item => !item.isVolume)
+  let chosen: Chapter | undefined = resumeUrl
+    ? chapters.find(c => c.url === resumeUrl && (!c.isVolume || !cachedBodyUrls.has(c.url)))
+    : undefined
+  if (!chosen) chosen = resumeUrl ? chapters.find(c => c.url === resumeUrl) : undefined
+  if (!chosen && safeResume !== undefined) chosen = nonVolume.find(c => c.index === safeResume) ?? chapters.find(c => c.index === safeResume)
+  if (!chosen) {
+    const cachedNonVolume = nonVolume.filter(c => cachedBodyUrls.has(c.url))
+    const fallbackPool = cachedNonVolume.length > 0 ? cachedNonVolume : (nonVolume.length > 0 ? nonVolume : chapters)
+    chosen = fallbackPool[0] ?? chapters[0]
   }
   if (!chosen) return null
 
-  const isExactResume = chosen.index === safeResume && (!resumeUrl || chosen.url === resumeUrl)
+  const isExactResume = (resumeUrl ? chosen.url === resumeUrl : true) && (safeResume === undefined || chosen.index === safeResume)
   return {
     chapters,
     index: chosen.index,
+    isExactResume,
     progress: {
       sourceId,
       bookUrl,
-      chapterUrl: chosen.url,
-      chapterIndex: chosen.index,
+      chapterUrl: isExactResume ? chosen.url : (resumeUrl || chosen.url),
+      chapterIndex: isExactResume ? chosen.index : (safeResume ?? chosen.index),
       scrollPosition: isExactResume ? Math.min(1, Math.max(0, params.scrollPosition ?? 0)) : 0,
       positionMs: isExactResume ? params.positionMs ?? undefined : undefined,
       updatedAt: params.updatedAt ?? Date.now(),

@@ -5,7 +5,7 @@ import { APP_THEMES } from './AppHeader'
 import { Icon } from './icons'
 import { isLocalBook } from './localBook'
 import { applySourceLoginBookRefresh, sourceLoginContext, type OpenBook } from './openBook'
-import type { ReaderTheme } from './readerSettings'
+import { clearReaderSessionIfMatches, READER_SESSION_STORAGE_KEY, type ReaderTheme } from './readerSettings'
 import { sanitizeImageUrl } from './sourceImport'
 import { SourceLoginModal } from './SourceLoginModal'
 import { toast } from './Toast'
@@ -127,7 +127,11 @@ function chapterLogicalIndex(targetChapter: { index?: number } | undefined, arra
 
 export function TextReaderScreen({ openBook, startIndex, onClose, onBookChange, onThemeChange, source, theme }: Props) {
   const { t } = useTranslation()
-  const matchedStart = openBook.chapters.findIndex(item => item.index === startIndex)
+  const progressUrl = openBook.progress?.chapterUrl
+  const exactUrlStart = progressUrl
+    ? openBook.chapters.findIndex(item => item.index === startIndex && item.url === progressUrl)
+    : -1
+  const matchedStart = exactUrlStart >= 0 ? exactUrlStart : openBook.chapters.findIndex(item => item.index === startIndex)
   const initial = matchedStart >= 0
     ? matchedStart
     : Math.min(Math.max(startIndex, 0), Math.max(openBook.chapters.length - 1, 0))
@@ -145,9 +149,13 @@ export function TextReaderScreen({ openBook, startIndex, onClose, onBookChange, 
   const scrollSaveTimer = useRef<number | null>(null)
   const versionConflictNotifiedRef = useRef(false)
   const unpersistedNotifiedRef = useRef(false)
+  const sessionInvalidRef = useRef(false)
+  const holdProgressRef = useRef(Boolean(openBook.holdProgressOnOpen))
   useEffect(() => {
     versionConflictNotifiedRef.current = false
     unpersistedNotifiedRef.current = false
+    sessionInvalidRef.current = false
+    holdProgressRef.current = Boolean(openBook.holdProgressOnOpen)
   }, [openBook.bookUrl, openBook.localFileSha256, openBook.localParsedVersion])
   const restorePosition = useRef<number | null>(
     openBook.progress?.chapterIndex === initialLogicalIndex
@@ -205,7 +213,18 @@ export function TextReaderScreen({ openBook, startIndex, onClose, onBookChange, 
         if (result.title) setTitle(result.title)
       })
       .catch(err => {
-        if (!controller.signal.aborted) setError(err instanceof Error ? err.message : '正文加载失败')
+        if (!controller.signal.aborted) {
+          setError(err instanceof Error ? err.message : '正文加载失败')
+          if (err instanceof ApiRequestError && err.status === 409) {
+            sessionInvalidRef.current = true
+            clearReaderSessionIfMatches(sessionStorage, READER_SESSION_STORAGE_KEY, {
+              sourceId: openBook.details.sourceId,
+              bookUrl: openBook.bookUrl,
+              localFileSha256: openBook.localFileSha256,
+              localParsedVersion: openBook.localParsedVersion,
+            })
+          }
+        }
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false)
@@ -232,14 +251,46 @@ export function TextReaderScreen({ openBook, startIndex, onClose, onBookChange, 
   }
 
   const persistPosition = (targetIndex = index, targetChapter = chapter, targetTitle = title) => {
-    if (!targetChapter || targetChapter.isVolume) return
+    if (!targetChapter || targetChapter.isVolume || sessionInvalidRef.current || holdProgressRef.current) return
     const logicalIndex = chapterLogicalIndex(targetChapter, targetIndex)
+    const position = scrollPosition(targetChapter, targetIndex)
+    try {
+      const raw = sessionStorage.getItem(READER_SESSION_STORAGE_KEY)
+      const parsed = raw ? JSON.parse(raw) : null
+      if (
+        parsed?.book &&
+        parsed.book.details?.sourceId === openBook.details.sourceId &&
+        parsed.book.bookUrl === openBook.bookUrl &&
+        (parsed.book.localFileSha256 || undefined) === (openBook.localFileSha256 || undefined) &&
+        (parsed.book.localParsedVersion || undefined) === (openBook.localParsedVersion || undefined)
+      ) {
+        sessionStorage.setItem(READER_SESSION_STORAGE_KEY, JSON.stringify({
+          ...parsed,
+          index: logicalIndex,
+          book: {
+            ...parsed.book,
+            progress: {
+              ...parsed.book.progress,
+              sourceId: openBook.details.sourceId,
+              bookUrl: openBook.bookUrl,
+              chapterUrl: targetChapter.url,
+              chapterIndex: logicalIndex,
+              scrollPosition: position,
+              bookKind: openBook.bookKind || openBook.details.bookKind,
+              updatedAt: Date.now(),
+            },
+          },
+        }))
+      }
+    } catch {
+      // Session persistence must never block server progress saving.
+    }
     void api.saveProgress(
       openBook.details.sourceId,
       openBook.bookUrl,
       targetChapter.url,
       logicalIndex,
-      scrollPosition(targetChapter, targetIndex),
+      position,
       targetTitle || targetChapter.title,
       undefined,
       openBook.bookKind || openBook.details.bookKind,
@@ -251,9 +302,18 @@ export function TextReaderScreen({ openBook, startIndex, onClose, onBookChange, 
         toast.warning('当前网络不可用且浏览器本地存储空间不足，本次阅读进度未能保存')
       }
     }).catch(err => {
-      if (err instanceof ApiRequestError && err.status === 409 && !versionConflictNotifiedRef.current) {
-        versionConflictNotifiedRef.current = true
-        toast.warning(err.message || '本地书籍已更新，当前阅读进度未能保存，请返回书架重新打开')
+      if (err instanceof ApiRequestError && err.status === 409) {
+        sessionInvalidRef.current = true
+        clearReaderSessionIfMatches(sessionStorage, READER_SESSION_STORAGE_KEY, {
+          sourceId: openBook.details.sourceId,
+          bookUrl: openBook.bookUrl,
+          localFileSha256: openBook.localFileSha256,
+          localParsedVersion: openBook.localParsedVersion,
+        })
+        if (!versionConflictNotifiedRef.current) {
+          versionConflictNotifiedRef.current = true
+          toast.warning(err.message || '本地书籍已更新，当前阅读进度未能保存，请返回书架重新打开')
+        }
       }
     })
   }
@@ -325,6 +385,7 @@ export function TextReaderScreen({ openBook, startIndex, onClose, onBookChange, 
 
   const selectChapter = (next: number) => {
     if (next === index) { setTocOpen(false); return }
+    holdProgressRef.current = false
     if (scrollSaveTimer.current !== null) {
       window.clearTimeout(scrollSaveTimer.current)
       scrollSaveTimer.current = null
@@ -349,6 +410,7 @@ export function TextReaderScreen({ openBook, startIndex, onClose, onBookChange, 
 
   const handleScroll = () => {
     userScrolledRef.current = true
+    holdProgressRef.current = false
     if (scrollSaveTimer.current !== null) return
     scrollSaveTimer.current = window.setTimeout(() => {
       scrollSaveTimer.current = null
