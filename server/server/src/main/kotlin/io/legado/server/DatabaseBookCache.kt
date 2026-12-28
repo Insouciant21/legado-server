@@ -833,9 +833,11 @@ internal fun Database.cacheBookContentInDb(
         }
 
     val now = System.currentTimeMillis()
-    val tocSnapshot = exactCachedTocSnapshot(db, sourceId, bookUrl)
+    val currentRevision = if (cachedChapterCount != null && !reconcileProgress) {
+        exactTocRevisionForAliases(db, sourceId, bookUrl)
+    } else null
     val canUseIncrement = cachedChapterCount != null && !reconcileProgress &&
-        expectedTocRevision != null && tocSnapshot != null && tocSnapshot.revision == expectedTocRevision
+        expectedTocRevision != null && currentRevision != null && currentRevision == expectedTocRevision
     if (canUseIncrement) {
         // Bulk cache workers pass their incrementally tracked count to avoid O(N^2) TOC scans.
         db.prepareStatement("""
@@ -852,7 +854,7 @@ internal fun Database.cacheBookContentInDb(
         recordKindleChange(KindleChangeSignal.CACHE_PROGRESS)
         return true
     }
-    val toc = tocSnapshot?.chapters
+    val toc = exactCachedTocSnapshot(db, sourceId, bookUrl)?.chapters
     if (toc != null) {
         val stats = computeTocCacheStats(db, sourceId, bookUrl, toc)
         db.prepareStatement("""
@@ -887,6 +889,48 @@ internal fun Database.cacheBookContentInDb(
     }
     recordKindleChange(KindleChangeSignal.CACHE_PROGRESS)
     return false
+}
+
+/**
+ * Lightweight revision check that mirrors `exactCachedTocSnapshot` alias priority
+ * without reading or decoding `chapters_json` on every cached chapter.
+ */
+private fun Database.exactTocRevisionForAliases(
+    db: Connection,
+    sourceId: String,
+    bookUrl: String,
+): Long? {
+    val shelfTocUrl = db.prepareStatement(
+        "select toc_url from book_shelf where source_id=? and book_url=?"
+    ).use { statement ->
+        statement.setString(1, sourceId)
+        statement.setString(2, bookUrl)
+        statement.executeQuery().use { rs -> if (rs.next()) rs.getString(1) else null }
+    }
+    val candidates = linkedSetOf<String>()
+    shelfTocUrl?.takeIf { it.isNotBlank() }?.let(candidates::add)
+    candidates += bookUrl
+
+    for (candidate in candidates) {
+        db.prepareStatement(
+            """
+            select r.revision
+            from book_toc_cache c
+            left join book_toc_revision r on r.source_id = c.source_id and r.toc_url = c.toc_url
+            where c.source_id=? and c.toc_url=? and length(c.chapters_json) > 4
+            """.trimIndent(),
+        ).use { statement ->
+            statement.setString(1, sourceId)
+            statement.setString(2, candidate)
+            statement.executeQuery().use { rs ->
+                if (rs.next()) {
+                    val rev = rs.getLong(1)
+                    if (!rs.wasNull()) return rev
+                }
+            }
+        }
+    }
+    return null
 }
 fun Database.recleanBookCache(
     sourceId: String,

@@ -287,6 +287,7 @@ class BookCacheService(
             }
             val currentCacheKeys = initialPlan.tocKeys
             val cachedProgressKeys = ConcurrentHashMap.newKeySet<String>().apply { addAll(initialPlan.alreadyKeys.intersect(currentCacheKeys)) }
+            val allowedCacheKeys: MutableSet<String> = HashSet(currentCacheKeys)
             val initialCachedCount = cachedProgressKeys.size
             val progressLock = Any()
             val tocRevision = java.util.concurrent.atomic.AtomicLong(initialPlan.revision)
@@ -330,6 +331,7 @@ class BookCacheService(
                                         firstIllustrationFailure = firstIllustrationFailure,
                                         progressLock = progressLock,
                                         cachedProgressKeys = cachedProgressKeys,
+                                        allowedCacheKeys = allowedCacheKeys,
                                         tocRevision = tocRevision,
                                     )
                                     finishTask()
@@ -412,6 +414,7 @@ class BookCacheService(
         firstIllustrationFailure: AtomicReference<String?>,
         progressLock: Any,
         cachedProgressKeys: MutableSet<String>,
+        allowedCacheKeys: MutableSet<String>,
         tocRevision: java.util.concurrent.atomic.AtomicLong,
     ) {
         // 每次尝试都使用新的变量副本：第一次尝试中规则写入的临时状态不能污染重试。
@@ -425,11 +428,8 @@ class BookCacheService(
         bookContext.useReplaceRule = contentBook.useReplaceRule
         val chapterCacheKey = SourceUrlOptions.cacheKey(chapter.url)
         synchronized(progressLock) {
-            val nextCachedCount = if (chapterCacheKey in cachedProgressKeys) {
-                cachedProgressKeys.size
-            } else {
-                cachedProgressKeys.size + 1
-            }
+            val inAllowed = chapterCacheKey in allowedCacheKeys
+            val nextCachedCount = cachedProgressKeys.size + if (!inAllowed || chapterCacheKey in cachedProgressKeys) 0 else 1
             val appliedIncrementally = database.cacheBookContent(
                 book.sourceId, book.bookUrl, chapter.url,
                 content.copy(title = content.title ?: chapter.title),
@@ -437,20 +437,23 @@ class BookCacheService(
                 expectedTocRevision = tocRevision.get(),
             )
             if (appliedIncrementally) {
-                cachedProgressKeys.add(chapterCacheKey)
+                if (inAllowed) cachedProgressKeys.add(chapterCacheKey)
             } else {
-                // The TOC changed (or exact alias changed) during this fetch;
-                // cacheBookContent already persisted exact stats, so refresh our
-                // in-memory revision and key set before the next increment.
+                // The TOC changed during this fetch: cacheBookContent already
+                // persisted exact stats, so refresh our allowed key set, cached
+                // intersection and revision before subsequent increments.
                 val fresh = database.exactCachedTocSnapshot(book.sourceId, book.bookUrl)
                 if (fresh != null) {
+                    val freshKeys = chapterCacheKeys(fresh.chapters)
                     val freshCached = database.cachedChapterUrls(book.sourceId, book.bookUrl)
                         .asSequence()
                         .map(SourceUrlOptions::cacheKey)
                         .filter { it.isNotBlank() }
                         .toSet()
+                    allowedCacheKeys.clear()
+                    allowedCacheKeys.addAll(freshKeys)
                     cachedProgressKeys.clear()
-                    cachedProgressKeys.addAll(chapterCacheKeys(fresh.chapters).intersect(freshCached))
+                    cachedProgressKeys.addAll(freshKeys.intersect(freshCached))
                     tocRevision.set(fresh.revision)
                 }
             }
