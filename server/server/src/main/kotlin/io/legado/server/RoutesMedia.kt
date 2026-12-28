@@ -282,14 +282,13 @@ internal fun Route.registerMediaRoutes(ctx: ApiRouteContext) {
                 markReadIfRequested(cached)
                 call.respond(cached)
             } else call.respondCatching {
-                try {
+                val result = try {
                     // 书籍上下文（含变量）：正文规则里 `book.getVariable('custom')` 与 `book.variable`
                     // 都靠它 —— 听书音色、按书切换线路的书源都依赖这一条。
                     // bookUrl 未知时传 null，保持与从前一致（book 各字段为空串）。
                     val book = bookUrl?.let { url -> database.bookContext(request.sourceId, url, request.toBookContextOverlay(url)) }
                     runner.content(source.json, request.chapterUrl, bookName, book).also { content ->
                         bookUrl?.let { database.cacheBookContent(request.sourceId, it, request.chapterUrl, content) }
-                        markReadIfRequested(content)
                         rememberIllustrations(content)
                         book?.let { database.persistBookVariables(it) }
                     }
@@ -297,6 +296,8 @@ internal fun Route.registerMediaRoutes(ctx: ApiRouteContext) {
                     if (cached != null && cached.content.isNotBlank()) cached
                     else throw error
                 }
+                markReadIfRequested(result)
+                result
             }
         }
         post("/books/images/manifest") {

@@ -495,7 +495,8 @@ fun Database.finishBookshelfRefresh(
         recordKindleChange(KindleChangeSignal.PLAN_CHANGED)
     }
     if (shelf.bookKind != BookKind.NOVEL.wire) return@writeTransaction shelf
-    val expected = chapterCacheKeys(chapters)
+    val effectiveChapters = applyIgnoredBookCacheChapters(db, shelf.sourceId, shelf.bookUrl, chapters)
+    val expected = chapterCacheKeys(effectiveChapters)
     val cached = cachedChapterCount(db, shelf.sourceId, shelf.bookUrl, expected)
     if (queueAutomaticCache && (shelf.cacheState == "ready" || shelf.cacheState == "idle") &&
         cached < expected.size

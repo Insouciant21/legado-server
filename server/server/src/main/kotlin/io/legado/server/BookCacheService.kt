@@ -35,6 +35,26 @@ internal fun chapterCacheKeys(chapters: List<Chapter>): Set<String> = chapters.a
     .filter { it.isNotBlank() }
     .toSet()
 
+private data class InitialCachePlan(
+    val tocKeys: Set<String>,
+    val alreadyKeys: Set<String>,
+    val remaining: List<Chapter>,
+    val revision: Long,
+)
+
+private fun sliceBookCacheRange(chapters: List<Chapter>, startIndex: Int?, endIndex: Int?, count: Int?): List<Chapter> {
+    if (startIndex == null && endIndex == null && count == null) return chapters
+    val start = (startIndex ?: 0).coerceIn(0, chapters.size)
+    val end = if (endIndex != null) {
+        (endIndex + 1).coerceIn(start, chapters.size)
+    } else if (count != null) {
+        (start + count).coerceIn(start, chapters.size)
+    } else {
+        chapters.size
+    }
+    return if (start < end) chapters.subList(start, end) else emptyList()
+}
+
 class BookCacheService(
     private val database: Database,
     private val runner: RuleRunner,
@@ -212,47 +232,65 @@ class BookCacheService(
             // 可能是一次性错误载荷，过去这里只试一次 ⇒ 出现"能读不能缓存"（实测 462 章的书缓存 0 章）。
             val chapters = tocLoadMutex.withLock {
                 withContext(Dispatchers.IO) {
-                    resolveBookChapters(
+                    val resolved = resolveBookChapters(
                         database, runner, book.sourceId, book.bookUrl, source.json, bookContext,
                         tocUrlHint = book.tocUrl,
                     )
+                    database.applyIgnoredBookCacheChapters(book.sourceId, book.bookUrl, resolved)
                 }
             }
             database.persistBookVariables(bookContext)
             if (chapters.isEmpty()) throw RuleExecutionException("目录规则未提取到章节")
-
-            // Slice chapters by range if specified
-            val targetChapters = if (book.startIndex != null || book.endIndex != null || book.count != null) {
-                val start = (book.startIndex ?: 0).coerceIn(0, chapters.size)
-                val end = if (book.endIndex != null) {
-                    (book.endIndex + 1).coerceIn(start, chapters.size)
-                } else if (book.count != null) {
-                    (start + book.count).coerceIn(start, chapters.size)
-                } else {
-                    chapters.size
+            val bookName = database.cacheBookName(book.sourceId, book.bookUrl)
+            val chapterConcurrency = (book.chapterConcurrency ?: BOOK_CACHE_DEFAULT_CONCURRENCY)
+                .coerceIn(BOOK_CACHE_MIN_CONCURRENCY, BOOK_CACHE_MAX_CONCURRENCY)
+            val initialPlan = synchronized(schedulingLock) {
+                jobContext.ensureActive()
+                database.writeTransaction { db ->
+                    if (database.exactCachedTocSnapshot(db, book.sourceId, book.bookUrl) == null) {
+                        val urls = linkedSetOf(book.bookUrl)
+                        book.tocUrl?.takeIf { it.isNotBlank() }?.let(urls::add)
+                        val json = kotlinx.serialization.json.Json.encodeToString(chapters)
+                        val updatedAt = System.currentTimeMillis()
+                        for (url in urls) database.saveTocCache(db, book.sourceId, url, json, updatedAt)
+                    }
+                    val snapshot = database.exactCachedTocSnapshot(db, book.sourceId, book.bookUrl)
+                    val workerToc = snapshot?.chapters ?: chapters
+                    database.beginBookCache(
+                        book.sourceId,
+                        book.bookUrl,
+                        workerToc.size,
+                        book.startIndex,
+                        book.endIndex,
+                        book.count,
+                        chapterConcurrency,
+                        book.automatic,
+                    )
+                    val alreadyKeys = db.prepareStatement(
+                        "select chapter_url from book_content_cache where source_id=? and book_url=?"
+                    ).use { stmt ->
+                        stmt.setString(1, book.sourceId); stmt.setString(2, book.bookUrl)
+                        stmt.executeQuery().use { rs ->
+                            buildSet { while (rs.next()) rs.getString(1)?.let { add(SourceUrlOptions.cacheKey(it)) } }
+                        }
+                    }
+                    val target = sliceBookCacheRange(workerToc, book.startIndex, book.endIndex, book.count)
+                    InitialCachePlan(
+                        tocKeys = chapterCacheKeys(workerToc),
+                        alreadyKeys = alreadyKeys,
+                        remaining = target.filter { chapter ->
+                            !chapter.isVolume && SourceUrlOptions.cacheKey(chapter.url) !in alreadyKeys
+                        }.distinctBy { SourceUrlOptions.cacheKey(it.url) },
+                        revision = snapshot?.revision ?: 0L,
+                    )
                 }
-                if (start < end) chapters.subList(start, end) else emptyList()
-            } else {
-                chapters
             }
-
-            // Android compares chapter identity after URL options have been consumed.
-            // Two rows for `chapter.html` and `chapter.html,{"webView":true}` are one chapter.
-            val currentCacheKeys = chapterCacheKeys(chapters)
-            val alreadyCachedKeys = database.cachedChapterUrls(book.sourceId, book.bookUrl)
-                .asSequence()
-                .map(SourceUrlOptions::cacheKey)
-                .filter { it.isNotBlank() }
-                .toSet()
-            val cachedProgressKeys = ConcurrentHashMap.newKeySet<String>()
-            cachedProgressKeys.addAll(currentCacheKeys.intersect(alreadyCachedKeys))
+            val currentCacheKeys = initialPlan.tocKeys
+            val cachedProgressKeys = ConcurrentHashMap.newKeySet<String>().apply { addAll(initialPlan.alreadyKeys.intersect(currentCacheKeys)) }
             val initialCachedCount = cachedProgressKeys.size
             val progressLock = Any()
-            // Android CacheBookModel.addDownload 按请求区间从低到高加入 LinkedHashSet，
-            // 后台缓存不按阅读进度重排；卷标题同样不抓正文（CacheBook.download 直接跳过 volume）。
-            val remaining = targetChapters.filter { chapter ->
-                !chapter.isVolume && SourceUrlOptions.cacheKey(chapter.url) !in alreadyCachedKeys
-            }.distinctBy { SourceUrlOptions.cacheKey(it.url) }
+            val tocRevision = java.util.concurrent.atomic.AtomicLong(initialPlan.revision)
+            val remaining = initialPlan.remaining
 
             val failures = AtomicInteger(0)
             // 只记**第一条**失败原因：过去这里静默只计数，用户只看到"N 章未缓存"，
@@ -263,22 +301,6 @@ class BookCacheService(
             val illustrationFailures = AtomicInteger(0)
             val firstIllustrationFailure = AtomicReference<String?>(null)
 
-            val bookName = database.cacheBookName(book.sourceId, book.bookUrl)
-            val chapterConcurrency = (book.chapterConcurrency ?: BOOK_CACHE_DEFAULT_CONCURRENCY)
-                .coerceIn(BOOK_CACHE_MIN_CONCURRENCY, BOOK_CACHE_MAX_CONCURRENCY)
-            synchronized(schedulingLock) {
-                jobContext.ensureActive()
-                database.beginBookCache(
-                    book.sourceId,
-                    book.bookUrl,
-                    chapters.size,
-                    book.startIndex,
-                    book.endIndex,
-                    book.count,
-                    chapterConcurrency,
-                    book.automatic,
-                )
-            }
             coroutineScope {
                 if (remaining.isNotEmpty()) {
                     val contentTocIndex = ContentTocIndex()
@@ -308,6 +330,7 @@ class BookCacheService(
                                         firstIllustrationFailure = firstIllustrationFailure,
                                         progressLock = progressLock,
                                         cachedProgressKeys = cachedProgressKeys,
+                                        tocRevision = tocRevision,
                                     )
                                     finishTask()
                                 } catch (error: Throwable) {
@@ -389,6 +412,7 @@ class BookCacheService(
         firstIllustrationFailure: AtomicReference<String?>,
         progressLock: Any,
         cachedProgressKeys: MutableSet<String>,
+        tocRevision: java.util.concurrent.atomic.AtomicLong,
     ) {
         // 每次尝试都使用新的变量副本：第一次尝试中规则写入的临时状态不能污染重试。
         val contentBook = bookContext.copy(variables = bookContext.variables.toMutableMap())
@@ -406,12 +430,30 @@ class BookCacheService(
             } else {
                 cachedProgressKeys.size + 1
             }
-            database.cacheBookContent(
+            val appliedIncrementally = database.cacheBookContent(
                 book.sourceId, book.bookUrl, chapter.url,
                 content.copy(title = content.title ?: chapter.title),
                 cachedChapterCount = nextCachedCount,
+                expectedTocRevision = tocRevision.get(),
             )
-            cachedProgressKeys.add(chapterCacheKey)
+            if (appliedIncrementally) {
+                cachedProgressKeys.add(chapterCacheKey)
+            } else {
+                // The TOC changed (or exact alias changed) during this fetch;
+                // cacheBookContent already persisted exact stats, so refresh our
+                // in-memory revision and key set before the next increment.
+                val fresh = database.exactCachedTocSnapshot(book.sourceId, book.bookUrl)
+                if (fresh != null) {
+                    val freshCached = database.cachedChapterUrls(book.sourceId, book.bookUrl)
+                        .asSequence()
+                        .map(SourceUrlOptions::cacheKey)
+                        .filter { it.isNotBlank() }
+                        .toSet()
+                    cachedProgressKeys.clear()
+                    cachedProgressKeys.addAll(chapterCacheKeys(fresh.chapters).intersect(freshCached))
+                    tocRevision.set(fresh.revision)
+                }
+            }
         }
         // cacheBookContent 在同一写锁内同步章节正文和 book_cache_status.cached_chapters，
         // 因此这里不再做秒级节流。节流留下的旧值会在慢章节等待期间被界面一直显示，

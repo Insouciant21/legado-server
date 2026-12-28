@@ -1202,10 +1202,18 @@ class KindleSyncService(
             if (database.kindleTransaction(::currentForRefresh) == null) return original.book
             database.kindleTransaction { db ->
                 val current = currentForRefresh(db) ?: return@kindleTransaction
-                if (db.sharedCacheTrusted(current.binding)) {
+                val shelf = database.getBookshelf(db, current.binding.sourceId, current.binding.bookUrl)
+                val bindingMatchesShelfToc = shelf == null ||
+                    shelf.tocUrl.isNullOrBlank() ||
+                    shelf.tocUrl == current.binding.tocUrl
+                // Do not let an older immutable publication binding overwrite shared TOC
+                // aliases after the bookshelf has rebound to a different TOC URL.
+                if (bindingMatchesShelfToc && db.sharedCacheTrusted(current.binding)) {
                     val chaptersJson = json.encodeToString(chapters)
                     val tocUpdatedAt = System.currentTimeMillis()
-                    for (alias in setOf(current.binding.bookUrl, current.binding.tocUrl)) {
+                    val aliases = linkedSetOf(current.binding.bookUrl, current.binding.tocUrl)
+                    shelf?.tocUrl?.trim()?.takeIf { it.isNotEmpty() }?.let(aliases::add)
+                    for (alias in aliases) {
                         if (alias.isNotBlank()) {
                             database.saveTocCache(db, current.binding.sourceId, alias, chaptersJson, tocUpdatedAt)
                         }
@@ -1258,7 +1266,13 @@ class KindleSyncService(
                 if (content.content.isBlank()) fail(502, "content_unavailable", "新增章节正文为空")
                 if (cached == null) database.kindleTransaction { db ->
                     val current = currentForRefresh(db) ?: return@kindleTransaction false
-                    if (!db.sharedCacheTrusted(current.binding)) return@kindleTransaction false
+                    val shelf = database.getBookshelf(db, current.binding.sourceId, current.binding.bookUrl)
+                    val bindingMatchesShelfToc = shelf == null ||
+                        shelf.tocUrl.isNullOrBlank() ||
+                        shelf.tocUrl == current.binding.tocUrl
+                    if (!bindingMatchesShelfToc || !db.sharedCacheTrusted(current.binding)) {
+                        return@kindleTransaction false
+                    }
                     val fallbackTitle = chapter.title.takeIf { it.isNotBlank() }
                         ?: "第 ${chapter.chapterIndex + 1} 章"
                     val title = content.title?.takeIf { it.isNotBlank() } ?: fallbackTitle

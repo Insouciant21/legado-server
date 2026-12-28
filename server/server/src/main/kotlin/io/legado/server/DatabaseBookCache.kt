@@ -635,12 +635,22 @@ private fun Database.computeTocCacheStats(
     return TocCacheStats(chapters.size, cached, expected.size)
 }
 
-private fun effectiveCachedToc(
+internal data class CachedTocSnapshot(
+    val tocKey: String,
+    val chapters: List<Chapter>,
+    val revision: Long,
+)
+
+internal fun Database.exactCachedTocSnapshot(
+    sourceId: String,
+    bookUrl: String,
+): CachedTocSnapshot? = connect { db -> exactCachedTocSnapshot(db, sourceId, bookUrl) }
+
+internal fun Database.exactCachedTocSnapshot(
     db: Connection,
     sourceId: String,
     bookUrl: String,
-    exactOnly: Boolean,
-): List<Chapter>? {
+): CachedTocSnapshot? {
     val shelfTocUrl = db.prepareStatement(
         "select toc_url from book_shelf where source_id=? and book_url=?"
     ).use { statement ->
@@ -650,62 +660,43 @@ private fun effectiveCachedToc(
     }
 
     val candidates = linkedSetOf<String>()
-    candidates += bookUrl
     shelfTocUrl?.takeIf { it.isNotBlank() }?.let(candidates::add)
+    candidates += bookUrl
 
-    val exactMatches = ArrayList<Triple<Int, Long, List<Chapter>>>()
-    candidates.forEachIndexed { index, candidate ->
-        if (candidate.isBlank()) return@forEachIndexed
-        db.prepareStatement(
-            "select chapters_json, updated_at from book_toc_cache where source_id=? and toc_url=?"
+    for (candidate in candidates) {
+        if (candidate.isBlank()) continue
+        val row = db.prepareStatement(
+            """
+            select c.chapters_json, r.revision
+            from book_toc_cache c
+            left join book_toc_revision r on r.source_id = c.source_id and r.toc_url = c.toc_url
+            where c.source_id=? and c.toc_url=?
+            """.trimIndent(),
         ).use { statement ->
             statement.setString(1, sourceId)
             statement.setString(2, candidate)
             statement.executeQuery().use { rs ->
                 if (rs.next()) {
-                    val chapters = runCatching { Json.decodeFromString<List<Chapter>>(rs.getString(1)) }
-                        .getOrNull()
-                        ?.takeIf { it.isNotEmpty() }
-                    if (chapters != null) exactMatches.add(Triple(index, rs.getLong(2), chapters))
-                }
+                    Pair(rs.getString(1), rs.getLong(2))
+                } else null
             }
         }
-    }
-
-    if (exactMatches.isNotEmpty()) {
-        val newestTime = exactMatches.maxOf { it.second }
-        return exactMatches.filter { it.second == newestTime }.minByOrNull { it.first }?.third
-    }
-    if (exactOnly) return null
-
-    return db.prepareStatement("""
-        select chapters_json from book_toc_cache
-        where source_id=? and toc_url like ?
-        order by updated_at desc limit 5
-    """.trimIndent()).use { statement ->
-        statement.setString(1, sourceId)
-        statement.setString(2, "%$bookUrl%")
-        statement.executeQuery().use { rs ->
-            while (rs.next()) {
-                val chapters = runCatching { Json.decodeFromString<List<Chapter>>(rs.getString(1)) }
-                    .getOrNull()
-                    ?.takeIf { it.isNotEmpty() }
-                if (chapters != null) return@use chapters
-            }
-            null
+        val chapters = row?.first?.let { runCatching { Json.decodeFromString<List<Chapter>>(it) }.getOrNull() }
+            ?.takeIf { it.isNotEmpty() }
+            ?.let { applyIgnoredBookCacheChapters(db, sourceId, bookUrl, it) }
+            ?.takeIf { it.isNotEmpty() }
+        if (chapters != null) {
+            return CachedTocSnapshot(candidate, chapters, row.second)
         }
     }
+    return null
 }
 
 /**
- * Prefer the book URL persisted by the cache path, then the shelf TOC hint,
- * then a URL-prefix fallback. This handles both direct and details-fallback TOCs.
+ * Prefer the shelf TOC URL, then the book URL, matching exact cache aliases only.
  */
 internal fun Database.latestCachedChapters(db: Connection, sourceId: String, bookUrl: String): List<Chapter>? =
-    effectiveCachedToc(db, sourceId, bookUrl, exactOnly = false)
-
-internal fun Database.reconciledCachedChapterCount(db: Connection, sourceId: String, bookUrl: String): Int? =
-    latestCachedChapters(db, sourceId, bookUrl)?.let { cachedChapterCount(db, sourceId, bookUrl, it) }
+    exactCachedTocSnapshot(db, sourceId, bookUrl)?.chapters
 
 /**
  * Reconcile stored progress against the current TOC. Older builds recorded
@@ -718,6 +709,7 @@ fun Database.reconcileBookCacheProgressAndTotalsFromTocCache(queueAutomaticCache
                    and coalesce(s.book_kind, 'novel')='novel'
         from book_cache_status c
         join book_shelf s on s.source_id=c.source_id and s.book_url=c.book_url
+        where coalesce(s.book_kind, 'novel')='novel'
     """.trimIndent()).use { statement ->
         statement.executeQuery().use { rs ->
             buildList {
@@ -734,7 +726,7 @@ fun Database.reconcileBookCacheProgressAndTotalsFromTocCache(queueAutomaticCache
     var changed = 0
     update.use {
         for ((sourceId, bookUrl, refreshWasSuccessful) in books) {
-            val chapters = effectiveCachedToc(db, sourceId, bookUrl, exactOnly = true) ?: continue
+            val chapters = latestCachedChapters(db, sourceId, bookUrl) ?: continue
             val stats = computeTocCacheStats(db, sourceId, bookUrl, chapters)
             if (queueAutomaticCache && refreshWasSuccessful && stats.cached < stats.expectedBodyKeys &&
                 !BookKind.isLocalRef(sourceId, bookUrl) &&
@@ -802,8 +794,9 @@ fun Database.cacheBookContent(
     content: ChapterContent,
     cachedChapterCount: Int? = null,
     reconcileProgress: Boolean = false,
-): Unit = writeTransaction { db ->
-    cacheBookContentInDb(db, sourceId, bookUrl, chapterUrl, content, cachedChapterCount, reconcileProgress)
+    expectedTocRevision: Long? = null,
+): Boolean = writeTransaction { db ->
+    cacheBookContentInDb(db, sourceId, bookUrl, chapterUrl, content, cachedChapterCount, reconcileProgress, expectedTocRevision)
 }
 
 internal fun Database.cacheBookContentInDb(
@@ -814,7 +807,8 @@ internal fun Database.cacheBookContentInDb(
     content: ChapterContent,
     cachedChapterCount: Int? = null,
     reconcileProgress: Boolean = false,
-) {
+    expectedTocRevision: Long? = null,
+): Boolean {
     val titleValue = content.title?.takeIf { it.isNotBlank() }
     val rawTitleValue = content.rawTitle?.takeIf { it.isNotBlank() } ?: titleValue
         db.prepareStatement("""
@@ -839,7 +833,10 @@ internal fun Database.cacheBookContentInDb(
         }
 
     val now = System.currentTimeMillis()
-    if (cachedChapterCount != null && !reconcileProgress) {
+    val tocSnapshot = exactCachedTocSnapshot(db, sourceId, bookUrl)
+    val canUseIncrement = cachedChapterCount != null && !reconcileProgress &&
+        expectedTocRevision != null && tocSnapshot != null && tocSnapshot.revision == expectedTocRevision
+    if (canUseIncrement) {
         // Bulk cache workers pass their incrementally tracked count to avoid O(N^2) TOC scans.
         db.prepareStatement("""
             update book_cache_status
@@ -852,42 +849,44 @@ internal fun Database.cacheBookContentInDb(
             statement.setString(4, bookUrl)
             statement.executeUpdate()
         }
+        recordKindleChange(KindleChangeSignal.CACHE_PROGRESS)
+        return true
+    }
+    val toc = tocSnapshot?.chapters
+    if (toc != null) {
+        val stats = computeTocCacheStats(db, sourceId, bookUrl, toc)
+        db.prepareStatement("""
+            update book_cache_status
+            set cached_chapters = ?, total_chapters = ?, updated_at = ?
+            where source_id = ? and book_url = ?
+        """.trimIndent()).use { statement ->
+            statement.setInt(1, stats.cached)
+            statement.setInt(2, stats.total)
+            statement.setLong(3, now)
+            statement.setString(4, sourceId)
+            statement.setString(5, bookUrl)
+            statement.executeUpdate()
+        }
     } else {
-        val toc = effectiveCachedToc(db, sourceId, bookUrl, exactOnly = true)
-        if (toc != null) {
-            val stats = computeTocCacheStats(db, sourceId, bookUrl, toc)
-            db.prepareStatement("""
-                update book_cache_status
-                set cached_chapters = ?, total_chapters = ?, updated_at = ?
-                where source_id = ? and book_url = ?
-            """.trimIndent()).use { statement ->
-                statement.setInt(1, stats.cached)
-                statement.setInt(2, stats.total)
-                statement.setLong(3, now)
-                statement.setString(4, sourceId)
-                statement.setString(5, bookUrl)
-                statement.executeUpdate()
-            }
-        } else {
-            db.prepareStatement("""
-                update book_cache_status
-                set cached_chapters = (
-                        select count(*) from book_content_cache
-                        where source_id = ? and book_url = ?
-                    ),
-                    updated_at = ?
-                where source_id = ? and book_url = ?
-            """.trimIndent()).use { statement ->
-                statement.setString(1, sourceId)
-                statement.setString(2, bookUrl)
-                statement.setLong(3, now)
-                statement.setString(4, sourceId)
-                statement.setString(5, bookUrl)
-                statement.executeUpdate()
-            }
+        db.prepareStatement("""
+            update book_cache_status
+            set cached_chapters = (
+                    select count(*) from book_content_cache
+                    where source_id = ? and book_url = ?
+                ),
+                updated_at = ?
+            where source_id = ? and book_url = ?
+        """.trimIndent()).use { statement ->
+            statement.setString(1, sourceId)
+            statement.setString(2, bookUrl)
+            statement.setLong(3, now)
+            statement.setString(4, sourceId)
+            statement.setString(5, bookUrl)
+            statement.executeUpdate()
         }
     }
     recordKindleChange(KindleChangeSignal.CACHE_PROGRESS)
+    return false
 }
 fun Database.recleanBookCache(
     sourceId: String,
@@ -1041,7 +1040,13 @@ fun Database.beginBookCache(
     automatic: Boolean = false,
 ) = write { db ->
     val toc = latestCachedChapters(db, sourceId, bookUrl)
-    val resolvedTotal = toc?.size?.takeIf { it > 0 } ?: total
+    val existingTotal = db.prepareStatement(
+        "select total_chapters from book_cache_status where source_id=? and book_url=?"
+    ).use { query ->
+        query.setString(1, sourceId); query.setString(2, bookUrl)
+        query.executeQuery().use { rs -> if (rs.next()) rs.getInt(1) else 0 }
+    }
+    val resolvedTotal = toc?.size?.takeIf { it > 0 } ?: total.takeIf { it > 0 } ?: existingTotal
     db.prepareStatement("""
         insert into book_cache_status(
             source_id, book_url, total_chapters, cached_chapters, state, last_error, updated_at,
@@ -1365,19 +1370,34 @@ fun Database.applyIgnoredBookCacheChapters(
     chapters: List<Chapter>,
 ): List<Chapter> {
     if (chapters.isEmpty()) return chapters
-    val ignored = connect { db ->
-        db.prepareStatement(
-            "select chapter_url from book_ignored_chapter where source_id=? and book_url=?"
-        ).use { statement ->
-            statement.setString(1, sourceId)
-            statement.setString(2, bookUrl)
-            statement.executeQuery().use { rs ->
-                buildSet {
-                    while (rs.next()) add(SourceUrlOptions.cacheKey(rs.getString(1)))
-                }
+    val ignored = connect { db -> ignoredChapterKeys(db, sourceId, bookUrl) }
+    return filterIgnoredChapters(chapters, ignored)
+}
+
+internal fun Database.applyIgnoredBookCacheChapters(
+    db: Connection,
+    sourceId: String,
+    bookUrl: String,
+    chapters: List<Chapter>,
+): List<Chapter> {
+    if (chapters.isEmpty()) return chapters
+    return filterIgnoredChapters(chapters, ignoredChapterKeys(db, sourceId, bookUrl))
+}
+
+private fun Database.ignoredChapterKeys(db: Connection, sourceId: String, bookUrl: String): Set<String> =
+    db.prepareStatement(
+        "select chapter_url from book_ignored_chapter where source_id=? and book_url=?"
+    ).use { statement ->
+        statement.setString(1, sourceId)
+        statement.setString(2, bookUrl)
+        statement.executeQuery().use { rs ->
+            buildSet {
+                while (rs.next()) add(SourceUrlOptions.cacheKey(rs.getString(1)))
             }
         }
     }
+
+private fun filterIgnoredChapters(chapters: List<Chapter>, ignored: Set<String>): List<Chapter> {
     if (ignored.isEmpty()) return chapters
     return chapters.map { chapter ->
         if (SourceUrlOptions.cacheKey(chapter.url) in ignored) chapter.copy(isVolume = true)
