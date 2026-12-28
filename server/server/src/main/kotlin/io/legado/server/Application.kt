@@ -277,6 +277,13 @@ fun Application.legadoApplication(
             environment.monitor.subscribe(ApplicationStopping) { audioGcJob.cancel() }
             environment.monitor.subscribe(ApplicationStopped) { audioGcJob.cancel() }
         }
+        mangaPrefetch.onStatusChanged = { kindleRealtimeHub.onMediaPrefetchStatusChanged() }
+        mangaPrefetch.onProgressChanged = { kindleRealtimeHub.onMediaPrefetchProgressChanged() }
+        audioPrefetch.onStatusChanged = { kindleRealtimeHub.onMediaPrefetchStatusChanged() }
+        audioPrefetch.onProgressChanged = { kindleRealtimeHub.onMediaPrefetchProgressChanged() }
+        kindleRealtimeHub.attachCacheSnapshotProvider {
+            buildKindleCacheSnapshot(database, mangaPrefetch, audioPrefetch)
+        }
         authRoutes(auth) { sessionId ->
             kindleRealtimeHub.disconnectSession(sessionId, CloseReason(4401, "会话已退出"))
         }

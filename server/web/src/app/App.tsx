@@ -122,6 +122,10 @@ export default function App() {
     syncShelfTaskCount()
   }, [syncShelfTaskCount])
 
+  const handleShelfTaskCountChange = useCallback((count: number) => {
+    setShelfTaskCount(count + (shelfRefreshRunningRef.current ? 1 : 0))
+  }, [])
+
   const clearSessionState = useCallback(() => {
     cancelAllConfirmDialogs(false)
     authCheckSeqRef.current += 1
@@ -543,7 +547,7 @@ export default function App() {
                     deviceTab={deviceTaskTab}
                     onDeviceTabChange={changeDeviceTaskTab}
                     onOpenShelf={() => navigate('shelf')}
-                    onShelfItemsChange={handleShelfItemsChange}
+                    onShelfTaskCountChange={handleShelfTaskCountChange}
                     selectedSource={selected}
                     onSelectSource={setSelected}
                     onSourcesChange={setSources}

@@ -5,6 +5,7 @@ import {
   getCsrfToken,
   onCsrfTokenChange,
   type KindleAutoPublishStatus,
+  type KindleCacheSnapshot,
   type KindleDevice,
   type KindleDraftResponse,
   type KindleProgressConflict,
@@ -26,6 +27,7 @@ export type KindleRealtimeState = {
   draft: KindleDraftResponse | null
   devices: KindleDevice[]
   conflicts: KindleProgressConflict[]
+  cache: KindleCacheSnapshot | null
   loaded: Record<KindleRealtimeTopic, boolean>
   topicRevisions: Record<KindleRealtimeTopic, number>
   topicErrors: Record<KindleRealtimeTopic, string>
@@ -36,7 +38,7 @@ export type KindleRealtimeState = {
   error: string
 }
 
-const ALL_TOPICS: KindleRealtimeTopic[] = ['auto', 'draft', 'devices', 'conflicts']
+const ALL_TOPICS: KindleRealtimeTopic[] = ['auto', 'draft', 'devices', 'conflicts', 'cache']
 const RECONNECT_BACKOFF_MS = [1_000, 2_000, 4_000, 8_000, 16_000, 30_000]
 const FALLBACK_POLL_MS = 30_000
 const DISCONNECT_GRACE_MS = 1_500
@@ -47,15 +49,15 @@ const CLOSE_UNAUTHORIZED = 4401
 const CLOSE_FORBIDDEN = 4403
 
 function emptyLoaded(): Record<KindleRealtimeTopic, boolean> {
-  return { auto: false, draft: false, devices: false, conflicts: false }
+  return { auto: false, draft: false, devices: false, conflicts: false, cache: false }
 }
 
 function emptyTopicRevisions(): Record<KindleRealtimeTopic, number> {
-  return { auto: 0, draft: 0, devices: 0, conflicts: 0 }
+  return { auto: 0, draft: 0, devices: 0, conflicts: 0, cache: 0 }
 }
 
 function emptyTopicErrors(): Record<KindleRealtimeTopic, string> {
-  return { auto: '', draft: '', devices: '', conflicts: '' }
+  return { auto: '', draft: '', devices: '', conflicts: '', cache: '' }
 }
 
 function initialState(): KindleRealtimeState {
@@ -64,6 +66,7 @@ function initialState(): KindleRealtimeState {
     draft: null,
     devices: [],
     conflicts: [],
+    cache: null,
     loaded: emptyLoaded(),
     topicRevisions: emptyTopicRevisions(),
     topicErrors: emptyTopicErrors(),
@@ -88,6 +91,7 @@ class KindleRealtimeStore {
     draft: 0,
     devices: 0,
     conflicts: 0,
+    cache: 0,
   }
   private socket: WebSocket | null = null
   private lastSentTopicsKey = ''
@@ -700,6 +704,7 @@ class KindleRealtimeStore {
       let draft = sameEpoch ? prev.draft : null
       let devices = sameEpoch ? prev.devices : []
       let conflicts = sameEpoch ? prev.conflicts : []
+      let cache = sameEpoch ? prev.cache : null
       let appliedAny = !sameEpoch
 
       const canApplyTopic = (topic: KindleRealtimeTopic): number | null => {
@@ -753,6 +758,16 @@ class KindleRealtimeStore {
           appliedAny = true
         }
       }
+      if (data?.cache !== undefined) {
+        const rev = canApplyTopic('cache')
+        if (rev !== null) {
+          cache = data.cache
+          nextLoaded.cache = true
+          nextTopicRevs.cache = rev
+          nextTopicErrors.cache = ''
+          appliedAny = true
+        }
+      }
 
       if (topicErrors) {
         for (const topic of ALL_TOPICS) {
@@ -777,6 +792,7 @@ class KindleRealtimeStore {
         draft,
         devices,
         conflicts,
+        cache,
         loaded: nextLoaded,
         topicRevisions: nextTopicRevs,
         topicErrors: nextTopicErrors,

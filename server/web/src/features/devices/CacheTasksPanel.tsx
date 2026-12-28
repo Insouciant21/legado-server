@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { api, ApiRequestError, type BookshelfItem } from '../../api'
+import { useMemo, useState } from 'react'
+import { api, ApiRequestError, type KindleCacheTaskItem } from '../../api'
 import { Icon } from '../../icons'
 import { isLocalBook } from '../../localBook'
-import { getShelfSnapshot } from '../../offlineCache'
+import { kindleRealtimeStore } from '../../kindleRealtimeStore'
 import { toast } from '../../Toast'
 import {
   M3Button,
@@ -15,22 +15,15 @@ import {
   type M3TagTone,
 } from '../../ui/m3'
 
-export type CacheTaskSummary = {
-  total: number
-  active: number
-  issues: number
-  loading: boolean
-  error: string
-}
-
 type CacheFilter = 'all' | 'active' | 'issues'
 
 type Props = {
-  isActive: boolean
-  refreshTick: number
+  tasks: KindleCacheTaskItem[]
+  loading: boolean
+  isOfflineSnapshot: boolean
   onOpenShelf?: () => void
-  onSummaryChange?: (summary: CacheTaskSummary) => void
-  onShelfItemsChange?: (items: BookshelfItem[]) => void
+  onRequestRefresh: () => void
+  hasLoadError?: boolean
 }
 
 const STATE_ORDER: Record<string, number> = {
@@ -40,11 +33,11 @@ const STATE_ORDER: Record<string, number> = {
   paused: 3,
 }
 
-function isLocalEntry(item: BookshelfItem): boolean {
+function isLocalEntry(item: KindleCacheTaskItem): boolean {
   return item.bookKind === 'local' || isLocalBook(item)
 }
 
-function isCacheTaskItem(item: BookshelfItem): boolean {
+export function isCacheTaskItem(item: KindleCacheTaskItem): boolean {
   if (isLocalEntry(item)) return false
   return item.cacheState === 'pending' ||
     item.cacheState === 'caching' ||
@@ -52,19 +45,19 @@ function isCacheTaskItem(item: BookshelfItem): boolean {
     item.cacheState === 'failed'
 }
 
-function isActiveTaskItem(item: BookshelfItem): boolean {
+function isActiveTaskItem(item: KindleCacheTaskItem): boolean {
   return item.cacheState === 'pending' || item.cacheState === 'caching'
 }
 
-function isNovelItem(item: BookshelfItem): boolean {
+function isNovelItem(item: KindleCacheTaskItem): boolean {
   return !item.bookKind || item.bookKind === 'novel'
 }
 
-function taskKey(item: BookshelfItem): string {
+function taskKey(item: KindleCacheTaskItem): string {
   return `${item.sourceId}\u0000${item.bookUrl}`
 }
 
-function statusMeta(item: BookshelfItem): { label: string; tone: M3TagTone } {
+function statusMeta(item: KindleCacheTaskItem): { label: string; tone: M3TagTone } {
   if (item.cacheState === 'caching') return { label: '缓存中', tone: 'primary' }
   if (item.cacheState === 'pending') return { label: '排队中', tone: 'primary' }
   if (item.cacheState === 'failed') return { label: '缓存中断', tone: 'error' }
@@ -78,187 +71,36 @@ function bookKindLabel(bookKind?: string): string | null {
   return null
 }
 
-function progressPercent(item: BookshelfItem): number {
+function progressPercent(item: KindleCacheTaskItem): number {
   const total = item.totalChapters || item.catalogChapters || 0
   if (total <= 0) return 0
   return Math.max(0, Math.min(100, Math.round((item.cachedChapters / total) * 100)))
 }
 
 export function CacheTasksPanel({
-  isActive,
-  refreshTick,
+  tasks: sourceTasks,
+  loading,
+  isOfflineSnapshot,
   onOpenShelf,
-  onSummaryChange,
-  onShelfItemsChange,
+  onRequestRefresh,
+  hasLoadError = false,
 }: Props) {
-  const [items, setItems] = useState<BookshelfItem[]>([])
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState('')
-  const [isOfflineSnapshot, setIsOfflineSnapshot] = useState(false)
+  const [actionError, setActionError] = useState('')
   const [busyKey, setBusyKey] = useState('')
   const [filter, setFilter] = useState<CacheFilter>('all')
 
-  const mountedRef = useRef(true)
-  const mountGenRef = useRef(0)
-  const hasLiveDataRef = useRef(false)
-  const inFlightRef = useRef(false)
-  const queuedRefreshRef = useRef<{ mode: 'none' | 'silent' | 'foreground'; preserveError: boolean }>({
-    mode: 'none',
-    preserveError: false,
-  })
-  const pollTimerRef = useRef<number | null>(null)
-  const isActiveRef = useRef(isActive)
-  const activeCountRef = useRef(0)
-  const wasActiveRef = useRef(isActive)
-  const lastRefreshTickRef = useRef(refreshTick)
-  const onShelfItemsChangeRef = useRef(onShelfItemsChange)
-  onShelfItemsChangeRef.current = onShelfItemsChange
-  isActiveRef.current = isActive
-
-  const clearPollTimer = useCallback(() => {
-    if (pollTimerRef.current !== null) {
-      window.clearTimeout(pollTimerRef.current)
-      pollTimerRef.current = null
-    }
-  }, [])
-
-  const schedulePoll = useCallback((runPoll: () => void) => {
-    clearPollTimer()
-    if (!mountedRef.current || !isActiveRef.current || activeCountRef.current === 0 || inFlightRef.current) {
-      return
-    }
-    pollTimerRef.current = window.setTimeout(() => {
-      pollTimerRef.current = null
-      if (!mountedRef.current || !isActiveRef.current || activeCountRef.current === 0) return
-      runPoll()
-    }, 3000)
-  }, [clearPollTimer])
-
-  const loadTasks = useCallback(async (options?: { silent?: boolean; preserveError?: boolean }) => {
-    const silent = options?.silent ?? false
-    const preserveError = options?.preserveError ?? false
-
-    if (inFlightRef.current) {
-      const queued = queuedRefreshRef.current
-      queuedRefreshRef.current = {
-        mode: !silent || queued.mode === 'foreground' ? 'foreground' : 'silent',
-        preserveError: queued.preserveError || preserveError,
-      }
-      if (!silent) setLoading(true)
-      return
-    }
-
-    clearPollTimer()
-    const gen = mountGenRef.current
-    inFlightRef.current = true
-    if (!silent) setLoading(true)
-
-    try {
-      const list = await api.bookshelfLive()
-      if (!mountedRef.current || gen !== mountGenRef.current) return
-      hasLiveDataRef.current = true
-      setItems(list)
-      setIsOfflineSnapshot(false)
-      if (!preserveError) setError('')
-      onShelfItemsChangeRef.current?.(list)
-    } catch (err) {
-      if (!mountedRef.current || gen !== mountGenRef.current) return
-      const message = err instanceof Error ? err.message : '加载缓存任务失败'
-      if (!preserveError) {
-        setError(hasLiveDataRef.current ? `同步缓存状态失败：${message}` : message)
-      }
-      // Only show offline snapshot on initial load before any live response, and mark read-only.
-      if (!hasLiveDataRef.current) {
-        const snapshot = getShelfSnapshot()
-        if (snapshot && snapshot.length > 0) {
-          setItems(snapshot as BookshelfItem[])
-          setIsOfflineSnapshot(true)
-        }
-      }
-    } finally {
-      if (gen === mountGenRef.current) {
-        inFlightRef.current = false
-        if (mountedRef.current) {
-          const next = queuedRefreshRef.current
-          queuedRefreshRef.current = { mode: 'none', preserveError: false }
-          if (next.mode !== 'none') {
-            void loadTasks({ silent: next.mode === 'silent', preserveError: next.preserveError })
-          } else {
-            setLoading(false)
-            schedulePoll(() => {
-              void loadTasks({ silent: true })
-            })
-          }
-        }
-      }
-    }
-  }, [clearPollTimer, schedulePoll])
-
-  useEffect(() => {
-    mountedRef.current = true
-    mountGenRef.current += 1
-    inFlightRef.current = false
-    queuedRefreshRef.current = { mode: 'none', preserveError: false }
-    void loadTasks({ silent: false })
-    return () => {
-      mountedRef.current = false
-      mountGenRef.current += 1
-      inFlightRef.current = false
-      clearPollTimer()
-    }
-  }, [clearPollTimer, loadTasks])
-
-  // Refresh when switching into the Cache tab (after initial mount)
-  useEffect(() => {
-    const wasActive = wasActiveRef.current
-    wasActiveRef.current = isActive
-    if (!wasActive && isActive) {
-      void loadTasks({ silent: hasLiveDataRef.current })
-    } else if (!isActive) {
-      clearPollTimer()
-    }
-  }, [clearPollTimer, isActive, loadTasks])
-
-  // Refresh when header manual refresh button is clicked
-  useEffect(() => {
-    if (refreshTick === lastRefreshTickRef.current) return
-    lastRefreshTickRef.current = refreshTick
-    void loadTasks({ silent: false })
-  }, [loadTasks, refreshTick])
-
   const tasks = useMemo(() => {
-    return items
+    return sourceTasks
       .filter(isCacheTaskItem)
       .sort((a, b) => {
         const orderDiff = (STATE_ORDER[a.cacheState] ?? 9) - (STATE_ORDER[b.cacheState] ?? 9)
         if (orderDiff !== 0) return orderDiff
         return a.name.localeCompare(b.name, 'zh-CN')
       })
-  }, [items])
+  }, [sourceTasks])
 
   const activeCount = useMemo(() => tasks.filter(isActiveTaskItem).length, [tasks])
   const issueCount = tasks.length - activeCount
-  activeCountRef.current = activeCount
-
-  useEffect(() => {
-    onSummaryChange?.({
-      total: tasks.length,
-      active: activeCount,
-      issues: issueCount,
-      loading,
-      error,
-    })
-  }, [activeCount, error, issueCount, loading, onSummaryChange, tasks.length])
-
-  useEffect(() => {
-    if (isActive && activeCount > 0 && !inFlightRef.current) {
-      schedulePoll(() => {
-        void loadTasks({ silent: true })
-      })
-    } else if (activeCount === 0 || !isActive) {
-      clearPollTimer()
-    }
-  }, [activeCount, clearPollTimer, isActive, loadTasks, schedulePoll])
 
   const filteredTasks = useMemo(() => {
     if (filter === 'active') return tasks.filter(isActiveTaskItem)
@@ -266,11 +108,11 @@ export function CacheTasksPanel({
     return tasks
   }, [filter, tasks])
 
-  const handlePause = async (item: BookshelfItem) => {
-    if (isOfflineSnapshot || isLocalEntry(item)) return
+  const handlePause = async (item: KindleCacheTaskItem) => {
+    if (isOfflineSnapshot || isLocalEntry(item) || busyKey) return
     const key = taskKey(item)
     setBusyKey(key)
-    setError('')
+    setActionError('')
     try {
       const novel = isNovelItem(item)
       if (novel) {
@@ -280,77 +122,55 @@ export function CacheTasksPanel({
         await api.cancelBookCache(item.sourceId, item.bookUrl)
         toast.info(`已取消《${item.name}》的缓存任务`)
       }
-      if (!mountedRef.current) return
-      setItems(prev => {
-        const next = prev.map(row => taskKey(row) === key ? {
-          ...row,
-          cacheState: novel ? 'paused' as const : 'idle' as const,
-          cacheError: undefined,
-        } : row)
-        if (hasLiveDataRef.current) onShelfItemsChangeRef.current?.(next)
-        return next
-      })
-      await loadTasks({ silent: true })
+      if (!kindleRealtimeStore.getSnapshot().connected) onRequestRefresh()
     } catch (err) {
-      if (!mountedRef.current) return
       const message = err instanceof Error ? err.message : (isNovelItem(item) ? '暂停缓存失败' : '取消缓存失败')
-      setError(message)
+      setActionError(message)
       toast.error(message)
       if (err instanceof ApiRequestError && (err.status === 400 || err.status === 404)) {
-        await loadTasks({ silent: true, preserveError: true })
+        onRequestRefresh()
       }
     } finally {
-      if (mountedRef.current) setBusyKey(prev => (prev === key ? '' : prev))
+      setBusyKey(prev => (prev === key ? '' : prev))
     }
   }
 
-  const handleRetry = async (item: BookshelfItem) => {
-    if (isOfflineSnapshot || isLocalEntry(item)) return
+  const handleRetry = async (item: KindleCacheTaskItem) => {
+    if (isOfflineSnapshot || isLocalEntry(item) || busyKey) return
     const key = taskKey(item)
     setBusyKey(key)
-    setError('')
+    setActionError('')
     try {
       const novel = isNovelItem(item)
       const result = novel
         ? await api.retryBookCache(item.sourceId, item.bookUrl)
         : await api.cacheBookshelfBook(item.sourceId, item.bookUrl)
-      if (!mountedRef.current) return
 
       if (result?.status === 'prefetch_disabled') {
         const msg = '该媒体预取功能已关闭'
-        setError(msg)
+        setActionError(msg)
         toast.warning(msg)
-        await loadTasks({ silent: true, preserveError: true })
+        onRequestRefresh()
         return
       }
       if (result?.status === 'nothing_to_prefetch') {
         const msg = '当前没有可预取的章节'
         toast.info(msg)
-        await loadTasks({ silent: true })
+        onRequestRefresh()
         return
       }
 
       toast.success(`已重新加入缓存队列：《${item.name}》`)
-      setItems(prev => {
-        const next = prev.map(row => taskKey(row) === key ? {
-          ...row,
-          cacheState: 'pending' as const,
-          cacheError: undefined,
-        } : row)
-        if (hasLiveDataRef.current) onShelfItemsChangeRef.current?.(next)
-        return next
-      })
-      await loadTasks({ silent: true })
+      if (!kindleRealtimeStore.getSnapshot().connected) onRequestRefresh()
     } catch (err) {
-      if (!mountedRef.current) return
       const message = err instanceof Error ? err.message : '重试缓存失败'
-      setError(message)
+      setActionError(message)
       toast.error(message)
       if (err instanceof ApiRequestError && (err.status === 400 || err.status === 404)) {
-        await loadTasks({ silent: true, preserveError: true })
+        onRequestRefresh()
       }
     } finally {
-      if (mountedRef.current) setBusyKey(prev => (prev === key ? '' : prev))
+      setBusyKey(prev => (prev === key ? '' : prev))
     }
   }
 
@@ -366,8 +186,8 @@ export function CacheTasksPanel({
   if (tasks.length === 0) {
     return (
       <M3EmptyState
-        icon={<Icon name="checkCircle" size={22} />}
-        title={error ? '缓存任务加载失败' : '当前没有进行中或异常的缓存任务'}
+        icon={<Icon name={hasLoadError ? 'alert' : 'checkCircle'} size={22} />}
+        title={hasLoadError ? '缓存任务加载失败' : '当前没有进行中或异常的缓存任务'}
         action={onOpenShelf ? (
           <M3Button size="sm" variant="tonal" icon={<Icon name="library" size={15} />} onClick={onOpenShelf}>
             前往书架
@@ -379,6 +199,9 @@ export function CacheTasksPanel({
 
   return (
     <div className="m3-stack">
+      {actionError && (
+        <div className="m3-body-sm" style={{ color: 'var(--mtrl-sys-color-error)' }}>{actionError}</div>
+      )}
       <div className="m3-between m3-wrap m3-gap-2">
         <div className="m3-row-wrap m3-gap-1-5">
           <M3ChipSet
