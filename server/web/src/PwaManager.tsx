@@ -21,13 +21,17 @@ export function PwaManager() {
     const reloadForNewController = () => {
       if (!hadController || refreshing) return
       refreshing = true
-      window.location.reload()
+      window.location.assign(window.location.href)
+    }
+    const handleSwMessage = (event: MessageEvent) => {
+      if (event.data?.type === 'legado-sw-activated') reloadForNewController()
     }
     const updateWhenVisible = () => {
       if (document.visibilityState === 'visible') void update()
     }
 
     navigator.serviceWorker.addEventListener('controllerchange', reloadForNewController)
+    navigator.serviceWorker.addEventListener('message', handleSwMessage)
     window.addEventListener('online', updateWhenVisible)
     document.addEventListener('visibilitychange', updateWhenVisible)
     void update()
@@ -37,6 +41,7 @@ export function PwaManager() {
       disposed = true
       window.clearInterval(timer)
       navigator.serviceWorker.removeEventListener('controllerchange', reloadForNewController)
+      navigator.serviceWorker.removeEventListener('message', handleSwMessage)
       window.removeEventListener('online', updateWhenVisible)
       document.removeEventListener('visibilitychange', updateWhenVisible)
     }

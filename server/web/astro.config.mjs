@@ -9,12 +9,17 @@ const materialStylesDir = dirname(fileURLToPath(import.meta.resolve('material/st
 
 const PWA_ACTIVATE_RELOAD = `
 /* legado-activate-reload */
+let legadoHasPriorWorker = false
+self.addEventListener('install', () => {
+  legadoHasPriorWorker = Boolean(self.registration && self.registration.active)
+})
 self.addEventListener('activate', event => {
   event.waitUntil((async () => {
     await self.clients.claim()
+    if (!legadoHasPriorWorker) return
     const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
     windows.forEach(client => {
-      client.navigate(client.url).catch(() => undefined)
+      client.postMessage({ type: 'legado-sw-activated' })
     })
   })())
 })
