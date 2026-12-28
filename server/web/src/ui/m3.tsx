@@ -46,6 +46,35 @@ import { registerToastModalHost, syncToastModalHost } from '../Toast'
 import { renderIconHtml } from './iconHtml'
 
 const MONO_TYPEFACE = 'var(--font-mono)'
+const SPIN_KEYFRAMES_ATTR = 'data-legado-spin-keyframes'
+const SPIN_KEYFRAMES_CSS = `@keyframes legado-spin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}@media (prefers-reduced-motion: reduce){svg[style*="legado-spin"]{animation:none!important}}`
+
+/** Ensures `@keyframes legado-spin` exists inside the host's own Shadow root (survives component rebuilds). */
+function ensureSpinKeyframes(host: HTMLElement | null | undefined): void {
+  if (!host?.shadowRoot) return
+  const root = host.shadowRoot
+  if (root.querySelector(`style[${SPIN_KEYFRAMES_ATTR}]`)) return
+  const style = document.createElement('style')
+  style.setAttribute(SPIN_KEYFRAMES_ATTR, '')
+  style.textContent = SPIN_KEYFRAMES_CSS
+  root.appendChild(style)
+}
+
+function useSpinKeyframesHost(ref: React.RefObject<HTMLElement | null>, enabled: boolean): void {
+  const effect = typeof window !== 'undefined' ? useLayoutEffect : useEffect
+  effect(() => {
+    if (!enabled) return undefined
+    const host = ref.current
+    const root = host?.shadowRoot
+    if (!host || !root) return undefined
+    ensureSpinKeyframes(host)
+    const observer = new MutationObserver(() => {
+      ensureSpinKeyframes(host)
+    })
+    observer.observe(root, { childList: true, subtree: true })
+    return () => observer.disconnect()
+  }, [ref, enabled])
+}
 
 /** Converts `className="... spin ..."` into an inline animation on SVG icons rendered inside shadow DOM. */
 function withSpinClass(node: ReactNode): ReactNode {
@@ -166,7 +195,20 @@ export function M3Button({
     .filter(Boolean)
     .join(' ')
   const isDisabled = disabled || loading
-  const iconHtml = renderIconHtml(loading ? undefined : withSpinClass(icon))
+  const iconHtml = renderIconHtml(withSpinClass(icon))
+  const buttonRef = useRef<HTMLElement | null>(null)
+  useSpinKeyframesHost(buttonRef, Boolean(icon))
+  useLayoutEffect(() => {
+    const comp = (buttonRef.current as (HTMLElement & { component?: { setLoading?: (next: boolean) => Promise<unknown>; setLoadingSync?: (next: boolean) => unknown; showProgress?: () => Promise<unknown>; hideProgress?: () => Promise<unknown> } }) | null)?.component
+    if (!comp) return
+    if (loading) {
+      if (typeof comp.setLoading === 'function') void comp.setLoading(true)
+      else if (typeof comp.showProgress === 'function') void comp.showProgress()
+    } else {
+      if (typeof comp.setLoading === 'function') void comp.setLoading(false)
+      else if (typeof comp.hideProgress === 'function') void comp.hideProgress()
+    }
+  }, [loading])
 
   if (href && !isDisabled) {
     return (
@@ -197,6 +239,7 @@ export function M3Button({
 
   return (
     <Button
+      ref={buttonRef as never}
       variant={variant}
       size={mapButtonSize(size)}
       shape="round"
@@ -271,9 +314,12 @@ export function M3IconButton({
   const iconHtml = loading
     ? renderIconHtml(<LoadingIndicator size={size === 'sm' ? 16 : 18} aria-label="Loading" />)
     : renderIconHtml(withSpinClass(children))
+  const iconButtonRef = useRef<HTMLElement | null>(null)
+  useSpinKeyframesHost(iconButtonRef, !loading)
 
   return (
     <IconButton
+      ref={iconButtonRef as never}
       variant={variant}
       size={size === 'sm' ? 'xs' : 's'}
       shape="round"
@@ -319,8 +365,11 @@ export function M3ExtendedFab({
   style,
   children,
 }: M3ExtendedFabProps) {
+  const fabRef = useRef<HTMLElement | null>(null)
+  useSpinKeyframesHost(fabRef, Boolean(icon))
   return (
     <ExtendedFab
+      ref={fabRef as never}
       variant={variant}
       size={size}
       icon={renderIconHtml(withSpinClass(icon))}
@@ -384,6 +433,7 @@ export function M3SplitButton({
   useIsomorphicLayoutEffect(() => {
     itemsRef.current = items
   }, [items])
+  useSpinKeyframesHost(splitRef, true)
 
   useIsomorphicLayoutEffect(() => {
     const host = splitRef.current
