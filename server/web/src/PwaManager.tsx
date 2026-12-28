@@ -7,7 +7,7 @@ export function PwaManager() {
     let disposed = false
     let registration: ServiceWorkerRegistration | null = null
     let refreshing = false
-    const hadController = Boolean(navigator.serviceWorker.controller)
+    let hasController = Boolean(navigator.serviceWorker.controller)
 
     const update = async () => {
       try {
@@ -19,15 +19,27 @@ export function PwaManager() {
     }
 
     const reloadForNewController = () => {
-      if (!hadController || refreshing) return
+      if (refreshing) return
       refreshing = true
       window.location.reload()
+    }
+    const handleSwMessage = (event: MessageEvent) => {
+      // SW sends `legado-sw-activated` only on updates (never on first install).
+      if (event.data?.type === 'legado-sw-activated') reloadForNewController()
+    }
+    const handleControllerChange = () => {
+      if (!hasController) {
+        hasController = true
+        return
+      }
+      reloadForNewController()
     }
     const updateWhenVisible = () => {
       if (document.visibilityState === 'visible') void update()
     }
 
-    navigator.serviceWorker.addEventListener('controllerchange', reloadForNewController)
+    navigator.serviceWorker.addEventListener('controllerchange', handleControllerChange)
+    navigator.serviceWorker.addEventListener('message', handleSwMessage)
     window.addEventListener('online', updateWhenVisible)
     document.addEventListener('visibilitychange', updateWhenVisible)
     void update()
@@ -36,7 +48,8 @@ export function PwaManager() {
     return () => {
       disposed = true
       window.clearInterval(timer)
-      navigator.serviceWorker.removeEventListener('controllerchange', reloadForNewController)
+      navigator.serviceWorker.removeEventListener('controllerchange', handleControllerChange)
+      navigator.serviceWorker.removeEventListener('message', handleSwMessage)
       window.removeEventListener('online', updateWhenVisible)
       document.removeEventListener('visibilitychange', updateWhenVisible)
     }

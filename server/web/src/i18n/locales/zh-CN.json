@@ -53,7 +53,8 @@
     "more": "更多",
     "saved": "已保存",
     "select": "选择模式",
-    "separator": "、"
+    "separator": "、",
+    "processing": "处理中…"
   },
   "header": {
     "shelf": "书架",
@@ -84,7 +85,12 @@
     "searchingInBackground": "后台正在搜索...",
     "webdavTitle": "Android 备份导入",
     "openMenu": "打开功能菜单",
-    "closeMenu": "关闭功能菜单"
+    "closeMenu": "关闭功能菜单",
+    "rss": "订阅",
+    "explore": "发现",
+    "settings": "设置",
+    "expandNav": "展开导航",
+    "collapseNav": "收起导航"
   },
   "login": {
     "brand": "阅读服务器",
@@ -439,7 +445,11 @@
     "addedToCacheQueueAll": "已加入全本离线缓存队列",
     "startedCacheNext50": "已开始缓存后续 50 章",
     "startedCacheNext100": "已开始缓存后续 100 章",
-    "startedCacheRange": "已开始缓存第 {{start}} 至 {{end}} 章"
+    "startedCacheRange": "已开始缓存第 {{start}} 至 {{end}} 章",
+    "importLocalTitle": "导入本地电子书",
+    "offlineSnapshot": "服务器暂时不可用，正在显示本地书架快照",
+    "removeFromShelfTitle": "移出书架",
+    "removeAction": "移出"
   },
   "audiobook": {
     "back": "返回",
@@ -647,7 +657,8 @@
     "cancelCacheFailed": "无法取消缓存",
     "cannotReadContent": "无法读取正文",
     "vip": "VIP",
-    "purchased": "已购"
+    "purchased": "已购",
+    "localVersionConflict": "本地书籍已更新，正在刷新书架，请重新打开"
   },
   "search": {
     "placeholder": "输入书名或作者关键字搜索全网小说...",
