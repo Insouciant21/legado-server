@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.7
 
 ARG DOCKER_REGISTRY=""
-ARG PLAYWRIGHT_VERSION=1.64.0
+ARG PLAYWRIGHT_VERSION=1.66.1
 
 FROM ${DOCKER_REGISTRY}node:22-alpine AS web-build
 WORKDIR /src/web
@@ -47,8 +47,8 @@ RUN jar --create --file /tmp/legado-web-static.jar -C /tmp/legado-web static
 FROM ${DOCKER_REGISTRY}eclipse-temurin:21-jdk-jammy AS server-build
 ENV GRADLE_HOME=/opt/gradle
 RUN apt-get update && apt-get install -y --no-install-recommends curl unzip \
-    && curl -fsSL https://services.gradle.org/distributions/gradle-8.14.4-bin.zip -o /tmp/gradle.zip \
-    && unzip /tmp/gradle.zip -d /opt && mv /opt/gradle-8.14.4 /opt/gradle \
+    && curl -fsSL https://services.gradle.org/distributions/gradle-8.14.9-bin.zip -o /tmp/gradle.zip \
+    && unzip /tmp/gradle.zip -d /opt && mv /opt/gradle-8.14.9 /opt/gradle \
     && rm /tmp/gradle.zip && rm -rf /var/lib/apt/lists/*
 ENV PATH="${GRADLE_HOME}/bin:${PATH}"
 WORKDIR /src
