@@ -1,5 +1,5 @@
 import { appendFileSync, existsSync, readFileSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import react from '@astrojs/react'
 import { AstroPWAIntegration } from '@vite-pwa/astro'
@@ -21,27 +21,22 @@ self.addEventListener('activate', event => {
 `
 
 /**
- * Existing installations are controlled by the Vite-era service worker.
- * Append the same activation hook so the first Astro worker takes control and
- * refreshes every open client exactly once.
+ * `@vite-pwa/astro` generates `dist/sw.js` in its `astro:build:done` hook (after Vite's
+ * bundle hooks have already closed). Register as an Astro integration ordered after
+ * `AstroPWAIntegration` so the activation hook is actually appended to `dist/sw.js`.
  */
-function pwaActivateReloadPlugin() {
+function pwaActivateReloadIntegration() {
   return {
     name: 'legado-pwa-activate-reload',
-    enforce: 'post',
-    apply: 'build',
-    generateBundle(_options, bundle) {
-      const serviceWorker = bundle['sw.js']
-      if (serviceWorker?.type !== 'asset') return
-      serviceWorker.source += PWA_ACTIVATE_RELOAD
-    },
-    closeBundle() {
-      const output = resolve(process.cwd(), 'dist/sw.js')
-      if (!existsSync(output)) return
-      const current = readFileSync(output, 'utf8')
-      if (!current.includes('legado-activate-reload')) {
-        appendFileSync(output, PWA_ACTIVATE_RELOAD)
-      }
+    hooks: {
+      'astro:build:done': ({ dir }) => {
+        const output = join(fileURLToPath(dir), 'sw.js')
+        if (!existsSync(output)) return
+        const current = readFileSync(output, 'utf8')
+        if (!current.includes('legado-activate-reload')) {
+          appendFileSync(output, PWA_ACTIVATE_RELOAD)
+        }
+      },
     },
   }
 }
@@ -144,7 +139,7 @@ export default defineConfig({
             options: {
               cacheName: 'legado-fonts',
               expiration: {
-                maxEntries: 64,
+                maxEntries: 256,
                 maxAgeSeconds: 365 * 24 * 60 * 60,
               },
               cacheableResponse: { statuses: [0, 200] },
@@ -153,6 +148,7 @@ export default defineConfig({
         ],
       },
     }),
+    pwaActivateReloadIntegration(),
   ],
   vite: {
     resolve: {
@@ -205,7 +201,6 @@ export default defineConfig({
     ssr: {
       noExternal: ['material'],
     },
-    plugins: [pwaActivateReloadPlugin()],
     server: {
       proxy: {
         '/api': {

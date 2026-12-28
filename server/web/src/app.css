@@ -28,8 +28,8 @@
   --safe-right: env(safe-area-inset-right, 0px);
 
   --font-sans: "Google Sans", "Noto Sans SC Variable", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
-  --font-mono: "Google Sans Mono", "Roboto Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  --font-serif: "Noto Serif SC", "Songti SC", "PingFang SC", Georgia, serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  --font-serif: "Noto Serif SC Variable", "Songti SC", "STSong", "SimSun", serif;
 
   /* MD3 components read ref typeface tokens (inherited into shadow roots) rather than body font-family. */
   --mtrl-ref-typeface-plain: var(--font-sans);

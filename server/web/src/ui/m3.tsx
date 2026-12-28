@@ -905,7 +905,22 @@ export function M3Select({
       const host = wrap.querySelector('m-select') as HTMLElement | null
       const root = host?.shadowRoot
       if (!root) return null
-      return root.querySelector('.mtrl-menu--open, .mtrl-menu:popover-open, m-menu[open]') as (HTMLElement & { hidePopover?: () => void }) | null
+      const menus = Array.from(root.querySelectorAll<HTMLElement>('.mtrl-menu'))
+      for (const menu of menus) {
+        let popoverOpen = false
+        try {
+          popoverOpen = typeof menu.matches === 'function' && menu.matches(':popover-open')
+        } catch {
+          popoverOpen = false
+        }
+        if (
+          popoverOpen ||
+          (menu.classList.contains('mtrl-menu--visible') && menu.getAttribute('aria-hidden') !== 'true')
+        ) {
+          return menu as HTMLElement & { hidePopover?: () => void }
+        }
+      }
+      return null
     }
 
     const collectScrollAncestors = (): { targets: EventTarget[]; clips: HTMLElement[] } => {
