@@ -99,6 +99,20 @@ class MangaPrefetchService(
 
     private val progress = ConcurrentHashMap<String, MangaPrefetchStatus>()
 
+    @Volatile
+    var onStatusChanged: (() -> Unit)? = null
+
+    @Volatile
+    var onProgressChanged: (() -> Unit)? = null
+
+    private fun notifyStatusChanged() {
+        runCatching { onStatusChanged?.invoke() }
+    }
+
+    private fun notifyProgressChanged() {
+        runCatching { onProgressChanged?.invoke() }
+    }
+
     /**
      * 投递一次预取。
      *
@@ -143,6 +157,7 @@ class MangaPrefetchService(
         // `putIfAbsent`：已有在跑的进度绝不能被这次投递重置成 0。
         progress.putIfAbsent(key, seedStatus(sourceId, bookUrl, start, if (chapters == null) 0 else span + 1))
         launchLoop(key)
+        notifyStatusChanged()
         // 目录未知 ⇒ 只回报"已受理"（1）：真实章数要抓完目录才知道，`planned` 由 drain 回填。
         // **绝不能返回 0**——上层会把 0 当成"没事可做"（`nothing_to_prefetch`），
         // 于是从书架点"缓存全本"什么都不会发生，只有打开书（目录被阅读器落库）之后才动。
@@ -173,6 +188,7 @@ class MangaPrefetchService(
                         progress.remove(key)
                         active.remove(key)
                         if (requests.containsKey(key)) launchLoop(key)
+                        notifyStatusChanged()
                     }
                 }
             }
@@ -208,6 +224,7 @@ class MangaPrefetchService(
                 // 逐章解析：一章的清单解析完就抓它，不做"先把全部目录页解析一遍"的突发
                 plannedImages += ensureManifest(task.sourceId, task.bookUrl, chapter)
                 progress[key] = status(task, chapterIndex, doneChapters, planned.size, doneImages, plannedImages, failedImages, lastError)
+                notifyProgressChanged()
                 val outcome = fetchChapter(task.sourceId, task.bookUrl, chapter)
                 doneImages += outcome.fetched
                 failedImages += outcome.failed
@@ -215,6 +232,7 @@ class MangaPrefetchService(
                 // 整章就绪 ⇒ 这才算"完成一章"（章节口径的唯一判据，与目录绿点同源）
                 if (outcome.ready) doneChapters++
                 progress[key] = status(task, chapterIndex, doneChapters, planned.size, doneImages, plannedImages, failedImages, lastError)
+                notifyProgressChanged()
                 // 每章收口后顺手看一眼配额：预取正是把磁盘吃满的元凶，这里是最自然的触发点。
                 // "没超阈值"的检查只有一条 sum，代价可忽略。
                 runCatching { gc?.maybeRun() }
@@ -392,6 +410,7 @@ class MangaPrefetchService(
         active.remove(key)
         jobs.remove(key)?.cancel()
         progress.remove(key)
+        notifyStatusChanged()
     }
 
     fun cancelAll() {
@@ -400,6 +419,7 @@ class MangaPrefetchService(
         jobs.values.forEach { it.cancel() }
         jobs.clear()
         progress.clear()
+        notifyStatusChanged()
     }
 
     fun status(): List<MangaPrefetchStatus> {

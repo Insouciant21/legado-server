@@ -1,4 +1,3 @@
-import type { BookshelfItem } from '../../api'
 import type { DeviceTaskTab } from '../../appRoutes'
 import { KindleDevicesModal } from '../../KindleDevicesModal'
 import type { ReaderTheme } from '../../readerSettings'
@@ -8,13 +7,13 @@ export default function DevicesPage({
   tab,
   onTabChange,
   onOpenShelf,
-  onShelfItemsChange,
+  onShelfTaskCountChange,
 }: {
   theme: ReaderTheme
   tab?: DeviceTaskTab
   onTabChange?: (tab: DeviceTaskTab) => void
   onOpenShelf?: () => void
-  onShelfItemsChange?: (items: BookshelfItem[]) => void
+  onShelfTaskCountChange?: (count: number) => void
 }) {
   return (
     <main className="devices-page">
@@ -24,7 +23,7 @@ export default function DevicesPage({
         tab={tab}
         onTabChange={onTabChange}
         onOpenShelf={onOpenShelf}
-        onShelfItemsChange={onShelfItemsChange}
+        onShelfTaskCountChange={onShelfTaskCountChange}
       />
     </main>
   )

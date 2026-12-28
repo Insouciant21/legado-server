@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { confirmDialog } from './ConfirmDialog'
 import {
   api,
   getCsrfToken,
   onCsrfTokenChange,
-  type BookshelfItem,
+  type KindleCacheTaskItem,
   type KindleAutoPublishBlocker,
   type KindleAutoPublishStatus,
   type KindleDevice,
@@ -15,8 +15,10 @@ import {
   type KindleRealtimeTopic,
 } from './api'
 import type { DeviceTaskTab } from './appRoutes'
-import { CacheTasksPanel, type CacheTaskSummary } from './features/devices/CacheTasksPanel'
+import { CacheTasksPanel, isCacheTaskItem } from './features/devices/CacheTasksPanel'
 import { Icon } from './icons'
+import { isLocalBook } from './localBook'
+import { getShelfSnapshot } from './offlineCache'
 import { useKindleRealtime } from './kindleRealtimeStore'
 import {
   M3Alert,
@@ -39,7 +41,7 @@ type Props = {
   tab?: DeviceTaskTab
   onTabChange?: (tab: DeviceTaskTab) => void
   onOpenShelf?: () => void
-  onShelfItemsChange?: (items: BookshelfItem[]) => void
+  onShelfTaskCountChange?: (count: number) => void
 }
 
 type KindleTab = DeviceTaskTab
@@ -127,13 +129,14 @@ export function KindleDevicesModal({
   tab,
   onTabChange,
   onOpenShelf,
-  onShelfItemsChange,
+  onShelfTaskCountChange,
 }: Props) {
   const {
     devices,
     conflicts,
     draft,
     autoStatus,
+    cache: cacheSnapshot,
     loaded,
     topicErrors,
     connected,
@@ -150,22 +153,11 @@ export function KindleDevicesModal({
   const [pairing, setPairing] = useState<KindlePairingCode | null>(null)
   const [copiedCode, setCopiedCode] = useState(false)
   const [internalTab, setInternalTab] = useState<KindleTab>('devices')
-  const [cacheRefreshTick, setCacheRefreshTick] = useState(0)
-  const [cacheSummary, setCacheSummary] = useState<CacheTaskSummary>({
-    total: 0,
-    active: 0,
-    issues: 0,
-    loading: false,
-    error: '',
-  })
   const activeTab = tab ?? internalTab
   const setActiveTab = (next: KindleTab) => {
     setInternalTab(next)
     onTabChange?.(next)
   }
-  const handleCacheSummary = useCallback((summary: CacheTaskSummary) => {
-    setCacheSummary(summary)
-  }, [])
   const sessionGenRef = useRef(0)
   const copyTimerRef = useRef<number | null>(null)
 
@@ -199,15 +191,45 @@ export function KindleDevicesModal({
   }, [])
 
   const hasCsrf = Boolean(getCsrfToken())
+  const offlineCacheTasks = useMemo<KindleCacheTaskItem[] | null>(() => {
+    if (loaded.cache || cacheSnapshot) return null
+    const shouldFallback = !hasCsrf || Boolean(topicErrors.cache) || Boolean(realtimeError) || authError
+    if (!shouldFallback) return null
+    const snapshot = getShelfSnapshot()
+    if (!snapshot || snapshot.length === 0) return null
+    return (snapshot as KindleCacheTaskItem[])
+      .filter(item => !isLocalBook(item) && isCacheTaskItem(item))
+      .map(item => ({
+        sourceId: item.sourceId,
+        bookUrl: item.bookUrl,
+        name: item.name,
+        author: item.author,
+        bookKind: item.bookKind,
+        cacheState: item.cacheState,
+        cachedChapters: item.cachedChapters,
+        totalChapters: item.totalChapters,
+        catalogChapters: item.catalogChapters,
+        cacheError: item.cacheError,
+      }))
+  }, [loaded.cache, cacheSnapshot, hasCsrf, topicErrors.cache, realtimeError, authError])
+  const isCacheOfflineSnapshot = offlineCacheTasks !== null
+  const cacheTasks = cacheSnapshot?.tasks ?? offlineCacheTasks ?? []
+
+  useEffect(() => {
+    if (!isCacheOfflineSnapshot && cacheSnapshot && onShelfTaskCountChange) {
+      onShelfTaskCountChange(cacheSnapshot.shelfTaskCount)
+    }
+  }, [cacheSnapshot, isCacheOfflineSnapshot, onShelfTaskCountChange])
+
   const activeTopicError = activeTab === 'cache'
-    ? cacheSummary.error
+    ? topicErrors.cache
     : activeTab === 'devices'
       ? topicErrors.devices
       : activeTab === 'sync'
         ? topicErrors.conflicts
         : topicErrors.draft || topicErrors.auto
   const displayError = activeTab === 'cache'
-    ? cacheSummary.error
+    ? (activeTopicError || (!isCacheOfflineSnapshot ? error : '') || (!hasCsrf && !authError && !isCacheOfflineSnapshot ? '离线模式或未建立会话，暂无法读取设备状态' : ''))
     : (error || activeTopicError || realtimeError || (!hasCsrf && !authError ? '离线模式或未建立会话，暂无法读取设备状态' : ''))
   const hasLoadFailure = authError || !hasCsrf || Boolean(realtimeError)
 
@@ -219,7 +241,7 @@ export function KindleDevicesModal({
   const activeDevices = devices.filter(item => !item.revoked_at)
   const activeLoading = manualRefreshing || (
     activeTab === 'cache'
-      ? cacheSummary.loading
+      ? (!loaded.cache && !isCacheOfflineSnapshot && !hasLoadFailure && !topicErrors.cache)
       : activeTab === 'devices'
         ? devicesLoading
         : activeTab === 'sync'
@@ -284,11 +306,7 @@ export function KindleDevicesModal({
   }
 
   const refreshActiveTab = async () => {
-    if (activeTab === 'cache') {
-      setCacheRefreshTick(tick => tick + 1)
-      return
-    }
-    if (authError) {
+    if (authError || !hasCsrf) {
       window.location.reload()
       return
     }
@@ -296,9 +314,11 @@ export function KindleDevicesModal({
     setManualRefreshing(true)
     const topics: KindleRealtimeTopic[] = activeTab === 'devices'
       ? ['devices']
-      : activeTab === 'sync'
-        ? ['conflicts']
-        : ['draft', 'auto']
+      : activeTab === 'cache'
+        ? ['cache']
+        : activeTab === 'sync'
+          ? ['conflicts']
+          : ['draft', 'auto']
     try {
       await refresh(topics)
     } finally {
@@ -385,14 +405,16 @@ export function KindleDevicesModal({
         onChange={value => {
           const next = (value as KindleTab) || 'devices'
           setActiveTab(next)
-          if (!connected && next !== 'cache') {
+          if (next === 'cache') {
+            if (!connected) void refresh(['cache'])
+          } else if (!connected) {
             if (next === 'sync') void refresh(['conflicts'])
             if (next === 'publish') void refresh(['draft', 'auto'])
           }
         }}
         tabs={[
           { value: 'devices', label: '设备', icon: <Icon name="device" size={16} /> },
-          { value: 'cache', label: '缓存', icon: <Icon name="cloudDownload" size={16} />, badge: cacheSummary.total },
+          { value: 'cache', label: '缓存', icon: <Icon name="cloudDownload" size={16} />, badge: cacheTasks.length },
           { value: 'sync', label: '冲突', icon: <Icon name="refresh" size={16} />, badge: conflicts.length },
           { value: 'publish', label: '上架', icon: <Icon name="send" size={16} />, badge: pendingChanges },
         ]}
@@ -406,11 +428,11 @@ export function KindleDevicesModal({
 
       <div style={{ display: activeTab === 'cache' ? undefined : 'none' }}>
         <CacheTasksPanel
-          isActive={activeTab === 'cache'}
-          refreshTick={cacheRefreshTick}
+          tasks={cacheTasks}
+          loading={activeLoading}
+          isOfflineSnapshot={isCacheOfflineSnapshot}
           onOpenShelf={onOpenShelf}
-          onSummaryChange={handleCacheSummary}
-          onShelfItemsChange={onShelfItemsChange}
+          onRequestRefresh={() => { void refresh(['cache']) }}
         />
       </div>
 

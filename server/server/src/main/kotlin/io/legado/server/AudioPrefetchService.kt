@@ -63,6 +63,20 @@ class AudioPrefetchService(
     private val jobs = ConcurrentHashMap<String, Job>()
     private val progress = ConcurrentHashMap<String, AudioPrefetchStatus>()
 
+    @Volatile
+    var onStatusChanged: (() -> Unit)? = null
+
+    @Volatile
+    var onProgressChanged: (() -> Unit)? = null
+
+    private fun notifyStatusChanged() {
+        runCatching { onStatusChanged?.invoke() }
+    }
+
+    private fun notifyProgressChanged() {
+        runCatching { onProgressChanged?.invoke() }
+    }
+
     /**
      * 投递一次批量缓存。
      *
@@ -99,6 +113,7 @@ class AudioPrefetchService(
         // 用户看到的就是「退回书架后缓存不动了」。`putIfAbsent`：不重置已在跑的进度。
         progress.putIfAbsent(key, seedStatus(sourceId, bookUrl, start, if (chapters == null) 0 else span + 1))
         launchLoop(key)
+        notifyStatusChanged()
         // 目录未知 ⇒ 只回报"已受理"（1）；真实章数由 drain 抓完目录后回填到 `planned`。
         // **绝不能返回 0**：上层会把它当成 `nothing_to_cache`，于是书架的"缓存全本"什么都不会发生。
         return if (chapters == null) 1 else span + 1
@@ -122,6 +137,7 @@ class AudioPrefetchService(
                         progress.remove(key)
                         active.remove(key)
                         if (requests.containsKey(key)) launchLoop(key)
+                        notifyStatusChanged()
                     }
                 }
             }
@@ -156,6 +172,7 @@ class AudioPrefetchService(
                 // 逐章解析：一章的清单解析完就抓它，不做"先把全部目录页解析一遍"的突发
                 plannedTracks += ensureTracks(task.sourceId, task.bookUrl, chapter)
                 progress[key] = status(task, chapterIndex, doneChapters, planned.size, doneTracks, plannedTracks, failedTracks, lastError)
+                notifyProgressChanged()
                 val outcome = fetchChapter(task.sourceId, task.bookUrl, chapter)
                 doneTracks += outcome.fetched
                 failedTracks += outcome.failed
@@ -163,6 +180,7 @@ class AudioPrefetchService(
                 // 整章就绪 ⇒ 这才算"完成一章"（章节口径的唯一判据，与目录绿点同源）
                 if (outcome.ready) doneChapters++
                 progress[key] = status(task, chapterIndex, doneChapters, planned.size, doneTracks, plannedTracks, failedTracks, lastError)
+                notifyProgressChanged()
                 // 每章收口后顺手看一眼配额：批量缓存正是把磁盘吃满的元凶，这里是最自然的触发点
                 runCatching { gc?.maybeRun() }
                 // 本章有失败 ⇒ 让上游喘一口再抓下一章。
@@ -320,6 +338,7 @@ class AudioPrefetchService(
         active.remove(key)
         jobs.remove(key)?.cancel()
         progress.remove(key)
+        notifyStatusChanged()
     }
 
     fun cancelAll() {
@@ -328,6 +347,7 @@ class AudioPrefetchService(
         jobs.values.forEach { it.cancel() }
         jobs.clear()
         progress.clear()
+        notifyStatusChanged()
     }
 
     fun status(): List<AudioPrefetchStatus> {

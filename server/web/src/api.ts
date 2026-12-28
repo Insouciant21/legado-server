@@ -184,13 +184,24 @@ export type KindleAutoPublishStatus = {
   next_retry_at?: string | null
 }
 
-export type KindleRealtimeTopic = 'auto' | 'draft' | 'devices' | 'conflicts'
+export type KindleRealtimeTopic = 'auto' | 'draft' | 'devices' | 'conflicts' | 'cache'
+
+export type KindleCacheTaskItem = Pick<
+  BookshelfItem,
+  'sourceId' | 'bookUrl' | 'name' | 'author' | 'bookKind' | 'cacheState' | 'cachedChapters' | 'totalChapters' | 'catalogChapters' | 'cacheError'
+>
+
+export type KindleCacheSnapshot = {
+  tasks: KindleCacheTaskItem[]
+  shelfTaskCount: number
+}
 
 export type KindleRealtimeData = {
   auto?: KindleAutoPublishStatus
   draft?: KindleDraftResponse
   devices?: KindleDevice[]
   conflicts?: KindleProgressConflict[]
+  cache?: KindleCacheSnapshot
 }
 
 export type KindleRealtimeEnvelope = {
@@ -1430,12 +1441,6 @@ export const api = {
       }
       throw err
     }
-  },
-  /** Live bookshelf fetch without offline snapshot fallback (for task status synchronization). */
-  bookshelfLive: async () => {
-    const list = await request<BookshelfItem[]>('/api/bookshelf')
-    saveShelfSnapshot(list)
-    return list
   },
   addToBookshelf: (book: BookshelfWrite) => request<BookshelfItem>('/api/bookshelf', { method: 'POST', body: JSON.stringify(book) }),
   removeFromBookshelf: (sourceId: string, bookUrl: string) => request<void>(`/api/bookshelf?sourceId=${encodeURIComponent(sourceId)}&bookUrl=${encodeURIComponent(bookUrl)}`, { method: 'DELETE' }),
