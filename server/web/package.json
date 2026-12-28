@@ -17,23 +17,27 @@
     "check": "astro check && tsc -b --pretty false"
   },
   "dependencies": {
-    "@astrojs/react": "^7.1.9",
+    "@astrojs/react": "^7.1.11",
     "@fontsource-variable/noto-sans-sc": "^6.0.0",
     "@fontsource-variable/noto-serif-sc": "^6.0.0",
-    "@vite-pwa/astro": "^2.0.2",
-    "astro": "^7.4.12",
-    "i18next": "^26.4.2",
-    "lucide-react": "^1.77.0",
-    "material": "^3.20.2",
+    "@vite-pwa/astro": "^2.0.5",
+    "astro": "^7.5.3",
+    "i18next": "^26.7.2",
+    "lucide-react": "^1.96.0",
+    "material": "^3.23.16",
     "react": "19.1.0",
     "react-dom": "19.1.0",
-    "react-i18next": "^17.0.15",
+    "react-i18next": "^17.1.13",
     "typescript": "5.8.3"
   },
   "devDependencies": {
     "@astrojs/check": "^0.9.12",
-    "@types/node": "^26.4.0",
+    "@types/node": "^26.6.12",
     "@types/react": "19.1.8",
     "@types/react-dom": "19.1.6"
+  },
+  "overrides": {
+    "css-what": "8.1.0",
+    "domutils": "4.1.2"
   }
 }
