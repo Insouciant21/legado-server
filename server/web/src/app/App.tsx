@@ -129,6 +129,11 @@ export default function App() {
   const authCheckSeqRef = useRef(0)
   const legacySessionRestoreSeqRef = useRef(0)
 
+  const cancelLegacySessionRestore = useCallback(() => {
+    legacySessionRestoreSeqRef.current += 1
+    setLegacySessionReady(true)
+  }, [])
+
   useEffect(() => {
     if (!legacySession) return
     const seq = ++legacySessionRestoreSeqRef.current
@@ -146,18 +151,33 @@ export default function App() {
 
     void (async () => {
       let flushed: ReadingProgress | undefined
+      let currentVersionConflict: ApiRequestError | null = null
       try {
         await flushOfflineProgressForBook(sourceId, bookUrl, async entry => {
-          const res = await api.submitOfflineProgress(entry)
-          if (res) {
+          try {
+            const res = await api.submitOfflineProgress(entry)
+            if (res) {
+              const entrySha = entry.expectedLocalFileSha256?.trim().toLowerCase() || ''
+              const entryParsed = entry.expectedLocalParsedVersion?.trim() || ''
+              if (entrySha === normSha && entryParsed === normParsed) flushed = res
+            }
+            return res
+          } catch (err) {
             const entrySha = entry.expectedLocalFileSha256?.trim().toLowerCase() || ''
             const entryParsed = entry.expectedLocalParsedVersion?.trim() || ''
-            if (entrySha === normSha && entryParsed === normParsed) flushed = res
+            if (err instanceof ApiRequestError && err.status === 409 && entrySha === normSha && entryParsed === normParsed) {
+              currentVersionConflict = err
+            }
+            throw err
           }
-          return res
         })
       } catch {
         // Continue with local pending / server progress lookup.
+      }
+      if (seq !== legacySessionRestoreSeqRef.current) return
+      if (currentVersionConflict) {
+        discardLegacySession()
+        return
       }
       const pending = getPendingLocalProgressForBook(sourceId, bookUrl, book.localFileSha256, book.localParsedVersion)
       const target: ReadingProgress | undefined = pending
@@ -222,6 +242,7 @@ export default function App() {
   }, [])
 
   const clearSessionState = useCallback(() => {
+    cancelLegacySessionRestore()
     cancelAllConfirmDialogs(false)
     authCheckSeqRef.current += 1
     shelfItemsRef.current = []
@@ -230,7 +251,7 @@ export default function App() {
     setSettingsTaskCount(0)
     setCsrfToken(null)
     setAuthenticated(false)
-  }, [])
+  }, [cancelLegacySessionRestore])
 
   useEffect(() => {
     saveReaderSettings(settings)
@@ -313,6 +334,7 @@ export default function App() {
     }
 
     const sync = () => {
+      legacySessionRestoreSeqRef.current += 1
       if (isConfirmDialogOpen()) {
         cancelAllConfirmDialogs(true)
       }
@@ -352,6 +374,7 @@ export default function App() {
 
   const navigate = (next: Page) => {
     if (next === 'reader' && !reader) return
+    cancelLegacySessionRestore()
     cancelAllConfirmDialogs(false)
     const target = next === 'settings'
       ? pathForSettingsTab(settingsTab, settingsTab === 'devices' ? deviceTaskTab : undefined)
@@ -419,6 +442,7 @@ export default function App() {
   }
 
   const openReader = (book: OpenBook, index: number, origin: Page = 'library') => {
+    cancelLegacySessionRestore()
     cancelAllConfirmDialogs(false)
     rememberReader(book, index)
     setReaderReturnPage(origin)
@@ -428,6 +452,7 @@ export default function App() {
   }
 
   const openShelfItem = async (item: BookshelfItem) => {
+    cancelLegacySessionRestore()
     const fallbackCover = item.coverKey
       ? api.cover(item.coverKey)
       : (item.alternateSources?.find(s => s.coverUrl?.trim())?.coverUrl?.trim() || item.coverUrl || undefined)
@@ -652,6 +677,7 @@ export default function App() {
       }, resumeIdx, 'shelf')
     } catch (err) {
       if (err instanceof ApiRequestError && err.status === 409) {
+        cancelLegacySessionRestore()
         clearReaderSessionIfMatches(sessionStorage, readerStorageKey, {
           sourceId: safeDetails.sourceId,
           bookUrl: item.bookUrl,
@@ -719,6 +745,7 @@ export default function App() {
         <>
           <Suspense fallback={loadingFallback}>
             <ReaderPage
+              key={`${reader.book.details.sourceId}:${reader.book.bookUrl}:${reader.book.localFileSha256 ?? ''}:${reader.book.localParsedVersion ?? ''}`}
               book={reader.book}
               startIndex={reader.index}
               onClose={() => navigate(readerReturnPage)}
