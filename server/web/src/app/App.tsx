@@ -22,7 +22,7 @@ import type { OpenBook } from '../openBook'
 import { getShelfSnapshot } from '../offlineCache'
 import { flushOfflineProgress, flushOfflineProgressForBook, getPendingLocalProgressForBook } from '../offlineStorage'
 import { PwaManager } from '../PwaManager'
-import { clearReaderSessionIfMatches, loadMediaReaderState, loadReaderSettings, READER_SESSION_STORAGE_KEY, ReaderSettings, saveReaderSettings } from '../readerSettings'
+import { clearExactLegacyReaderSession, clearReaderSessionIfMatches, loadMediaReaderState, loadReaderSettings, READER_SESSION_STORAGE_KEY, ReaderSettings, saveReaderSettings } from '../readerSettings'
 import { cleanAuthor, cleanTitle } from '../searchFilters'
 import { useSearchStore } from '../searchStore'
 import { applyThemeClasses } from '../theme'
@@ -145,8 +145,12 @@ export default function App() {
 
     const discardLegacySession = () => {
       if (seq !== legacySessionRestoreSeqRef.current) return
-      clearReaderSessionIfMatches(sessionStorage, READER_SESSION_STORAGE_KEY, { sourceId, bookUrl })
+      clearExactLegacyReaderSession(sessionStorage, READER_SESSION_STORAGE_KEY, legacySession)
       setLegacySessionReady(true)
+    }
+
+    const discardExactLegacyStorageOnly = () => {
+      clearExactLegacyReaderSession(sessionStorage, READER_SESSION_STORAGE_KEY, legacySession)
     }
 
     void (async () => {
@@ -174,11 +178,12 @@ export default function App() {
       } catch {
         // Continue with local pending / server progress lookup.
       }
-      if (seq !== legacySessionRestoreSeqRef.current) return
       if (currentVersionConflict) {
-        discardLegacySession()
+        discardExactLegacyStorageOnly()
+        if (seq === legacySessionRestoreSeqRef.current) discardLegacySession()
         return
       }
+      if (seq !== legacySessionRestoreSeqRef.current) return
       const pending = getPendingLocalProgressForBook(sourceId, bookUrl, book.localFileSha256, book.localParsedVersion)
       const target: ReadingProgress | undefined = pending
         ? {
@@ -334,7 +339,7 @@ export default function App() {
     }
 
     const sync = () => {
-      legacySessionRestoreSeqRef.current += 1
+      cancelLegacySessionRestore()
       if (isConfirmDialogOpen()) {
         cancelAllConfirmDialogs(true)
       }
@@ -359,7 +364,7 @@ export default function App() {
       removeEventListener('popstate', sync)
       removeEventListener('hashchange', sync)
     }
-  }, [])
+  }, [cancelLegacySessionRestore])
 
   useEffect(() => {
     document.title = PAGE_TITLES[page]
