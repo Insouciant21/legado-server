@@ -113,7 +113,8 @@ export default defineConfig({
       includeManifestIcons: false,
       manifest,
       generateSW: {
-        globPatterns: ['**/*.{js,css,html,svg,png,ico,woff,woff2,ttf}'],
+        globPatterns: ['**/*.{js,css,html,svg,png,ico}'],
+        globIgnores: ['**/OFL-*.txt'],
         navigateFallback: '/',
         navigateFallbackDenylist: [/^\/api\//],
         runtimeCaching: [
@@ -135,6 +136,20 @@ export default defineConfig({
               },
             },
           },
+          {
+            // Font subsets are hashed under /_astro/ and loaded on demand via unicode-range;
+            // cache only the subsets actually used instead of precaching the whole CJK family.
+            urlPattern: ({ request }) => request.destination === 'font',
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'legado-fonts',
+              expiration: {
+                maxEntries: 64,
+                maxAgeSeconds: 365 * 24 * 60 * 60,
+              },
+              cacheableResponse: { statuses: [0, 200] },
+            },
+          },
         ],
       },
     }),
@@ -147,6 +162,7 @@ export default defineConfig({
       },
     },
     build: {
+      assetsInlineLimit: (filePath) => (filePath.endsWith('.woff2') ? false : undefined),
       rolldownOptions: {
         output: {
           codeSplitting: {
