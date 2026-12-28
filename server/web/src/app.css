@@ -628,6 +628,11 @@ m-button.m3-automation-problem-btn {
   margin-block-end: 20px;
 }
 
+.m3-desktop-rail[data-expanded="false"] .m3-nav-rail::part(header) {
+  padding-inline-start: 0;
+  align-items: center;
+}
+
 .m3-rail-header {
   display: flex;
   align-items: center;
@@ -640,7 +645,7 @@ m-button.m3-automation-problem-btn {
   gap: 10px;
   min-height: 48px;
   padding: 6px 12px;
-  margin-inline-start: -2px;
+  margin-inline-start: 0;
   border: none;
   border-radius: var(--mtrl-sys-shape-corner-full);
   background: transparent;
