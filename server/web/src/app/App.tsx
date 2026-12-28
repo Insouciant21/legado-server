@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { api, ApiRequestError, BookDetails, BookshelfItem, Chapter, ReadingProgress, setCsrfToken, SourceSummary } from '../api'
+import { api, ApiRequestError, BookDetails, BookshelfItem, buildOfflineFallbackBook, Chapter, ReadingProgress, setCsrfToken, SourceSummary } from '../api'
 import { AppHeader } from '../AppHeader'
 import {
   deviceTaskTabFromLocation,
@@ -347,6 +347,78 @@ export default function App() {
       bookKind: item.bookKind,
       alternateSources: item.alternateSources,
     }
+    const offlineContext = {
+      name: safeDetails.name,
+      author: safeDetails.author,
+      tocUrl: safeDetails.tocUrl,
+      bookKind: safeDetails.bookKind,
+      variables: safeDetails.variables,
+      expectedLocalFileSha256: item.localFileSha256,
+      expectedLocalParsedVersion: item.localParsedVersion,
+    }
+
+    const openOfflineFallback = async (
+      fallbackPending: Awaited<ReturnType<typeof getPendingLocalProgressForBook>>,
+      notifyNoCachedBody: boolean,
+    ) => {
+      const resumeIdx = fallbackPending?.chapterIndex ?? item.chapterIndex ?? 0
+      const rebuilt = await buildOfflineFallbackBook({
+        sourceId: safeDetails.sourceId,
+        bookUrl: item.bookUrl,
+        resumeIndex: resumeIdx,
+        resumeChapterUrl: fallbackPending?.chapterUrl,
+        scrollPosition: fallbackPending?.scrollPosition ?? item.scrollPosition ?? 0,
+        positionMs: fallbackPending?.positionMs,
+        updatedAt: fallbackPending?.updatedAt ?? item.lastReadAt,
+        context: offlineContext,
+      }).catch(() => null)
+      if (rebuilt) {
+        openReader({
+          details: safeDetails,
+          bookUrl: item.bookUrl,
+          chapters: rebuilt.chapters,
+          progress: rebuilt.progress,
+          bookKind: item.bookKind,
+          localFileExt: item.localFileExt,
+          localFileSha256: item.localFileSha256,
+          localParsedVersion: item.localParsedVersion,
+          localDeliveryMode: item.localDeliveryMode,
+          localPageCount: item.localPageCount,
+        }, rebuilt.index, 'shelf')
+        toast.warning('离线目录已不可用，正在使用本机已缓存的章节阅读')
+        return
+      }
+      const fallbackUrl = fallbackPending?.chapterUrl || item.tocUrl
+      openReader({
+        details: safeDetails,
+        bookUrl: item.bookUrl,
+        chapters: [{
+          index: resumeIdx,
+          title: fallbackPending?.chapterTitle || t('shelf.chapterAt', '第 {{count}} 章', { count: resumeIdx + 1 }),
+          url: fallbackUrl,
+        }],
+        progress: {
+          sourceId: item.sourceId,
+          bookUrl: item.bookUrl,
+          chapterUrl: fallbackUrl,
+          chapterIndex: resumeIdx,
+          scrollPosition: fallbackPending?.scrollPosition ?? item.scrollPosition ?? 0,
+          positionMs: fallbackPending?.positionMs,
+          updatedAt: fallbackPending?.updatedAt ?? item.lastReadAt,
+        },
+        bookKind: item.bookKind,
+        localFileExt: item.localFileExt,
+        localFileSha256: item.localFileSha256,
+        localParsedVersion: item.localParsedVersion,
+        localDeliveryMode: item.localDeliveryMode,
+        localPageCount: item.localPageCount,
+      }, resumeIdx, 'shelf')
+      toast.warning(
+        notifyNoCachedBody
+          ? '本机暂无该位置的离线正文缓存，请联网后重试'
+          : t('reader.slowSourceOfflineFallback', '书源网络较慢，已为您进入离线阅读模式'),
+      )
+    }
 
     try {
       // 打开书籍前先等待本书在飞登记并尝试补发待同步/退出记录；
@@ -362,18 +434,36 @@ export default function App() {
         item.localFileSha256,
         item.localParsedVersion,
       )
-      const [chapters, progress] = await Promise.all([
-        api.chapters(safeDetails.sourceId, item.bookUrl, safeDetails.tocUrl, {
-          name: safeDetails.name,
-          author: safeDetails.author,
-          tocUrl: safeDetails.tocUrl,
-          bookKind: safeDetails.bookKind,
-          variables: safeDetails.variables,
-          expectedLocalFileSha256: item.localFileSha256,
-          expectedLocalParsedVersion: item.localParsedVersion,
-        }),
+      const [chaptersResult, progress] = await Promise.all([
+        api.chapters(safeDetails.sourceId, item.bookUrl, safeDetails.tocUrl, offlineContext).then(
+          chapters => ({ chapters, failed: false }),
+          (chapterErr: unknown) => ({ chapters: [] as Chapter[], failed: true, error: chapterErr }),
+        ),
         pendingLocal ? Promise.resolve(undefined) : api.progress(safeDetails.sourceId, item.bookUrl).catch(() => undefined),
       ])
+      if (chaptersResult.failed) {
+        const chapterErr = (chaptersResult as { error?: unknown }).error
+        if (chapterErr instanceof ApiRequestError && chapterErr.status === 409) throw chapterErr
+        const fallbackPending = getPendingLocalProgressForBook(
+          safeDetails.sourceId,
+          item.bookUrl,
+          item.localFileSha256,
+          item.localParsedVersion,
+        )
+        await openOfflineFallback(fallbackPending, false)
+        return
+      }
+      const chapters = chaptersResult.chapters
+      if (chapters.length === 0) {
+        const fallbackPending = getPendingLocalProgressForBook(
+          safeDetails.sourceId,
+          item.bookUrl,
+          item.localFileSha256,
+          item.localParsedVersion,
+        )
+        await openOfflineFallback(fallbackPending, false)
+        return
+      }
 
       let mergedProgress: ReadingProgress | undefined = pendingLocal
         ? {
@@ -438,36 +528,7 @@ export default function App() {
         item.localFileSha256,
         item.localParsedVersion,
       )
-      const resumeIdx = fallbackPending?.chapterIndex ?? item.chapterIndex ?? 0
-      const fallbackUrl = fallbackPending?.chapterUrl || item.tocUrl
-      const fallbackChapters: Chapter[] = [
-        {
-          index: resumeIdx,
-          title: fallbackPending?.chapterTitle || t('shelf.chapterAt', '第 {{count}} 章', { count: resumeIdx + 1 }),
-          url: fallbackUrl,
-        },
-      ]
-      openReader({
-        details: safeDetails,
-        bookUrl: item.bookUrl,
-        chapters: fallbackChapters,
-        progress: {
-          sourceId: item.sourceId,
-          bookUrl: item.bookUrl,
-          chapterUrl: fallbackUrl,
-          chapterIndex: resumeIdx,
-          scrollPosition: fallbackPending?.scrollPosition ?? item.scrollPosition ?? 0,
-          positionMs: fallbackPending?.positionMs,
-          updatedAt: fallbackPending?.updatedAt ?? item.lastReadAt,
-        },
-        bookKind: item.bookKind,
-        localFileExt: item.localFileExt,
-        localFileSha256: item.localFileSha256,
-        localParsedVersion: item.localParsedVersion,
-        localDeliveryMode: item.localDeliveryMode,
-        localPageCount: item.localPageCount,
-      }, resumeIdx, 'shelf')
-      toast.warning(t('reader.slowSourceOfflineFallback', '书源网络较慢，已为您进入离线阅读模式'))
+      await openOfflineFallback(fallbackPending, true)
     }
   }
 
