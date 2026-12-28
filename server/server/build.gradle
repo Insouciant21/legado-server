@@ -137,7 +137,9 @@ dependencies {
     implementation "org.xerial:sqlite-jdbc:3.55.0.0"
     // 保持 1.18.3：1.20+ 的 HTML 自闭合标签/选择器行为偏离 Android 书源解析（jsoup 1.16.2）。
     implementation "org.jsoup:jsoup:1.18.3"
-    implementation "cn.wanghaomiao:JsoupXpath:2.5.5"
+    // 保持 2.5.3：2.5.5 在 JXDocument 中新增无界静态 PARSE_TREE_CACHE（ConcurrentHashMap），
+    // 书源变量展开后的动态 XPath 会无限堆积导致常驻内存增长，且无安全/功能修复收益。
+    implementation "cn.wanghaomiao:JsoupXpath:2.5.3"
     implementation "com.jayway.jsonpath:json-path:2.10.0"
     implementation "org.mozilla:rhino:1.8.1"
     implementation "org.slf4j:slf4j-simple:2.0.20"
