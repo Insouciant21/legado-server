@@ -1,6 +1,9 @@
 import {
   putOfflineChapter,
   getOfflineChapter,
+  listOfflineBookChapters,
+  putOfflineBookToc,
+  getOfflineBookToc,
   saveShelfSnapshot,
   getShelfSnapshot,
 } from './offlineCache'
@@ -260,6 +263,99 @@ function localContentCacheVersion(context?: BookRequestContext): string | undefi
   const parsed = context?.expectedLocalParsedVersion?.trim()
   if (sha && parsed) return `${sha}:${parsed}`
   return parsed || sha || undefined
+}
+
+/**
+ * Rebuild an offline chapter list using real chapter URLs and real chapter indices.
+ * IndexedDB stores chapter bodies keyed by `chapterUrl`, so falling back to `tocUrl`
+ * as a synthetic chapter URL can never hit the offline pool.
+ */
+export async function buildOfflineFallbackBook(params: {
+  sourceId: string
+  bookUrl: string
+  resumeIndex?: number
+  resumeChapterUrl?: string
+  scrollPosition?: number
+  positionMs?: number | null
+  updatedAt?: number
+  context?: BookRequestContext
+}): Promise<{ chapters: Chapter[]; index: number; isExactResume: boolean; progress: ReadingProgress } | null> {
+  const { sourceId, bookUrl, context } = params
+  const version = localContentCacheVersion(context)
+  const cachedToc = getOfflineBookToc(sourceId, bookUrl, version)
+  const cachedBodies = await listOfflineBookChapters(sourceId, bookUrl, version).catch(() => [])
+
+  const byUrl = new Map<string, Chapter>()
+  for (const item of cachedToc?.chapters ?? []) {
+    if (!item.url || byUrl.has(item.url)) continue
+    byUrl.set(item.url, {
+      index: item.index,
+      title: item.title,
+      url: item.url,
+      ...(item.isVolume ? { isVolume: true } : {}),
+    })
+  }
+  const resumeUrl = params.resumeChapterUrl?.trim() || ''
+  const hasResumeIndex = typeof params.resumeIndex === 'number' && Number.isFinite(params.resumeIndex) && params.resumeIndex >= 0
+  const safeResume = hasResumeIndex ? Math.trunc(params.resumeIndex!) : undefined
+
+  for (const item of cachedBodies) {
+    if (!item.url || byUrl.has(item.url)) continue
+    const confirmedIndex = typeof item.chapterIndex === 'number' && Number.isInteger(item.chapterIndex) && item.chapterIndex >= 0
+      ? item.chapterIndex
+      : (resumeUrl && item.url === resumeUrl && safeResume !== undefined ? safeResume : undefined)
+    if (confirmedIndex === undefined) continue
+    byUrl.set(item.url, {
+      index: confirmedIndex,
+      title: item.title || `已缓存章节`,
+      url: item.url,
+    })
+  }
+
+  if (byUrl.size === 0) return null
+
+  const byIndex = new Map<number, Chapter>()
+  for (const item of byUrl.values()) {
+    const existing = byIndex.get(item.index)
+    if (!existing) {
+      byIndex.set(item.index, item)
+      continue
+    }
+    if (resumeUrl && item.url === resumeUrl && existing.url !== resumeUrl) {
+      byIndex.set(item.index, item)
+    }
+  }
+  const chapters = [...byIndex.values()].sort((a, b) => a.index - b.index)
+
+  const cachedBodyUrls = new Set(cachedBodies.map(item => item.url))
+  const nonVolume = chapters.filter(item => !item.isVolume)
+  let chosen: Chapter | undefined = resumeUrl
+    ? chapters.find(c => c.url === resumeUrl && (!c.isVolume || !cachedBodyUrls.has(c.url)))
+    : undefined
+  if (!chosen) chosen = resumeUrl ? chapters.find(c => c.url === resumeUrl) : undefined
+  if (!chosen && safeResume !== undefined) chosen = nonVolume.find(c => c.index === safeResume) ?? chapters.find(c => c.index === safeResume)
+  if (!chosen) {
+    const cachedNonVolume = nonVolume.filter(c => cachedBodyUrls.has(c.url))
+    const fallbackPool = cachedNonVolume.length > 0 ? cachedNonVolume : (nonVolume.length > 0 ? nonVolume : chapters)
+    chosen = fallbackPool[0] ?? chapters[0]
+  }
+  if (!chosen) return null
+
+  const isExactResume = (resumeUrl ? chosen.url === resumeUrl : true) && (safeResume === undefined || chosen.index === safeResume)
+  return {
+    chapters,
+    index: chosen.index,
+    isExactResume,
+    progress: {
+      sourceId,
+      bookUrl,
+      chapterUrl: isExactResume ? chosen.url : (resumeUrl || chosen.url),
+      chapterIndex: isExactResume ? chosen.index : (safeResume ?? chosen.index),
+      scrollPosition: isExactResume ? Math.min(1, Math.max(0, params.scrollPosition ?? 0)) : 0,
+      positionMs: isExactResume ? params.positionMs ?? undefined : undefined,
+      updatedAt: params.updatedAt ?? Date.now(),
+    },
+  }
 }
 export type BookshelfSourceSwitch = { oldSourceId: string; oldBookUrl: string; book: BookshelfWrite; alternateSources?: SearchResult[] }
 export type BookGroup = { id: number; name: string; sortOrder: number; bookCount: number }
@@ -1120,7 +1216,7 @@ export const api = {
     })
     const fresh = response.bookRefresh?.content
     if (fresh && context?.chapter) {
-      void putOfflineChapter(sourceId, context.book.bookUrl, context.chapter.url, fresh.title ?? null, fresh.content)
+      void putOfflineChapter(sourceId, context.book.bookUrl, context.chapter.url, fresh.title ?? null, fresh.content, undefined, context.chapter.index)
         .catch(() => undefined)
     }
     return response
@@ -1188,9 +1284,14 @@ export const api = {
   },
   details: (sourceId: string, bookUrl: string, context?: BookRequestContext, signal?: AbortSignal) =>
     request<BookDetails>('/api/books/details', { method: 'POST', body: JSON.stringify({ sourceId, bookUrl, ...context }), signal }),
-  chapters: (sourceId: string, bookUrl: string, tocUrl?: string, context?: BookRequestContext, signal?: AbortSignal) =>
-    request<Chapter[]>('/api/books/chapters', { method: 'POST', body: JSON.stringify({ sourceId, bookUrl, tocUrl, ...context }), signal }),
-  content: async (sourceId: string, chapterUrl: string, bookUrl?: string, signal?: AbortSignal, context?: BookRequestContext) => {
+  chapters: async (sourceId: string, bookUrl: string, tocUrl?: string, context?: BookRequestContext, signal?: AbortSignal) => {
+    const chapters = await request<Chapter[]>('/api/books/chapters', { method: 'POST', body: JSON.stringify({ sourceId, bookUrl, tocUrl, ...context }), signal })
+    if (Array.isArray(chapters) && chapters.length > 0) {
+      putOfflineBookToc(sourceId, bookUrl, chapters, localContentCacheVersion(context))
+    }
+    return chapters
+  },
+  content: async (sourceId: string, chapterUrl: string, bookUrl?: string, signal?: AbortSignal, context?: BookRequestContext, chapterIndex?: number) => {
     const cacheVersion = localContentCacheVersion(context)
     try {
       const res = await request<{ title?: string; content: string }>('/api/books/content', {
@@ -1209,7 +1310,7 @@ export const api = {
         signal,
       })
       if (res?.content && bookUrl) {
-        void putOfflineChapter(sourceId, bookUrl, chapterUrl, res.title || null, res.content, cacheVersion)
+        void putOfflineChapter(sourceId, bookUrl, chapterUrl, res.title || null, res.content, cacheVersion, chapterIndex)
       }
       return res
     } catch (err) {

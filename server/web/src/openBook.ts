@@ -5,6 +5,8 @@ export type OpenBook = {
   bookUrl: string
   chapters: Chapter[]
   progress?: ReadingProgress
+  /** Offline fallback opened an adjacent cached chapter instead of the saved resume target. */
+  holdProgressOnOpen?: boolean
   bookKind?: string
   localFileExt?: string
   localFileSha256?: string

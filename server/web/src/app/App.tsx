@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { api, ApiRequestError, BookDetails, BookshelfItem, Chapter, ReadingProgress, setCsrfToken, SourceSummary } from '../api'
+import { api, ApiRequestError, BookDetails, BookshelfItem, buildOfflineFallbackBook, Chapter, ReadingProgress, setCsrfToken, SourceSummary } from '../api'
 import { AppHeader } from '../AppHeader'
 import {
   deviceTaskTabFromLocation,
@@ -17,12 +17,12 @@ import { ErrorBoundary } from '../ErrorBoundary'
 import { kindleRealtimeStore } from '../kindleRealtimeStore'
 import { parseBookVariables } from '../lib/bookVariables'
 import { Login } from '../Login'
-import { isLocalBook } from '../localBook'
+import { isComicArchiveExt, isLocalBook, isPdfExt } from '../localBook'
 import type { OpenBook } from '../openBook'
 import { getShelfSnapshot } from '../offlineCache'
 import { flushOfflineProgress, flushOfflineProgressForBook, getPendingLocalProgressForBook } from '../offlineStorage'
 import { PwaManager } from '../PwaManager'
-import { loadMediaReaderState, loadReaderSettings, ReaderSettings, saveReaderSettings } from '../readerSettings'
+import { clearReaderSessionIfMatches, loadMediaReaderState, loadReaderSettings, READER_SESSION_STORAGE_KEY, ReaderSettings, saveReaderSettings } from '../readerSettings'
 import { cleanAuthor, cleanTitle } from '../searchFilters'
 import { useSearchStore } from '../searchStore'
 import { applyThemeClasses } from '../theme'
@@ -42,6 +42,14 @@ const ReaderPage = lazy(() => import('../features/reader/ReaderPage'))
 
 type Page = AppPage
 const readerStorageKey = 'legado-open-book-v1'
+
+function isNovelTextBook(book: { bookKind?: string; localFileExt?: string; details?: { bookKind?: string } }): boolean {
+  const kind = book.bookKind || book.details?.bookKind
+  if (kind === 'comic' || kind === 'audio') return false
+  if (isPdfExt(book.localFileExt) || isComicArchiveExt(book.localFileExt)) return false
+  return true
+}
+
 const PAGE_TITLES: Record<Page, string> = {
   library: '找书 · 阅读',
   explore: '发现 · 阅读',
@@ -49,6 +57,11 @@ const PAGE_TITLES: Record<Page, string> = {
   shelf: '书架 · 阅读',
   settings: '设置 · 阅读',
   reader: '阅读正文 · 阅读',
+}
+
+function resumeUrlIsRealChapter(url: string, tocUrl?: string): boolean {
+  const trimmed = url.trim()
+  return trimmed.length > 0 && trimmed !== (tocUrl || '').trim()
 }
 
 function countShelfTasks(items: BookshelfItem[], refreshRunning: boolean): number {
@@ -89,9 +102,9 @@ export default function App() {
   const shelfRefreshRunningRef = useRef(false)
   const [sources, setSources] = useState<SourceSummary[]>([])
   const [selected, setSelected] = useState<SourceSummary | null>(null)
-  const [reader, setReader] = useState<{ book: OpenBook; index: number } | null>(() => {
+  const [initialReader] = useState(() => {
     try {
-      const restored = loadMediaReaderState<{ book: OpenBook; index: number }>(sessionStorage, readerStorageKey)
+      const restored = loadMediaReaderState<{ book: OpenBook; index: number; positionSynced?: boolean }>(sessionStorage, readerStorageKey)
       if (
         restored &&
         isLocalBook({ sourceId: restored.book.details.sourceId, bookUrl: restored.book.bookUrl }) &&
@@ -105,8 +118,90 @@ export default function App() {
       return null
     }
   })
+  const legacySession = initialReader && !initialReader.positionSynced && isNovelTextBook(initialReader.book)
+    ? initialReader
+    : null
+  const [reader, setReader] = useState<{ book: OpenBook; index: number } | null>(() =>
+    legacySession ? null : initialReader,
+  )
+  const [legacySessionReady, setLegacySessionReady] = useState(legacySession === null)
   const search = useSearchStore()
   const authCheckSeqRef = useRef(0)
+  const legacySessionRestoreSeqRef = useRef(0)
+
+  useEffect(() => {
+    if (!legacySession) return
+    const seq = ++legacySessionRestoreSeqRef.current
+    const book = legacySession.book as OpenBook
+    const { sourceId } = book.details
+    const { bookUrl } = book
+    const normSha = book.localFileSha256?.trim().toLowerCase() || ''
+    const normParsed = book.localParsedVersion?.trim() || ''
+
+    const discardLegacySession = () => {
+      if (seq !== legacySessionRestoreSeqRef.current) return
+      clearReaderSessionIfMatches(sessionStorage, READER_SESSION_STORAGE_KEY, { sourceId, bookUrl })
+      setLegacySessionReady(true)
+    }
+
+    void (async () => {
+      let flushed: ReadingProgress | undefined
+      try {
+        await flushOfflineProgressForBook(sourceId, bookUrl, async entry => {
+          const res = await api.submitOfflineProgress(entry)
+          if (res) {
+            const entrySha = entry.expectedLocalFileSha256?.trim().toLowerCase() || ''
+            const entryParsed = entry.expectedLocalParsedVersion?.trim() || ''
+            if (entrySha === normSha && entryParsed === normParsed) flushed = res
+          }
+          return res
+        })
+      } catch {
+        // Continue with local pending / server progress lookup.
+      }
+      const pending = getPendingLocalProgressForBook(sourceId, bookUrl, book.localFileSha256, book.localParsedVersion)
+      const target: ReadingProgress | undefined = pending
+        ? {
+            sourceId,
+            bookUrl,
+            chapterUrl: pending.chapterUrl,
+            chapterIndex: pending.chapterIndex,
+            scrollPosition: pending.scrollPosition,
+            positionMs: pending.positionMs ?? undefined,
+            updatedAt: pending.updatedAt,
+          }
+        : (await api.progress(sourceId, bookUrl).catch(() => undefined) ?? flushed)
+      if (seq !== legacySessionRestoreSeqRef.current) return
+      if (!target || !Number.isInteger(target.chapterIndex) || target.chapterIndex < 0 || !target.chapterUrl) {
+        discardLegacySession()
+        return
+      }
+      const chapters = Array.isArray(book.chapters) ? book.chapters : []
+      const matched = chapters.find(c => c.url === target.chapterUrl) ?? chapters.find(c => c.index === target.chapterIndex)
+      if (!matched) {
+        discardLegacySession()
+        return
+      }
+      const confirmedProgress: ReadingProgress = {
+        ...target,
+        chapterUrl: matched.url,
+        chapterIndex: matched.index,
+        scrollPosition: Math.min(1, Math.max(0, target.scrollPosition ?? 0)),
+      }
+      const nextValue = { book: { ...book, progress: confirmedProgress }, index: matched.index, positionSynced: true }
+      try {
+        sessionStorage.setItem(readerStorageKey, JSON.stringify(nextValue))
+      } catch {
+        // ignore storage errors
+      }
+      setReader({ book: nextValue.book, index: nextValue.index })
+      setLegacySessionReady(true)
+    })()
+
+    return () => {
+      if (legacySessionRestoreSeqRef.current === seq) legacySessionRestoreSeqRef.current += 1
+    }
+  }, [legacySession])
 
   const syncShelfTaskCount = useCallback(() => {
     setShelfTaskCount(countShelfTasks(shelfItemsRef.current, shelfRefreshRunningRef.current))
@@ -249,11 +344,11 @@ export default function App() {
   }, [page])
 
   useEffect(() => {
-    if (page !== 'reader' || reader) return
+    if (page !== 'reader' || reader || !legacySessionReady) return
     const path = pathForPage('shelf')
     replaceHistoryUrl(path)
     setPage('shelf')
-  }, [page, reader])
+  }, [page, reader, legacySessionReady])
 
   const navigate = (next: Page) => {
     if (next === 'reader' && !reader) return
@@ -293,7 +388,7 @@ export default function App() {
   }
 
   const rememberReader = (book: OpenBook, index: number) => {
-    const value = { book, index }
+    const value = { book, index, positionSynced: isNovelTextBook(book) }
     setReader(value)
     try {
       sessionStorage.setItem(readerStorageKey, JSON.stringify(value))
@@ -313,7 +408,7 @@ export default function App() {
       ) {
         return current
       }
-      const value = { book, index }
+      const value = { book, index, positionSynced: isNovelTextBook(book) }
       try {
         sessionStorage.setItem(readerStorageKey, JSON.stringify(value))
       } catch {
@@ -347,33 +442,162 @@ export default function App() {
       bookKind: item.bookKind,
       alternateSources: item.alternateSources,
     }
+    const offlineContext = {
+      name: safeDetails.name,
+      author: safeDetails.author,
+      tocUrl: safeDetails.tocUrl,
+      bookKind: safeDetails.bookKind,
+      variables: safeDetails.variables,
+      expectedLocalFileSha256: item.localFileSha256,
+      expectedLocalParsedVersion: item.localParsedVersion,
+    }
 
+    const openOfflineFallback = async (
+      fallbackPending: Awaited<ReturnType<typeof getPendingLocalProgressForBook>>,
+      fetchedProgress: ReadingProgress | undefined,
+      notifyNoCachedBody: boolean,
+    ) => {
+      const resumeIdx = fallbackPending?.chapterIndex ?? fetchedProgress?.chapterIndex ?? item.chapterIndex
+      const resumeChapterUrl = fallbackPending?.chapterUrl || fetchedProgress?.chapterUrl || undefined
+      const resumeScroll = fallbackPending?.scrollPosition ?? fetchedProgress?.scrollPosition ?? item.scrollPosition ?? 0
+      const resumePositionMs = fallbackPending?.positionMs ?? fetchedProgress?.positionMs
+      const resumeUpdatedAt = fallbackPending?.updatedAt ?? fetchedProgress?.updatedAt ?? item.lastReadAt
+      const rebuilt = await buildOfflineFallbackBook({
+        sourceId: safeDetails.sourceId,
+        bookUrl: item.bookUrl,
+        resumeIndex: resumeIdx,
+        resumeChapterUrl,
+        scrollPosition: resumeScroll,
+        positionMs: resumePositionMs ?? undefined,
+        updatedAt: resumeUpdatedAt,
+        context: offlineContext,
+      }).catch(() => null)
+      if (rebuilt) {
+        openReader({
+          details: safeDetails,
+          bookUrl: item.bookUrl,
+          chapters: rebuilt.chapters,
+          progress: rebuilt.progress,
+          holdProgressOnOpen: !rebuilt.isExactResume,
+          bookKind: item.bookKind,
+          localFileExt: item.localFileExt,
+          localFileSha256: item.localFileSha256,
+          localParsedVersion: item.localParsedVersion,
+          localDeliveryMode: item.localDeliveryMode,
+          localPageCount: item.localPageCount,
+        }, rebuilt.index, 'shelf')
+        toast.warning('离线目录已不可用，正在使用本机已缓存的章节阅读')
+        return
+      }
+      const pendingUrl = fallbackPending?.chapterUrl?.trim() || ''
+      const fallbackUrl = resumeUrlIsRealChapter(pendingUrl, item.tocUrl) ? pendingUrl : ''
+      const fallbackIndex = fallbackPending?.chapterIndex
+      if (!fallbackPending || !fallbackUrl || fallbackIndex === undefined || !Number.isInteger(fallbackIndex) || fallbackIndex < 0) {
+        toast.warning('暂无可用目录或离线正文，请联网后重试')
+        return
+      }
+      openReader({
+        details: safeDetails,
+        bookUrl: item.bookUrl,
+        chapters: [{
+          index: fallbackIndex,
+          title: fallbackPending.chapterTitle || t('shelf.chapterAt', '第 {{count}} 章', { count: fallbackIndex + 1 }),
+          url: fallbackUrl,
+        }],
+        progress: {
+          sourceId: item.sourceId,
+          bookUrl: item.bookUrl,
+          chapterUrl: fallbackUrl,
+          chapterIndex: fallbackIndex,
+          scrollPosition: resumeScroll,
+          positionMs: resumePositionMs ?? undefined,
+          updatedAt: resumeUpdatedAt,
+        },
+        bookKind: item.bookKind,
+        localFileExt: item.localFileExt,
+        localFileSha256: item.localFileSha256,
+        localParsedVersion: item.localParsedVersion,
+        localDeliveryMode: item.localDeliveryMode,
+        localPageCount: item.localPageCount,
+      }, fallbackIndex, 'shelf')
+      toast.warning(
+        notifyNoCachedBody
+          ? '本机暂无该位置的离线正文缓存，请联网后重试'
+          : t('reader.slowSourceOfflineFallback', '书源网络较慢，已为您进入离线阅读模式'),
+      )
+    }
+
+    const normSha = item.localFileSha256?.trim().toLowerCase() || ''
+    const normParsed = item.localParsedVersion?.trim() || ''
+    let currentVersionConflict: ApiRequestError | null = null
+    let fetchedProgress: ReadingProgress | undefined
+    let flushedProgress: ReadingProgress | undefined
+    const bestRemoteProgress = (remote?: ReadingProgress): ReadingProgress | undefined =>
+      flushedProgress && (!remote || (flushedProgress.updatedAt ?? 0) >= (remote.updatedAt ?? 0)) ? flushedProgress : remote
     try {
       // 打开书籍前先等待本书在飞登记并尝试补发待同步/退出记录；
       // 若补发因临时网络故障（如 503）未能提交，仍保留本地同版本未提交进度并优先用其恢复阅读，防止旧服务端进度覆盖它。
       await flushOfflineProgressForBook(
         safeDetails.sourceId,
         item.bookUrl,
-        entry => api.submitOfflineProgress(entry),
+        async entry => {
+          try {
+            const res = await api.submitOfflineProgress(entry)
+            if (res) {
+              const entrySha = entry.expectedLocalFileSha256?.trim().toLowerCase() || ''
+              const entryParsed = entry.expectedLocalParsedVersion?.trim() || ''
+              if (entrySha === normSha && entryParsed === normParsed) flushedProgress = res
+            }
+            return res
+          } catch (err) {
+            const entrySha = entry.expectedLocalFileSha256?.trim().toLowerCase() || ''
+            const entryParsed = entry.expectedLocalParsedVersion?.trim() || ''
+            if (err instanceof ApiRequestError && err.status === 409 && entrySha === normSha && entryParsed === normParsed) {
+              currentVersionConflict = err
+            }
+            throw err
+          }
+        },
       ).catch(() => 0)
+      if (currentVersionConflict) throw currentVersionConflict
       const pendingLocal = getPendingLocalProgressForBook(
         safeDetails.sourceId,
         item.bookUrl,
         item.localFileSha256,
         item.localParsedVersion,
       )
-      const [chapters, progress] = await Promise.all([
-        api.chapters(safeDetails.sourceId, item.bookUrl, safeDetails.tocUrl, {
-          name: safeDetails.name,
-          author: safeDetails.author,
-          tocUrl: safeDetails.tocUrl,
-          bookKind: safeDetails.bookKind,
-          variables: safeDetails.variables,
-          expectedLocalFileSha256: item.localFileSha256,
-          expectedLocalParsedVersion: item.localParsedVersion,
-        }),
+      const [chaptersResult, progress] = await Promise.all([
+        api.chapters(safeDetails.sourceId, item.bookUrl, safeDetails.tocUrl, offlineContext).then(
+          chapters => ({ chapters, failed: false }),
+          (chapterErr: unknown) => ({ chapters: [] as Chapter[], failed: true, error: chapterErr }),
+        ),
         pendingLocal ? Promise.resolve(undefined) : api.progress(safeDetails.sourceId, item.bookUrl).catch(() => undefined),
       ])
+      fetchedProgress = progress
+      if (currentVersionConflict) throw currentVersionConflict
+      if (chaptersResult.failed) {
+        const chapterErr = (chaptersResult as { error?: unknown }).error
+        if (chapterErr instanceof ApiRequestError && chapterErr.status === 409) throw chapterErr
+        const fallbackPending = getPendingLocalProgressForBook(
+          safeDetails.sourceId,
+          item.bookUrl,
+          item.localFileSha256,
+          item.localParsedVersion,
+        )
+        await openOfflineFallback(fallbackPending, bestRemoteProgress(progress), false)
+        return
+      }
+      const chapters = chaptersResult.chapters
+      if (chapters.length === 0) {
+        const fallbackPending = getPendingLocalProgressForBook(
+          safeDetails.sourceId,
+          item.bookUrl,
+          item.localFileSha256,
+          item.localParsedVersion,
+        )
+        await openOfflineFallback(fallbackPending, bestRemoteProgress(progress), false)
+        return
+      }
 
       let mergedProgress: ReadingProgress | undefined = pendingLocal
         ? {
@@ -386,7 +610,7 @@ export default function App() {
             bookKind: pendingLocal.bookKind,
             updatedAt: pendingLocal.updatedAt,
           }
-        : progress
+        : bestRemoteProgress(progress)
       if (!pendingLocal) {
         try {
           const merged = await api.mergeProgress({
@@ -428,6 +652,19 @@ export default function App() {
       }, resumeIdx, 'shelf')
     } catch (err) {
       if (err instanceof ApiRequestError && err.status === 409) {
+        clearReaderSessionIfMatches(sessionStorage, readerStorageKey, {
+          sourceId: safeDetails.sourceId,
+          bookUrl: item.bookUrl,
+          ...(item.localFileSha256 !== undefined ? { localFileSha256: item.localFileSha256 } : {}),
+          ...(item.localParsedVersion !== undefined ? { localParsedVersion: item.localParsedVersion } : {}),
+        })
+        setReader(current => {
+          if (!current) return current
+          if (current.book.details.sourceId !== safeDetails.sourceId || current.book.bookUrl !== item.bookUrl) return current
+          if (item.localFileSha256 !== undefined && (current.book.localFileSha256 || undefined) !== (item.localFileSha256 || undefined)) return current
+          if (item.localParsedVersion !== undefined && (current.book.localParsedVersion || undefined) !== (item.localParsedVersion || undefined)) return current
+          return null
+        })
         toast.warning(err.message || t('reader.localVersionConflict', '本地书籍已更新，正在刷新书架，请重新打开'))
         setDataRefreshVersion(v => v + 1)
         return
@@ -438,36 +675,7 @@ export default function App() {
         item.localFileSha256,
         item.localParsedVersion,
       )
-      const resumeIdx = fallbackPending?.chapterIndex ?? item.chapterIndex ?? 0
-      const fallbackUrl = fallbackPending?.chapterUrl || item.tocUrl
-      const fallbackChapters: Chapter[] = [
-        {
-          index: resumeIdx,
-          title: fallbackPending?.chapterTitle || t('shelf.chapterAt', '第 {{count}} 章', { count: resumeIdx + 1 }),
-          url: fallbackUrl,
-        },
-      ]
-      openReader({
-        details: safeDetails,
-        bookUrl: item.bookUrl,
-        chapters: fallbackChapters,
-        progress: {
-          sourceId: item.sourceId,
-          bookUrl: item.bookUrl,
-          chapterUrl: fallbackUrl,
-          chapterIndex: resumeIdx,
-          scrollPosition: fallbackPending?.scrollPosition ?? item.scrollPosition ?? 0,
-          positionMs: fallbackPending?.positionMs,
-          updatedAt: fallbackPending?.updatedAt ?? item.lastReadAt,
-        },
-        bookKind: item.bookKind,
-        localFileExt: item.localFileExt,
-        localFileSha256: item.localFileSha256,
-        localParsedVersion: item.localParsedVersion,
-        localDeliveryMode: item.localDeliveryMode,
-        localPageCount: item.localPageCount,
-      }, resumeIdx, 'shelf')
-      toast.warning(t('reader.slowSourceOfflineFallback', '书源网络较慢，已为您进入离线阅读模式'))
+      await openOfflineFallback(fallbackPending, bestRemoteProgress(fetchedProgress), true)
     }
   }
 

@@ -7,43 +7,64 @@ export type ReaderSettings = {
 const storageKey = 'legado-reader-settings-v2'
 export type MediaBookKind = 'comic' | 'audio'
 
-export type MediaReaderState = {
+export type ReaderSessionState = {
   book: {
     bookKind?: string
     bookUrl?: string
-    details?: { sourceId?: string; name?: string }
+    details?: { sourceId?: string; name?: string; tocUrl?: string }
     chapters?: unknown[]
   }
   index: number
+  /** Marks sessions written by builds that keep progress synced during reading. */
+  positionSynced?: boolean
 }
+export type MediaReaderState = ReaderSessionState
 
 function isNonNegativeInteger(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0
 }
 
-function isUsableChapter(value: unknown): value is { index: number; title: string; url: string } {
+export function isRestorableReaderState(value: unknown): value is ReaderSessionState {
   if (!value || typeof value !== 'object') return false
-  const chapter = value as { index?: unknown; title?: unknown; url?: unknown }
-  return isNonNegativeInteger(chapter.index)
-    && typeof chapter.title === 'string' && chapter.title.trim().length > 0
-    && typeof chapter.url === 'string' && chapter.url.trim().length > 0
-}
-
-export function isMediaReaderState(value: unknown): value is MediaReaderState {
-  if (!value || typeof value !== 'object') return false
-  const state = value as Partial<MediaReaderState>
+  const state = value as Partial<ReaderSessionState>
   const book = state.book
   if (!book || typeof book !== 'object') return false
-  if (book.bookKind !== 'comic' && book.bookKind !== 'audio') return false
   if (!isNonNegativeInteger(state.index)) return false
   if (typeof book.bookUrl !== 'string' || book.bookUrl.trim().length === 0) return false
   const details = book.details
   if (!details || typeof details !== 'object') return false
   if (typeof details.sourceId !== 'string' || details.sourceId.trim().length === 0) return false
-  if (typeof details.name !== 'string' || details.name.trim().length === 0) return false
-  return Array.isArray(book.chapters)
-    && book.chapters.length > 0
-    && book.chapters.every(isUsableChapter)
+  if (typeof details.name !== 'string') return false
+  if (!Array.isArray(book.chapters) || book.chapters.length === 0) return false
+  return book.chapters.every(chapter => {
+    if (!chapter || typeof chapter !== 'object') return false
+    const item = chapter as { title?: unknown; url?: unknown }
+    return typeof item.title === 'string' && item.title.trim().length > 0 && typeof item.url === 'string' && item.url.trim().length > 0
+  })
+}
+export const isMediaReaderState = isRestorableReaderState
+
+export const READER_SESSION_STORAGE_KEY = 'legado-open-book-v1'
+
+export function clearReaderSessionIfMatches(
+  storage: Pick<Storage, 'getItem' | 'removeItem'>,
+  key: string,
+  match: { sourceId: string; bookUrl: string; localFileSha256?: string; localParsedVersion?: string },
+): void {
+  try {
+    const raw = storage.getItem(key)
+    if (!raw) return
+    const parsed = JSON.parse(raw) as {
+      book?: { details?: { sourceId?: string }; bookUrl?: string; localFileSha256?: string; localParsedVersion?: string }
+    } | null
+    const book = parsed?.book
+    if (!book || book.details?.sourceId !== match.sourceId || book.bookUrl !== match.bookUrl) return
+    if (match.localFileSha256 !== undefined && (book.localFileSha256 || undefined) !== (match.localFileSha256 || undefined)) return
+    if (match.localParsedVersion !== undefined && (book.localParsedVersion || undefined) !== (match.localParsedVersion || undefined)) return
+    storage.removeItem(key)
+  } catch {
+    // Session cleanup is best-effort and must never break error handling.
+  }
 }
 
 export function loadMediaReaderState<T extends MediaReaderState>(
@@ -55,7 +76,7 @@ export function loadMediaReaderState<T extends MediaReaderState>(
     if (!raw) return null
     try {
       const parsed = JSON.parse(raw) as unknown
-      if (isMediaReaderState(parsed)) return parsed as T
+      if (isRestorableReaderState(parsed)) return parsed as T
     } catch {
       // Fall through and remove malformed state.
     }
