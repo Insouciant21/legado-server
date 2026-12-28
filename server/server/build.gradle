@@ -127,21 +127,25 @@ processResources {
 
 dependencies {
     implementation "com.microsoft.playwright:playwright:1.64.0"
-    implementation "io.ktor:ktor-server-cio:3.4.3"
-    implementation "io.ktor:ktor-server-core:3.4.3"
-    implementation "io.ktor:ktor-server-content-negotiation:3.4.3"
-    implementation "io.ktor:ktor-serialization-kotlinx-json:3.4.3"
-    implementation "io.ktor:ktor-server-sessions:3.4.3"
-    implementation "io.ktor:ktor-server-websockets:3.4.3"
-    implementation "io.ktor:ktor-server-status-pages:3.4.3"
+    implementation "io.ktor:ktor-server-cio:3.4.5"
+    implementation "io.ktor:ktor-server-core:3.4.5"
+    implementation "io.ktor:ktor-server-content-negotiation:3.4.5"
+    implementation "io.ktor:ktor-serialization-kotlinx-json:3.4.5"
+    implementation "io.ktor:ktor-server-sessions:3.4.5"
+    implementation "io.ktor:ktor-server-websockets:3.4.5"
+    implementation "io.ktor:ktor-server-status-pages:3.4.5"
     implementation "org.xerial:sqlite-jdbc:3.49.1.0"
+    // 保持 1.18.3：1.20+ 的 HTML 自闭合标签/选择器行为偏离 Android 书源解析（jsoup 1.16.2）。
     implementation "org.jsoup:jsoup:1.18.3"
     implementation "cn.wanghaomiao:JsoupXpath:2.5.3"
-    implementation "com.jayway.jsonpath:json-path:2.9.0"
-    implementation "org.mozilla:rhino:1.8.0"
-    implementation "org.slf4j:slf4j-simple:2.0.16"
-    implementation "org.apache.commons:commons-compress:1.27.1"
-    implementation "com.github.junrar:junrar:7.5.5"
+    implementation "com.jayway.jsonpath:json-path:2.10.0"
+    implementation "org.mozilla:rhino:1.8.1"
+    implementation "org.slf4j:slf4j-simple:2.0.17"
+    implementation "org.apache.commons:commons-compress:1.28.0"
+    // commons-compress 的 xz 依赖在 POM 中为 optional，但 SevenZFile（7z 解压）运行时必需；
+    // 不显式声明会在处理 7z 时抛 NoClassDefFoundError: org/tukaani/xz/FilterOptions。
+    implementation "org.tukaani:xz:1.11"
+    implementation "com.github.junrar:junrar:7.6.1"
     implementation libs.okhttp
     // 简繁转换：与 Android 使用**同一个库同一套词表**（`ChineseUtils.t2s/s2t`），
     // 否则「服务器转出来的和手机不一样」这种差异无解。
