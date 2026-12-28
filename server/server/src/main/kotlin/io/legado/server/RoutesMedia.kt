@@ -246,6 +246,9 @@ internal fun Route.registerMediaRoutes(ctx: ApiRouteContext) {
                 val jsSandbox = JsSandbox(runner)
                 val cleaned = ContentProcessor.processContent(contentRecord.content, rules, jsSandbox = jsSandbox, bookName = localBookName, chapterTitle = contentRecord.title)
                 val cleanedTitle = contentRecord.title?.let { ContentProcessor.processTitle(it, rules, jsSandbox = jsSandbox, bookName = localBookName) }
+                if (request.markRead && bookUrl != null && cleaned.isNotBlank()) {
+                    database.clearBookshelfLastCheckCount(request.sourceId, bookUrl)
+                }
                 call.respond(ChapterContent(title = cleanedTitle ?: contentRecord.title, content = cleaned))
                 return@post
             }
@@ -269,8 +272,14 @@ internal fun Route.registerMediaRoutes(ctx: ApiRouteContext) {
                     }
                 }
             }
+            fun markReadIfRequested(content: ChapterContent) {
+                if (request.markRead && bookUrl != null && content.content.isNotBlank()) {
+                    database.clearBookshelfLastCheckCount(request.sourceId, bookUrl)
+                }
+            }
             if (cached != null && cached.content.isNotBlank()) {
                 rememberIllustrations(cached)
+                markReadIfRequested(cached)
                 call.respond(cached)
             } else call.respondCatching {
                 try {
@@ -280,6 +289,7 @@ internal fun Route.registerMediaRoutes(ctx: ApiRouteContext) {
                     val book = bookUrl?.let { url -> database.bookContext(request.sourceId, url, request.toBookContextOverlay(url)) }
                     runner.content(source.json, request.chapterUrl, bookName, book).also { content ->
                         bookUrl?.let { database.cacheBookContent(request.sourceId, it, request.chapterUrl, content) }
+                        markReadIfRequested(content)
                         rememberIllustrations(content)
                         book?.let { database.persistBookVariables(it) }
                     }

@@ -36,7 +36,7 @@ fun Application.legadoApplication(
 ) {
     val database = Database(config.databasePath)
     database.initialize(config.initialAdminPassword)
-    val reconciledCacheProgress = database.reconcileBookCacheProgressAndTotalsFromTocCache(config.automaticBookCacheEnabled)
+    val reconciledCacheProgress = database.reconcileBookCacheProgressAndTotalsFromTocCache(queueAutomaticCache = false)
     if (reconciledCacheProgress > 0) {
         log.info("reconciled cache progress and totals against current TOCs for {} book(s)", reconciledCacheProgress)
     }
