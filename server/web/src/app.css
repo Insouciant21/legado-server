@@ -119,6 +119,13 @@ pre,
   font-family: var(--font-mono);
 }
 
+.m3-empty-state {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--mtrl-sys-color-on-surface-variant);
+}
+
 /* material custom-element typography & clean sizing */
 m-button,
 m-chip,
@@ -149,6 +156,12 @@ m-dialog {
 .m3-btn-xs {
   height: 30px;
   font-size: var(--mtrl-sys-typescale-label-medium-font-size, 0.75rem);
+}
+
+/* IconButton outlined danger overrides inside shadow DOM (standard/tonal/filled use tokens above). */
+m-icon-button:not([disabled]).m3-icon-btn-danger[variant="outlined"]::part(icon-button) {
+  color: var(--mtrl-sys-color-error);
+  border-color: color-mix(in srgb, var(--mtrl-sys-color-error) 45%, var(--mtrl-sys-color-outline-variant));
 }
 
 .m3-icon-btn-sm {
@@ -240,9 +253,26 @@ m-dialog {
   line-height: var(--mtrl-sys-typescale-body-medium-line-height, 1.43);
 }
 
+.m3-body-md {
+  font-size: var(--mtrl-sys-typescale-body-large-font-size, 1rem);
+  line-height: var(--mtrl-sys-typescale-body-large-line-height, 1.5);
+}
+
 .m3-body-xs {
   font-size: var(--mtrl-sys-typescale-body-small-font-size, 0.75rem);
   line-height: var(--mtrl-sys-typescale-body-small-line-height, 1.33);
+}
+
+.m3-label-md {
+  font-size: var(--mtrl-sys-typescale-label-large-font-size, 0.875rem);
+  font-weight: var(--mtrl-sys-typescale-label-large-font-weight, 500);
+  line-height: 1.43;
+}
+
+.m3-label-sm {
+  font-size: var(--mtrl-sys-typescale-label-medium-font-size, 0.75rem);
+  font-weight: var(--mtrl-sys-typescale-label-medium-font-weight, 500);
+  line-height: 1.33;
 }
 
 .m3-control-label {
