@@ -67,6 +67,50 @@ export function clearReaderSessionIfMatches(
   }
 }
 
+export function clearExactLegacyReaderSession(
+  storage: Pick<Storage, 'getItem' | 'removeItem'>,
+  key: string,
+  snapshot: {
+    book: {
+      details?: { sourceId?: string }
+      bookUrl?: string
+      localFileSha256?: string
+      localParsedVersion?: string
+      progress?: { chapterUrl?: string; chapterIndex?: number; updatedAt?: number }
+    }
+    index: number
+  },
+): void {
+  try {
+    const raw = storage.getItem(key)
+    if (!raw) return
+    const parsed = JSON.parse(raw) as {
+      index?: number
+      positionSynced?: boolean
+      book?: {
+        details?: { sourceId?: string }
+        bookUrl?: string
+        localFileSha256?: string
+        localParsedVersion?: string
+        progress?: { chapterUrl?: string; chapterIndex?: number; updatedAt?: number }
+      }
+    } | null
+    const b = parsed?.book
+    const sb = snapshot.book
+    if (!b || !parsed || parsed.positionSynced) return
+    if (b.details?.sourceId !== sb.details?.sourceId || b.bookUrl !== sb.bookUrl) return
+    if ((b.localFileSha256 || '') !== (sb.localFileSha256 || '')) return
+    if ((b.localParsedVersion || '') !== (sb.localParsedVersion || '')) return
+    if (parsed.index !== snapshot.index) return
+    if ((b.progress?.chapterUrl || '') !== (sb.progress?.chapterUrl || '')) return
+    if (b.progress?.chapterIndex !== sb.progress?.chapterIndex) return
+    if ((b.progress?.updatedAt ?? 0) !== (sb.progress?.updatedAt ?? 0)) return
+    storage.removeItem(key)
+  } catch {
+    // Best-effort storage cleanup.
+  }
+}
+
 export function loadMediaReaderState<T extends MediaReaderState>(
   storage: Pick<Storage, 'getItem' | 'removeItem'>,
   key: string,
