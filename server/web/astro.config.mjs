@@ -114,6 +114,7 @@ export default defineConfig({
       manifest,
       generateSW: {
         globPatterns: ['**/*.{js,css,html,svg,png,ico}'],
+        globIgnores: ['**/OFL-*.txt'],
         navigateFallback: '/',
         navigateFallbackDenylist: [/^\/api\//],
         runtimeCaching: [
@@ -161,6 +162,7 @@ export default defineConfig({
       },
     },
     build: {
+      assetsInlineLimit: (filePath) => (filePath.endsWith('.woff2') ? false : undefined),
       rolldownOptions: {
         output: {
           codeSplitting: {
