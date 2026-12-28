@@ -573,10 +573,16 @@ export default function LibraryPage({
   const { t } = useTranslation()
   const search = useSearchStore()
   const [sourceGroups, setSourceGroups] = useState<SourceGroupSummary[]>([])
+  const [allSources, setAllSources] = useState<SourceSummary[] | null>(null)
   const [showScopePicker, setShowScopePicker] = useState(false)
 
   useEffect(() => {
+    let active = true
     void api.sourceGroups().then(setSourceGroups).catch(() => undefined)
+    void api.sources().then(result => {
+      if (active) setAllSources(result)
+    }).catch(() => undefined)
+    return () => { active = false }
   }, [sources])
 
   const groups = useMemo(() => groupSearchResults(search.results), [search.results])
@@ -593,7 +599,8 @@ export default function LibraryPage({
   const failures = search.progress?.failedSources ?? 0
   const empty = search.progress?.emptySources ?? 0
   const searchFinished = !search.loading && (search.progress?.type === 'done' || Boolean(search.message))
-  const enabledSources = sources.filter(source => source.enabled).length
+  const scopeSources = allSources ?? sources
+  const enabledSources = scopeSources.filter(source => source.enabled).length
   const isInitialLanding = !search.loading && !search.stopped && groups.length === 0 && !searchFinished && !search.message
 
   const failureCategoryLabels = {
@@ -618,7 +625,7 @@ export default function LibraryPage({
         <div className="m3-between">
           <h1 className={isInitialLanding ? 'm3-title-lg' : 'm3-title-lg m3-desktop-title'}>{t('header.findBooks', '找书')}</h1>
           <M3Tag tone="neutral" style={{ marginLeft: 'auto' }}>
-            {t('library.enabledSourceTag', '{{enabled}} / {{total}} 已启用', { enabled: enabledSources, total: sources.length })}
+            {t('library.enabledSourceTag', '{{enabled}} / {{total}} 已启用', { enabled: enabledSources, total: scopeSources.length })}
           </M3Tag>
         </div>
 
@@ -632,7 +639,7 @@ export default function LibraryPage({
 
         <SearchScopeBar
           groups={sourceGroups}
-          sources={sources}
+          sources={scopeSources}
           selectedGroups={search.selectedGroups}
           selectedSourceIds={search.selectedSourceIds}
           onSelectAll={() => search.setSearchScope([], [])}

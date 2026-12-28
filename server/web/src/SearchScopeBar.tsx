@@ -70,7 +70,6 @@ export function SearchScopeBar({
       label: t('search.scopeAll'),
       variant: 'filter',
       selected: allSelected,
-      title: t('search.scopeAllTitle'),
       onClick: onSelectAll,
     },
     ...enabledGroups.map(group => ({
@@ -78,7 +77,6 @@ export function SearchScopeBar({
       label: `${group.name} (${group.enabledCount})`,
       variant: 'filter' as const,
       selected: groupSet.has(group.name),
-      title: t('search.scopeGroupTitle', { total: group.sourceCount, enabled: group.enabledCount }),
       onClick: () => toggleGroup(group.name),
     })),
     ...(ungroupedEnabledCount !== undefined && ungroupedEnabledCount === 0 && !groupSet.has(UNGROUPED_SOURCE_GROUP)
@@ -90,7 +88,6 @@ export function SearchScopeBar({
             : t('search.scopeUngrouped'),
           variant: 'filter' as const,
           selected: groupSet.has(UNGROUPED_SOURCE_GROUP),
-          title: t('search.scopeUngroupedTitle'),
           onClick: () => toggleGroup(UNGROUPED_SOURCE_GROUP),
         }]),
   ]
