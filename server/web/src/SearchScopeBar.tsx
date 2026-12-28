@@ -40,6 +40,10 @@ export function SearchScopeBar({
   const effectiveSourceIds = selectedSourceIds ?? (selectedSourceId ? [selectedSourceId] : [])
   const groupSet = new Set(effectiveGroups)
   const allSelected = effectiveGroups.length === 0 && effectiveSourceIds.length === 0
+  const enabledGroups = groups.filter(group => group.enabledCount > 0)
+  const ungroupedEnabledCount = sources
+    ? sources.filter(source => source.enabled && !source.group?.trim()).length
+    : undefined
   const pickerLabel = effectiveGroups.length > 0 && effectiveSourceIds.length > 0
     ? t('search.scopeMixed', '{{groups}} 分组 + {{sources}} 源', { groups: effectiveGroups.length, sources: effectiveSourceIds.length })
     : effectiveGroups.length > 0
@@ -66,22 +70,29 @@ export function SearchScopeBar({
       label: t('search.scopeAll'),
       variant: 'filter',
       selected: allSelected,
+      title: t('search.scopeAllTitle'),
       onClick: onSelectAll,
     },
-    ...groups.map(group => ({
+    ...enabledGroups.map(group => ({
       key: `group:${group.name}`,
       label: `${group.name} (${group.enabledCount})`,
       variant: 'filter' as const,
       selected: groupSet.has(group.name),
+      title: t('search.scopeGroupTitle', { total: group.sourceCount, enabled: group.enabledCount }),
       onClick: () => toggleGroup(group.name),
     })),
-    {
-      key: '__ungrouped__',
-      label: t('search.scopeUngrouped'),
-      variant: 'filter',
-      selected: groupSet.has(UNGROUPED_SOURCE_GROUP),
-      onClick: () => toggleGroup(UNGROUPED_SOURCE_GROUP),
-    },
+    ...(ungroupedEnabledCount !== undefined && ungroupedEnabledCount === 0 && !groupSet.has(UNGROUPED_SOURCE_GROUP)
+      ? []
+      : [{
+          key: '__ungrouped__',
+          label: ungroupedEnabledCount !== undefined
+            ? `${t('search.scopeUngrouped')} (${ungroupedEnabledCount})`
+            : t('search.scopeUngrouped'),
+          variant: 'filter' as const,
+          selected: groupSet.has(UNGROUPED_SOURCE_GROUP),
+          title: t('search.scopeUngroupedTitle'),
+          onClick: () => toggleGroup(UNGROUPED_SOURCE_GROUP),
+        }]),
   ]
 
   return (

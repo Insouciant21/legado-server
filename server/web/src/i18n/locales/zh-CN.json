@@ -105,6 +105,7 @@
   },
   "library": {
     "heroKicker": "在线书库",
+    "enabledSourceTag": "{{enabled}} / {{total}} 已启用",
     "heroTitle": "找一本书，安静地读下去。",
     "heroSubtitle": "搜索配置的书源，管理书籍详情，并打开漫画或有声书。",
     "searchPlaceholder": "输入书名或作者",

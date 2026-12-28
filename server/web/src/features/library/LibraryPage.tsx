@@ -617,7 +617,9 @@ export default function LibraryPage({
       >
         <div className="m3-between">
           <h1 className={isInitialLanding ? 'm3-title-lg' : 'm3-title-lg m3-desktop-title'}>{t('header.findBooks', '找书')}</h1>
-          <M3Tag tone="neutral" style={{ marginLeft: 'auto' }}>{enabledSources} / {sources.length} 书源</M3Tag>
+          <M3Tag tone="neutral" style={{ marginLeft: 'auto' }}>
+            {t('library.enabledSourceTag', '{{enabled}} / {{total}} 已启用', { enabled: enabledSources, total: sources.length })}
+          </M3Tag>
         </div>
 
         <SearchBox
@@ -630,6 +632,7 @@ export default function LibraryPage({
 
         <SearchScopeBar
           groups={sourceGroups}
+          sources={sources}
           selectedGroups={search.selectedGroups}
           selectedSourceIds={search.selectedSourceIds}
           onSelectAll={() => search.setSearchScope([], [])}
