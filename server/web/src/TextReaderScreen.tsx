@@ -267,6 +267,7 @@ export function TextReaderScreen({ openBook, startIndex, onClose, onBookChange, 
         sessionStorage.setItem(READER_SESSION_STORAGE_KEY, JSON.stringify({
           ...parsed,
           index: logicalIndex,
+          positionSynced: true,
           book: {
             ...parsed.book,
             progress: {

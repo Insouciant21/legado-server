@@ -15,6 +15,8 @@ export type ReaderSessionState = {
     chapters?: unknown[]
   }
   index: number
+  /** Marks sessions written by builds that keep progress synced during reading. */
+  positionSynced?: boolean
 }
 export type MediaReaderState = ReaderSessionState
 
