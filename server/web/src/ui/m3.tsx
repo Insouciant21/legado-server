@@ -45,6 +45,49 @@ import { Icon } from '../icons'
 import { registerToastModalHost, syncToastModalHost } from '../Toast'
 import { renderIconHtml } from './iconHtml'
 
+const MONO_TYPEFACE = 'var(--font-mono)'
+const SPIN_KEYFRAMES_ATTR = 'data-legado-spin-keyframes'
+const SPIN_KEYFRAMES_CSS = `@keyframes legado-spin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}@media (prefers-reduced-motion: reduce){svg[style*="legado-spin"]{animation:none!important}}`
+
+/** Ensures `@keyframes legado-spin` exists inside the host's own Shadow root (survives component rebuilds). */
+function ensureSpinKeyframes(host: HTMLElement | null | undefined): void {
+  if (!host?.shadowRoot) return
+  const root = host.shadowRoot
+  if (root.querySelector(`style[${SPIN_KEYFRAMES_ATTR}]`)) return
+  const style = document.createElement('style')
+  style.setAttribute(SPIN_KEYFRAMES_ATTR, '')
+  style.textContent = SPIN_KEYFRAMES_CSS
+  root.appendChild(style)
+}
+
+function useSpinKeyframesHost(ref: React.RefObject<HTMLElement | null>, enabled: boolean): void {
+  const effect = typeof window !== 'undefined' ? useLayoutEffect : useEffect
+  effect(() => {
+    if (!enabled) return undefined
+    const host = ref.current
+    const root = host?.shadowRoot
+    if (!host || !root) return undefined
+    ensureSpinKeyframes(host)
+    const observer = new MutationObserver(() => {
+      ensureSpinKeyframes(host)
+    })
+    observer.observe(root, { childList: true, subtree: true })
+    return () => observer.disconnect()
+  }, [ref, enabled])
+}
+
+/** Converts `className="... spin ..."` into an inline animation on SVG icons rendered inside shadow DOM. */
+function withSpinClass(node: ReactNode): ReactNode {
+  if (!React.isValidElement<{ className?: string; style?: CSSProperties }>(node)) return node
+  const classes = node.props.className ?? ''
+  if (!classes.split(/\s+/).includes('spin')) return node
+  const nextStyle: CSSProperties = {
+    fill: 'none',
+    animation: 'legado-spin 1s linear infinite',
+    ...node.props.style,
+  }
+  return React.cloneElement(node, { style: nextStyle })
+}
 export type M3ButtonVariant = 'filled' | 'tonal' | 'outlined' | 'text' | 'elevated'
 export type M3ButtonTone = 'primary' | 'danger' | 'neutral'
 export type M3ButtonSize = 'xs' | 'sm' | 'md'
@@ -152,7 +195,20 @@ export function M3Button({
     .filter(Boolean)
     .join(' ')
   const isDisabled = disabled || loading
-  const iconHtml = renderIconHtml(icon)
+  const iconHtml = renderIconHtml(withSpinClass(icon))
+  const buttonRef = useRef<HTMLElement | null>(null)
+  useSpinKeyframesHost(buttonRef, Boolean(icon))
+  useLayoutEffect(() => {
+    const comp = (buttonRef.current as (HTMLElement & { component?: { setLoading?: (next: boolean) => Promise<unknown>; setLoadingSync?: (next: boolean) => unknown; showProgress?: () => Promise<unknown>; hideProgress?: () => Promise<unknown> } }) | null)?.component
+    if (!comp) return
+    if (loading) {
+      if (typeof comp.setLoading === 'function') void comp.setLoading(true)
+      else if (typeof comp.showProgress === 'function') void comp.showProgress()
+    } else {
+      if (typeof comp.setLoading === 'function') void comp.setLoading(false)
+      else if (typeof comp.hideProgress === 'function') void comp.hideProgress()
+    }
+  }, [loading])
 
   if (href && !isDisabled) {
     return (
@@ -183,6 +239,7 @@ export function M3Button({
 
   return (
     <Button
+      ref={buttonRef as never}
       variant={variant}
       size={mapButtonSize(size)}
       shape="round"
@@ -240,19 +297,29 @@ export function M3IconButton({
       ? ({ '--mtrl-sys-color-primary': 'var(--mtrl-sys-color-error)', '--mtrl-sys-color-on-primary': 'var(--mtrl-sys-color-on-error)' } as CSSProperties)
       : variant === 'tonal'
         ? ({ '--mtrl-sys-color-secondary-container': 'var(--mtrl-sys-color-error-container)', '--mtrl-sys-color-on-secondary-container': 'var(--mtrl-sys-color-on-error-container)' } as CSSProperties)
-        : ({ color: 'var(--mtrl-sys-color-error)' } as CSSProperties)
+        : variant === 'outlined'
+          ? ({ '--mtrl-icon-button-standard-color': 'var(--mtrl-sys-color-error)', '--mtrl-icon-button-selected-color': 'var(--mtrl-sys-color-error)' } as CSSProperties)
+          : ({ '--mtrl-icon-button-standard-color': 'var(--mtrl-sys-color-error)', '--mtrl-icon-button-selected-color': 'var(--mtrl-sys-color-error)' } as CSSProperties)
   } else if (tone === 'primary' && variant === 'standard') {
-    toneStyle = { color: 'var(--mtrl-sys-color-primary)' }
+    toneStyle = { '--mtrl-icon-button-standard-color': 'var(--mtrl-sys-color-primary)', '--mtrl-icon-button-selected-color': 'var(--mtrl-sys-color-primary)' } as CSSProperties
   }
   const mergedStyle = toneStyle || style ? { ...toneStyle, ...style } : undefined
-  const classes = ['m3-icon-btn', size === 'sm' ? 'm3-icon-btn-sm' : '', className || ''].filter(Boolean).join(' ')
+  const classes = [
+    'm3-icon-btn',
+    size === 'sm' ? 'm3-icon-btn-sm' : '',
+    tone !== 'default' ? `m3-icon-btn-${tone}` : '',
+    className || '',
+  ].filter(Boolean).join(' ')
   const isDisabled = disabled || loading
   const iconHtml = loading
     ? renderIconHtml(<LoadingIndicator size={size === 'sm' ? 16 : 18} aria-label="Loading" />)
-    : renderIconHtml(children)
+    : renderIconHtml(withSpinClass(children))
+  const iconButtonRef = useRef<HTMLElement | null>(null)
+  useSpinKeyframesHost(iconButtonRef, !loading)
 
   return (
     <IconButton
+      ref={iconButtonRef as never}
       variant={variant}
       size={size === 'sm' ? 'xs' : 's'}
       shape="round"
@@ -298,11 +365,14 @@ export function M3ExtendedFab({
   style,
   children,
 }: M3ExtendedFabProps) {
+  const fabRef = useRef<HTMLElement | null>(null)
+  useSpinKeyframesHost(fabRef, Boolean(icon))
   return (
     <ExtendedFab
+      ref={fabRef as never}
       variant={variant}
       size={size}
-      icon={renderIconHtml(icon)}
+      icon={renderIconHtml(withSpinClass(icon))}
       disabled={disabled || undefined}
       title={title}
       aria-label={ariaLabel ?? title}
@@ -355,11 +425,45 @@ export function M3SplitButton({
   const toneStyle = buttonToneStyle(variant, tone)
   const mergedStyle = toneStyle || style ? { ...toneStyle, ...style } : undefined
   const leadingIconHtml = loading
-    ? renderIconHtml(<Icon name="refresh" size={15} className="spin" />)
-    : renderIconHtml(icon)
+    ? renderIconHtml(<Icon name="refresh" size={15} style={{ animation: 'legado-spin 1s linear infinite' }} />)
+    : renderIconHtml(withSpinClass(icon))
+  const splitRef = useRef<HTMLElement | null>(null)
+  const dangerItemsSignature = items.filter(item => item.danger).map(item => item.key).join('\u0000')
+  const itemsRef = useRef(items)
+  useIsomorphicLayoutEffect(() => {
+    itemsRef.current = items
+  }, [items])
+  useSpinKeyframesHost(splitRef, true)
+
+  useIsomorphicLayoutEffect(() => {
+    const host = splitRef.current
+    if (!host?.shadowRoot) return undefined
+    const root = host.shadowRoot
+    const applyDangerVars = () => {
+      const menus = Array.from(root.querySelectorAll<HTMLElement>('.mtrl-menu'))
+      const dangerKeys = new Set(itemsRef.current.filter(item => item.danger).map(item => String(item.key)))
+      for (const menuEl of menus) {
+        for (const node of Array.from(menuEl.querySelectorAll<HTMLElement>('li[data-id]'))) {
+          const id = node.getAttribute('data-id') ?? ''
+          if (dangerKeys.has(id)) {
+            node.style.setProperty('--mtrl-menu-label', 'var(--mtrl-sys-color-error)')
+            node.style.setProperty('--mtrl-menu-supporting', 'var(--mtrl-sys-color-error)')
+          } else if (node.style.getPropertyValue('--mtrl-menu-label') !== '') {
+            node.style.removeProperty('--mtrl-menu-label')
+            node.style.removeProperty('--mtrl-menu-supporting')
+          }
+        }
+      }
+    }
+    applyDangerVars()
+    const observer = new MutationObserver(applyDangerVars)
+    observer.observe(root, { childList: true, subtree: true })
+    return () => observer.disconnect()
+  }, [dangerItemsSignature])
 
   return (
     <SplitButton
+      ref={splitRef as never}
       label={label}
       icon={leadingIconHtml}
       variant={variant}
@@ -373,6 +477,9 @@ export function M3SplitButton({
       onClick={() => {
         if (isDisabled) return
         onClick?.()
+      }}
+      onOpen={event => {
+        event.stopPropagation()
       }}
       onClose={event => {
         event.stopPropagation()
@@ -668,6 +775,10 @@ export const M3TextField = forwardRef<M3TextFieldHandle, M3TextFieldProps>(funct
   const showPasswordToggle = Boolean(!isMultiline && type === 'password' && togglePassword)
   const showClear = Boolean(!isMultiline && clearable && !showPasswordToggle && value.length > 0 && !disabled && !readonly)
   const hasInteractiveEndOverlay = Boolean(!showPasswordToggle && !showClear && endIcon)
+  const isMono = typeof className === 'string' && className.split(/\s+/).includes('m3-mono')
+  const mergedFieldStyle: CSSProperties | undefined = isMono
+    ? { ...style, '--mtrl-ref-typeface-plain': MONO_TYPEFACE } as CSSProperties
+    : style
   const builtInTrailingNode = showPasswordToggle
     ? <Icon name={showPassword ? 'eyeOff' : 'eye'} size={18} />
     : showClear
@@ -713,7 +824,7 @@ export const M3TextField = forwardRef<M3TextFieldHandle, M3TextFieldProps>(funct
         hasInteractiveEndOverlay ? 'm3-text-field-has-trailing' : '',
         hasInteractiveEndOverlay ? '' : (className || ''),
       ].filter(Boolean).join(' ')}
-      style={hasInteractiveEndOverlay ? undefined : style}
+      style={hasInteractiveEndOverlay ? (isMono ? { '--mtrl-ref-typeface-plain': MONO_TYPEFACE } as CSSProperties : undefined) : mergedFieldStyle}
       onInput={event => {
         const next = (event as CustomEvent<{ value: string }>).detail?.value ?? ''
         onChange?.(next)
@@ -1958,6 +2069,46 @@ export function M3DropdownMenu({
     if (!host) return
     host.inert = !open
   }, [open])
+
+  const dangerItemsSignature = items.filter(item => item.danger).map(item => item.key).join('\u0000')
+  const itemsRef = useRef(items)
+  useIsomorphicLayoutEffect(() => {
+    itemsRef.current = items
+  }, [items])
+
+  // Declarative <m-menu-item> classes are not forwarded to the internal <li> items.
+  // Setting --mtrl-menu-label / --mtrl-menu-supporting on the <li> lets upstream rules
+  // style label, icon, hover overlay and disabled opacity consistently in danger red.
+  useIsomorphicLayoutEffect(() => {
+    const host = menuRef.current as (HTMLElement & { component?: { element?: HTMLElement } | null }) | null
+    if (!host) return undefined
+    const applyDangerVars = () => {
+      const menuRoot = host.component?.element ?? host.shadowRoot?.querySelector<HTMLElement>('.mtrl-menu')
+      if (!menuRoot) return
+      const dangerKeys = new Set(itemsRef.current.filter(item => item.danger).map(item => String(item.key)))
+      for (const node of Array.from(menuRoot.querySelectorAll<HTMLElement>('li[data-id]'))) {
+        const id = node.getAttribute('data-id') ?? ''
+        if (dangerKeys.has(id)) {
+          node.style.setProperty('--mtrl-menu-label', 'var(--mtrl-sys-color-error)')
+          node.style.setProperty('--mtrl-menu-supporting', 'var(--mtrl-sys-color-error)')
+        } else if (node.style.getPropertyValue('--mtrl-menu-label') !== '') {
+          node.style.removeProperty('--mtrl-menu-label')
+          node.style.removeProperty('--mtrl-menu-supporting')
+        }
+      }
+    }
+    applyDangerVars()
+    const observer = new MutationObserver(applyDangerVars)
+    if (host.shadowRoot) observer.observe(host.shadowRoot, { childList: true, subtree: true })
+    const onOpen = () => {
+      window.requestAnimationFrame(applyDangerVars)
+    }
+    host.addEventListener('open', onOpen)
+    return () => {
+      observer.disconnect()
+      host.removeEventListener('open', onOpen)
+    }
+  }, [dangerItemsSignature])
 
   useIsomorphicLayoutEffect(() => {
     if (!open || typeof document === 'undefined') {
