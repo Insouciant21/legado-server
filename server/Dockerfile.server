@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.7
 
 ARG DOCKER_REGISTRY=""
-ARG PLAYWRIGHT_VERSION=1.64.0
+ARG PLAYWRIGHT_VERSION=1.66.1
 
 FROM ${DOCKER_REGISTRY}node:22-alpine AS web-build
 WORKDIR /src/web
@@ -25,6 +25,11 @@ FROM ${DOCKER_REGISTRY}eclipse-temurin:21-jdk-jammy AS playwright-tools
 ARG PLAYWRIGHT_VERSION
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
 WORKDIR /tmp/playwright-tools
+# Playwright 1.66+ bundles Node binaries linked against libatomic.so.1, which is not
+# present in the slim JDK base image and is required before `install` can run.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libatomic1 \
+    && rm -rf /var/lib/apt/lists/*
 RUN curl -fsSL \
         "https://repo.maven.apache.org/maven2/com/microsoft/playwright/playwright/${PLAYWRIGHT_VERSION}/playwright-${PLAYWRIGHT_VERSION}.jar" \
         -o playwright.jar \
@@ -47,8 +52,8 @@ RUN jar --create --file /tmp/legado-web-static.jar -C /tmp/legado-web static
 FROM ${DOCKER_REGISTRY}eclipse-temurin:21-jdk-jammy AS server-build
 ENV GRADLE_HOME=/opt/gradle
 RUN apt-get update && apt-get install -y --no-install-recommends curl unzip \
-    && curl -fsSL https://services.gradle.org/distributions/gradle-8.14.4-bin.zip -o /tmp/gradle.zip \
-    && unzip /tmp/gradle.zip -d /opt && mv /opt/gradle-8.14.4 /opt/gradle \
+    && curl -fsSL https://services.gradle.org/distributions/gradle-8.14.9-bin.zip -o /tmp/gradle.zip \
+    && unzip /tmp/gradle.zip -d /opt && mv /opt/gradle-8.14.9 /opt/gradle \
     && rm /tmp/gradle.zip && rm -rf /var/lib/apt/lists/*
 ENV PATH="${GRADLE_HOME}/bin:${PATH}"
 WORKDIR /src
@@ -98,7 +103,7 @@ WORKDIR /app
 # app COPY avoids reinstalling hundreds of megabytes of OS packages each build.
 RUN --mount=type=bind,from=playwright-tools,source=/tmp/playwright-tools,target=/tmp/playwright-tools \
     apt-get update \
-    && apt-get install -y --no-install-recommends gosu \
+    && apt-get install -y --no-install-recommends gosu libatomic1 \
     && groupadd --system legado \
     && useradd --system --gid legado legado \
     && java -cp "/tmp/playwright-tools/*" com.microsoft.playwright.CLI install-deps chromium \

@@ -126,21 +126,23 @@ processResources {
 }
 
 dependencies {
-    implementation "com.microsoft.playwright:playwright:1.64.0"
-    implementation "io.ktor:ktor-server-cio:3.4.5"
-    implementation "io.ktor:ktor-server-core:3.4.5"
-    implementation "io.ktor:ktor-server-content-negotiation:3.4.5"
-    implementation "io.ktor:ktor-serialization-kotlinx-json:3.4.5"
-    implementation "io.ktor:ktor-server-sessions:3.4.5"
-    implementation "io.ktor:ktor-server-websockets:3.4.5"
-    implementation "io.ktor:ktor-server-status-pages:3.4.5"
-    implementation "org.xerial:sqlite-jdbc:3.49.1.0"
+    implementation "com.microsoft.playwright:playwright:1.66.1"
+    implementation "io.ktor:ktor-server-cio:3.6.3"
+    implementation "io.ktor:ktor-server-core:3.6.3"
+    implementation "io.ktor:ktor-server-content-negotiation:3.6.3"
+    implementation "io.ktor:ktor-serialization-kotlinx-json:3.6.3"
+    implementation "io.ktor:ktor-server-sessions:3.6.3"
+    implementation "io.ktor:ktor-server-websockets:3.6.3"
+    implementation "io.ktor:ktor-server-status-pages:3.6.3"
+    implementation "org.xerial:sqlite-jdbc:3.55.0.0"
     // 保持 1.18.3：1.20+ 的 HTML 自闭合标签/选择器行为偏离 Android 书源解析（jsoup 1.16.2）。
     implementation "org.jsoup:jsoup:1.18.3"
+    // 保持 2.5.3：2.5.5 在 JXDocument 中新增无界静态 PARSE_TREE_CACHE（ConcurrentHashMap），
+    // 书源变量展开后的动态 XPath 会无限堆积导致常驻内存增长，且无安全/功能修复收益。
     implementation "cn.wanghaomiao:JsoupXpath:2.5.3"
     implementation "com.jayway.jsonpath:json-path:2.10.0"
     implementation "org.mozilla:rhino:1.8.1"
-    implementation "org.slf4j:slf4j-simple:2.0.17"
+    implementation "org.slf4j:slf4j-simple:2.0.20"
     implementation "org.apache.commons:commons-compress:1.28.0"
     // commons-compress 的 xz 依赖在 POM 中为 optional，但 SevenZFile（7z 解压）运行时必需；
     // 不显式声明会在处理 7z 时抛 NoClassDefFoundError: org/tukaani/xz/FilterOptions。
