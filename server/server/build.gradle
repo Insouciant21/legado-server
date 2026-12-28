@@ -140,14 +140,15 @@ dependencies {
     // 保持 2.5.3：2.5.5 在 JXDocument 中新增无界静态 PARSE_TREE_CACHE（ConcurrentHashMap），
     // 书源变量展开后的动态 XPath 会无限堆积导致常驻内存增长，且无安全/功能修复收益。
     implementation "cn.wanghaomiao:JsoupXpath:2.5.3"
-    implementation "com.jayway.jsonpath:json-path:2.10.0"
+    implementation "com.jayway.jsonpath:json-path:3.0.0"
     implementation "org.mozilla:rhino:1.8.1"
     implementation "org.slf4j:slf4j-simple:2.0.20"
     implementation "org.apache.commons:commons-compress:1.28.0"
     // commons-compress 的 xz 依赖在 POM 中为 optional，但 SevenZFile（7z 解压）运行时必需；
     // 不显式声明会在处理 7z 时抛 NoClassDefFoundError: org/tukaani/xz/FilterOptions。
     implementation "org.tukaani:xz:1.11"
-    implementation "com.github.junrar:junrar:7.6.1"
+    // 8.x 起完整支持 RAR5 解压（7.x 仅有占位异常 UnsupportedRarV5Exception），并对齐 Android libarchive 的 RAR5 能力。
+    implementation "com.github.junrar:junrar:8.1.2"
     implementation libs.okhttp
     // 简繁转换：与 Android 使用**同一个库同一套词表**（`ChineseUtils.t2s/s2t`），
     // 否则「服务器转出来的和手机不一样」这种差异无解。

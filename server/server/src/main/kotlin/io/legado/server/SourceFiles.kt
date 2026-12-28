@@ -107,7 +107,7 @@ internal class SourceFileStore(private val root: Path) {
                 readZipEntry(ByteArrayInputStream(bytes), entryPath)
             isRar(bytes) -> runCatching {
                 RarArchive(ByteArrayInputStream(bytes)).use { archive ->
-                    archive.fileHeaders.firstOrNull { !it.isDirectory && it.fileNameString == entryPath }
+                    archive.fileHeaders.firstOrNull { !it.isDirectory && it.fileName.replace('\\', '/') == entryPath.replace('\\', '/') }
                         ?.let { header ->
                             val output = ByteArrayOutputStream()
                             archive.extractFile(header, output)
@@ -178,7 +178,8 @@ internal class SourceFileStore(private val root: Path) {
                 if (header.isDirectory) return@forEach
                 val output = ByteArrayOutputStream()
                 rar.extractFile(header, output)
-                writeEntry(target, header.fileNameString, ByteArrayInputStream(output.toByteArray()), false)
+                // junrar 8 移除了 getFileNameString()；RAR4 条目名分隔符为 `\` 而 RAR5 为 `/`，统一归一化为 `/`。
+                writeEntry(target, header.fileName.replace('\\', '/'), ByteArrayInputStream(output.toByteArray()), false)
             }
         }
     }
