@@ -3,7 +3,7 @@
 ARG DOCKER_REGISTRY=""
 ARG PLAYWRIGHT_VERSION=1.66.1
 
-FROM ${DOCKER_REGISTRY}node:22-alpine AS web-build
+FROM ${DOCKER_REGISTRY}node:24-alpine AS web-build
 WORKDIR /src/web
 COPY web/package*.json ./
 RUN --mount=type=cache,id=legado-npm-cache,target=/root/.npm \
@@ -52,8 +52,8 @@ RUN jar --create --file /tmp/legado-web-static.jar -C /tmp/legado-web static
 FROM ${DOCKER_REGISTRY}eclipse-temurin:21-jdk-jammy AS server-build
 ENV GRADLE_HOME=/opt/gradle
 RUN apt-get update && apt-get install -y --no-install-recommends curl unzip \
-    && curl -fsSL https://services.gradle.org/distributions/gradle-8.14.9-bin.zip -o /tmp/gradle.zip \
-    && unzip /tmp/gradle.zip -d /opt && mv /opt/gradle-8.14.9 /opt/gradle \
+    && curl -fsSL https://services.gradle.org/distributions/gradle-9.9.4-bin.zip -o /tmp/gradle.zip \
+    && unzip /tmp/gradle.zip -d /opt && mv /opt/gradle-9.9.4 /opt/gradle \
     && rm /tmp/gradle.zip && rm -rf /var/lib/apt/lists/*
 ENV PATH="${GRADLE_HOME}/bin:${PATH}"
 WORKDIR /src
@@ -92,7 +92,7 @@ RUN --mount=type=cache,id=legado-gradle-user,target=/root/.gradle \
     && find /src/server/build/libs -maxdepth 1 -name 'server-*.jar' ! -name '*-all.jar' -exec cp -a {} /src/app-dist/lib/ \; \
     && sed -i 's|^CLASSPATH=|CLASSPATH=$APP_HOME/lib/legado-web-static.jar:|' /src/app-dist/bin/legado-server
 
-FROM ${DOCKER_REGISTRY}eclipse-temurin:17-jre-jammy
+FROM ${DOCKER_REGISTRY}eclipse-temurin:21-jre-jammy
 ENV LEGADO_DATA_DIR=/data LEGADO_PORT=8080 LEGADO_SECURE_COOKIES=false
 ENV LEGADO_BROWSER_MAX_OLD_SPACE_MB=512
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright

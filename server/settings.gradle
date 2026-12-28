@@ -13,7 +13,7 @@ dependencyResolutionManagement {
         mavenCentral()
         // JitPack：简繁转换库（`quick-transfer-core`）只发布在 JitPack，
         // 而它正是 Android 侧使用的那一个 —— 用它才能保证转换结果与手机逐字一致。
-        maven { url 'https://jitpack.io' }
+        maven { url = 'https://jitpack.io' }
     }
 }
 
