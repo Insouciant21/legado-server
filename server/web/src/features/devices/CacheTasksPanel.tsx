@@ -23,6 +23,7 @@ type Props = {
   isOfflineSnapshot: boolean
   onOpenShelf?: () => void
   onRequestRefresh: () => void
+  hasLoadError?: boolean
 }
 
 const STATE_ORDER: Record<string, number> = {
@@ -82,6 +83,7 @@ export function CacheTasksPanel({
   isOfflineSnapshot,
   onOpenShelf,
   onRequestRefresh,
+  hasLoadError = false,
 }: Props) {
   const [actionError, setActionError] = useState('')
   const [busyKey, setBusyKey] = useState('')
@@ -184,8 +186,8 @@ export function CacheTasksPanel({
   if (tasks.length === 0) {
     return (
       <M3EmptyState
-        icon={<Icon name="checkCircle" size={22} />}
-        title="当前没有进行中或异常的缓存任务"
+        icon={<Icon name={hasLoadError ? 'alert' : 'checkCircle'} size={22} />}
+        title={hasLoadError ? '缓存任务加载失败' : '当前没有进行中或异常的缓存任务'}
         action={onOpenShelf ? (
           <M3Button size="sm" variant="tonal" icon={<Icon name="library" size={15} />} onClick={onOpenShelf}>
             前往书架

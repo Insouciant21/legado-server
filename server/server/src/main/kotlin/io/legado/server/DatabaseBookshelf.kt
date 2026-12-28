@@ -505,10 +505,16 @@ fun Database.finishBookshelfRefresh(
 }
 
 fun Database.markBookshelfRefreshFailed(sourceId: String, bookUrl: String): Boolean = write { db ->
-    db.prepareStatement("update book_shelf set update_error=1 where source_id=? and book_url=?").use {
+    val changed = db.prepareStatement("update book_shelf set update_error=1 where source_id=? and book_url=? and update_error=0").use {
         it.setString(1, sourceId)
         it.setString(2, bookUrl)
         it.executeUpdate() > 0
+    }
+    if (changed) recordKindleChange(KindleChangeSignal.PLAN_CHANGED)
+    if (changed) true else db.prepareStatement("select 1 from book_shelf where source_id=? and book_url=?").use { stmt ->
+        stmt.setString(1, sourceId)
+        stmt.setString(2, bookUrl)
+        stmt.executeQuery().use { rs -> rs.next() }
     }
 }
 

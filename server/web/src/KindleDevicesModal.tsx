@@ -229,7 +229,7 @@ export function KindleDevicesModal({
         ? topicErrors.conflicts
         : topicErrors.draft || topicErrors.auto
   const displayError = activeTab === 'cache'
-    ? (activeTopicError || (!isCacheOfflineSnapshot ? error : '') || (!hasCsrf && !authError && !isCacheOfflineSnapshot ? '离线模式或未建立会话，暂无法读取设备状态' : ''))
+    ? (error || activeTopicError || realtimeError || (!hasCsrf && !authError ? '离线模式或未建立会话，暂无法读取设备状态' : ''))
     : (error || activeTopicError || realtimeError || (!hasCsrf && !authError ? '离线模式或未建立会话，暂无法读取设备状态' : ''))
   const hasLoadFailure = authError || !hasCsrf || Boolean(realtimeError)
 
@@ -433,6 +433,7 @@ export function KindleDevicesModal({
           isOfflineSnapshot={isCacheOfflineSnapshot}
           onOpenShelf={onOpenShelf}
           onRequestRefresh={() => { void refresh(['cache']) }}
+          hasLoadError={!loaded.cache && !isCacheOfflineSnapshot && (hasLoadFailure || Boolean(topicErrors.cache) || Boolean(error))}
         />
       </div>
 

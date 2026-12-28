@@ -275,6 +275,7 @@ class KindleRealtimeHub(
     private var cachedCache: KindleCacheSnapshot? = null
     private var cacheRev = 0L
     private var cacheProgressNotBeforeMs = 0L
+    private var cacheImmediatePending = false
     private var lastCacheQueryMs = -1L
 
     private val dirtyTopics: EnumSet<KindleRealtimeTopic> = EnumSet.of(
@@ -378,11 +379,10 @@ class KindleRealtimeHub(
             if (immediateDirty.isNotEmpty()) {
                 if (cacheImmediate) {
                     topicSignalSeq.getValue(KindleRealtimeTopic.CACHE).incrementAndGet()
-                }
-                dirtyTopics.addAll(immediateDirty)
-                if (cacheImmediate) {
+                    cacheImmediatePending = true
                     cacheProgressNotBeforeMs = 0L
                 }
+                dirtyTopics.addAll(immediateDirty)
                 if (KindleRealtimeTopic.DEVICES in immediateDirty) {
                     deviceSeenPending = false
                     deviceSeenEligibleAtMs = 0L
@@ -439,6 +439,7 @@ class KindleRealtimeHub(
         synchronized(stateLock) {
             topicSignalSeq.getValue(KindleRealtimeTopic.CACHE).incrementAndGet()
             dirtyTopics.add(KindleRealtimeTopic.CACHE)
+            cacheImmediatePending = true
             cacheProgressNotBeforeMs = 0L
             wakeAggregator = hasSubscriberForAny(setOf(KindleRealtimeTopic.CACHE))
         }
@@ -451,7 +452,9 @@ class KindleRealtimeHub(
         synchronized(stateLock) {
             topicSignalSeq.getValue(KindleRealtimeTopic.CACHE).incrementAndGet()
             dirtyTopics.add(KindleRealtimeTopic.CACHE)
-            cacheProgressNotBeforeMs = if (lastCacheQueryMs < 0L) 0L else lastCacheQueryMs + cacheProgressThrottleMs
+            if (!cacheImmediatePending) {
+                cacheProgressNotBeforeMs = if (lastCacheQueryMs < 0L) 0L else lastCacheQueryMs + cacheProgressThrottleMs
+            }
             wakeAggregator = hasSubscriberForAny(setOf(KindleRealtimeTopic.CACHE))
         }
         if (wakeAggregator) aggregatorWakeups.trySend(Unit)
@@ -642,12 +645,9 @@ class KindleRealtimeHub(
 
     internal fun ensureDirtyTopicsRefreshedFor(topics: Set<KindleRealtimeTopic>) {
         val needed = synchronized(stateLock) {
-            val currentMs = nowMillis()
             topics.any {
                 it != KindleRealtimeTopic.AUTO &&
-                    (it in dirtyTopics || (it == KindleRealtimeTopic.DEVICES && deviceSeenPending)) &&
-                    (it != KindleRealtimeTopic.CACHE ||
-                        currentMs >= maxOf(topicRetryNotBeforeMs[it] ?: 0L, cacheProgressNotBeforeMs))
+                    (it in dirtyTopics || (it == KindleRealtimeTopic.DEVICES && deviceSeenPending))
             }
         }
         if (needed) aggregatorWakeups.trySend(Unit)
@@ -860,7 +860,11 @@ class KindleRealtimeHub(
 
             val seqBefore = topicSignalSeq.getValue(topic).get()
             if (topic == KindleRealtimeTopic.CACHE) {
-                synchronized(stateLock) { lastCacheQueryMs = nowMillis() }
+                synchronized(stateLock) {
+                    lastCacheQueryMs = nowMillis()
+                    cacheImmediatePending = false
+                    cacheProgressNotBeforeMs = 0L
+                }
             }
             var changed = false
             var stillDirty = false
@@ -976,6 +980,7 @@ class KindleRealtimeHub(
                                 topicRetryNotBeforeMs.remove(topic)
                                 if (currentSeq == seqBefore) {
                                     dirtyTopics.remove(topic)
+                                    cacheImmediatePending = false
                                     cacheProgressNotBeforeMs = 0L
                                 } else {
                                     dirtyTopics.add(topic)
