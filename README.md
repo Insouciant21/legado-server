@@ -11,8 +11,8 @@
 | `server/` | Legado Server 服务端，内嵌 `server/web/` WebUI 静态前端构建；自包含 Gradle 单模块工程与 Docker 构建上下文 | Kotlin / Ktor / SQLite、Astro + React |
 | `plugin/legado-server.koplugin/` | 运行在 Kindle KOReader 上的同步插件：配对、下载已上架 EPUB、双向阅读进度 | Lua（KOReader API） |
 | `extensions/chrome/` | 浏览器 Cookie 同步扩展：将浏览器登录站点（含 HttpOnly）的 Cookie 同步给服务端书源 | Chrome Extension Manifest V3 |
-| `legado_kindle/` + `pyproject.toml` | 早期 Android 备份离线检查工具 `legado-backup`（独立于当前服务端同步主流程） | Python 标准库 |
-| `docs/` | 文档（如 `backup-format.md` 备份导入格式约定） | Markdown |
+| `tools/backup-cli/` | Python 离线备份检查工具 `legado-backup`（包名 `legado_kindle`，独立于当前服务端同步主流程） | Python 标准库 |
+| `docs/` | 文档（`backup-format.md` 为早期设备端导入器的格式边界记录；`md3-llms.txt` 为 UI 设计参考） | Markdown |
 | `android-reference/` | 本地可选 clone 的 Android Legado 只读参照仓库（被 `.gitignore` 忽略，不参与构建） | — |
 
 ## 构建和安装 Kindle 插件
@@ -64,6 +64,18 @@ cd server
 2. 在 Kindle 的 KOReader 中打开 Legado server 菜单，完成配对。
 3. 在 WebUI 将书加入书架，等待服务端全本缓存完成并自动上架。
 4. Kindle 同步完成后，从我的书架打开书籍。
+
+## 离线备份检查工具（tools/backup-cli）
+
+`legado-backup` 是纯 Python 标准库实现的 Android 备份离线检查工具，与运行中的服务端和 KOReader 插件相互独立（`docs/backup-format.md` 描述的是已删除的早期设备端导入器边界，并非当前服务端导入规则）：
+
+```bash
+python3 -m pip install --no-deps ./tools/backup-cli
+legado-backup --help
+
+# 或无需安装直接在 tools/backup-cli 目录运行
+cd tools/backup-cli && python3 -m legado_kindle --help
+```
 
 ## 来源与许可
 
