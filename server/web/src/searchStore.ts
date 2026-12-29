@@ -54,12 +54,6 @@ export interface SearchStoreState {
   filters: SearchFilters
 }
 
-export const bookKey = (name: string, author?: string): string => {
-  const cleanN = cleanTitle(name).toLowerCase()
-  const cleanA = (cleanAuthor(author) ?? '').toLowerCase()
-  return `${cleanN}\u0000${cleanA}`
-}
-
 export const groupSearchResults = (results: SearchResult[]): SearchGroup[] => {
   const groupsByKey = new Map<string, SearchGroup>()
   const titleToKnownAuthorKeys = new Map<string, string[]>()

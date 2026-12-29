@@ -159,10 +159,8 @@ function buttonToneStyle(variant: M3ButtonVariant, tone: M3ButtonTone): CSSPrope
   return undefined
 }
 
-function mapButtonSize(size: M3ButtonSize): 'xs' | 's' | 'm' {
-  if (size === 'xs') return 'xs'
-  if (size === 'sm') return 's'
-  return 's'
+function mapButtonSize(size: M3ButtonSize): 'xs' | 's' {
+  return size === 'xs' ? 'xs' : 's'
 }
 
 export function M3Button({

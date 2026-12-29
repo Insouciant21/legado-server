@@ -17,7 +17,7 @@ import type { Chapter } from './api'
  *
  * 目的是让「第二章 绝世神功」「第2章 绝世神功（修）」「2. 绝世神功」归一化后能对上。
  */
-export function normalizeChapterTitle(title: string): string {
+function normalizeChapterTitle(title: string): string {
   return title
     .replace(/^第[0-9一二三四五六七八九十百千万]+[章回节集卷]\s*/gu, '')
     .replace(/^chapter\s*[0-9]+/iu, '')
@@ -26,7 +26,7 @@ export function normalizeChapterTitle(title: string): string {
 }
 
 /** 重映射结果。 */
-export type SourceRemapResult = {
+type SourceRemapResult = {
   /** 新目录里的落点下标（空目录恒为 0）。 */
   index: number
   /** 落点章节标题（空目录为 `''`）。 */
@@ -82,10 +82,7 @@ function resolveChapter(
 }
 
 /**
- * 章节名匹配 —— **与抽取前签名/语义完全一致的兼容入口**。
- *
- * 既有调用方继续用它；新增代码请用
- * {@link remapChapterAfterSourceSwitch} 以同时拿到「是否按标题匹配上」。
+ * 章节名匹配：返回新目录中的落点下标与章节标题（空目录返回 `index: 0, title: ''`）。
  */
 export function matchBestChapter(
   chapters: Chapter[],
@@ -94,18 +91,4 @@ export function matchBestChapter(
 ): { index: number; title: string } {
   const { index, title } = resolveChapter(chapters, currentTitle, currentIndex)
   return { index, title }
-}
-
-/**
- * 换源后的落点：把当前章节映射到新目录。
- *
- * `chapters.length === 0`（新源目录为空）时返回 `{ index: 0, title: '', matched: false }`，
- * **不抛异常**——调用方可以照常把 `index: 0` 写进状态，列表渲染出空态即可。
- */
-export function remapChapterAfterSourceSwitch(
-  chapters: Chapter[],
-  currentTitle?: string,
-  currentIndex?: number,
-): SourceRemapResult {
-  return resolveChapter(chapters, currentTitle, currentIndex)
 }

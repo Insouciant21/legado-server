@@ -12,7 +12,6 @@ import { M3Button, M3Tag, type M3TagTone } from './ui/m3'
 type AutomationCenterProps = {
   items: BookshelfItem[]
   refreshStatus: BookshelfRefreshStatus | null
-  caching: boolean
   onOpenBook: (item: BookshelfItem) => void
   onOpenTasks: (section?: DeviceTaskTab) => void
 }
@@ -37,7 +36,6 @@ function autoStatusLabel(status: KindleAutoPublishStatus | null): { text: string
 export function AutomationCenter({
   items,
   refreshStatus,
-  caching: _caching,
   onOpenBook,
   onOpenTasks,
 }: AutomationCenterProps) {

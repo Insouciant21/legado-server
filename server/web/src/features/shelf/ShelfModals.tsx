@@ -24,7 +24,6 @@ import {
   type LocalDeliveryMode,
   normalizeLocalExt,
 } from '../../localBook'
-import { ReaderTheme } from '../../readerSettings'
 import { cleanAuthor, cleanTitle } from '../../searchFilters'
 import { ClearCacheScope } from '../../shelfClearCache'
 import { sanitizeImageUrl } from '../../sourceImport'
@@ -927,7 +926,6 @@ export function ClearCacheScopeModal({
   onClose,
 }: {
   item: BookshelfItem
-  theme: ReaderTheme
   busy: boolean
   busyScope?: ClearCacheScope | null
   onPick: (scope: ClearCacheScope) => void

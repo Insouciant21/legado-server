@@ -781,7 +781,6 @@ export default function App() {
                 {page === 'settings' ? (
                   <SettingsPage
                     key={`settings-${dataRefreshVersion}`}
-                    theme={settings.theme}
                     tab={settingsTab}
                     onTabChange={changeSettingsTab}
                     deviceTab={deviceTaskTab}
@@ -821,7 +820,6 @@ export default function App() {
                 ) : page === 'shelf' ? (
                   <ShelfPage
                     key={`shelf-${dataRefreshVersion}`}
-                    theme={settings.theme}
                     sources={sources}
                     onOpenBook={item => void openShelfItem(item)}
                     onOpenTasks={section => navigateSettings('devices', undefined, section)}
@@ -840,7 +838,6 @@ export default function App() {
           </AppHeader>
           {configImportOpen && (
             <ConfigImportModal
-              theme={settings.theme}
               onClose={() => setConfigImportOpen(false)}
               onImported={() => {
                 setDataRefreshVersion(version => version + 1)

@@ -25,7 +25,6 @@ import {
   M3Button,
   M3Card,
   M3Collapse,
-  M3Dialog,
   M3EmptyState,
   M3Progress,
   M3Spinner,
@@ -35,9 +34,6 @@ import {
 } from './ui/m3'
 
 type Props = {
-  theme: string
-  onClose?: () => void
-  mode?: 'modal' | 'page'
   tab?: DeviceTaskTab
   onTabChange?: (tab: DeviceTaskTab) => void
   onOpenShelf?: () => void
@@ -124,8 +120,6 @@ function publishRequestId(): string {
 }
 
 export function KindleDevicesModal({
-  onClose,
-  mode = 'modal',
   tab,
   onTabChange,
   onOpenShelf,
@@ -380,24 +374,22 @@ export function KindleDevicesModal({
 
   const content = (
     <div className="m3-stack m3-gap-4">
-      {mode === 'page' && (
-        <div className="m3-between m3-wrap m3-gap-2-5">
-          <h1 className="m3-title-lg m3-desktop-title">设备与任务</h1>
-          <div className="m3-row" style={{ gap: 8, marginLeft: 'auto' }}>
-            <M3Tag tone="primary">在线配对 {activeDevices.length} 台</M3Tag>
-            <M3Button
-              size="sm"
-              variant="outlined"
-              tone="neutral"
-              loading={activeLoading}
-              icon={<Icon name="refresh" size={15} />}
-              onClick={refreshActiveTab}
-            >
-              刷新
-            </M3Button>
-          </div>
+      <div className="m3-between m3-wrap m3-gap-2-5">
+        <h1 className="m3-title-lg m3-desktop-title">设备与任务</h1>
+        <div className="m3-row" style={{ gap: 8, marginLeft: 'auto' }}>
+          <M3Tag tone="primary">在线配对 {activeDevices.length} 台</M3Tag>
+          <M3Button
+            size="sm"
+            variant="outlined"
+            tone="neutral"
+            loading={activeLoading}
+            icon={<Icon name="refresh" size={15} />}
+            onClick={refreshActiveTab}
+          >
+            刷新
+          </M3Button>
         </div>
-      )}
+      </div>
 
       {/* Clean MD3 Tabs — badge ONLY when actionable count > 0, never a dot on every tab */}
       <M3Tabs
@@ -449,18 +441,6 @@ export function KindleDevicesModal({
             >
               {busy === 'pair' ? '生成中…' : '生成配对码'}
             </M3Button>
-            {mode === 'modal' && (
-              <M3Button
-                size="sm"
-                variant="outlined"
-                tone="neutral"
-                loading={activeLoading}
-                icon={<Icon name="refresh" size={15} />}
-                onClick={refreshActiveTab}
-              >
-                刷新
-              </M3Button>
-            )}
           </div>
 
           {pairing && (
@@ -784,11 +764,5 @@ export function KindleDevicesModal({
     </div>
   )
 
-  if (mode === 'page') return content
-
-  return (
-    <M3Dialog open onClose={onClose ?? (() => undefined)} size="xl" headline="Kindle 同步中心">
-      {content}
-    </M3Dialog>
-  )
+  return content
 }

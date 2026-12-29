@@ -20,7 +20,6 @@ import { parseBookVariables } from '../../lib/bookVariables'
 import { isLocalBook } from '../../localBook'
 import { LocalBookUploadModal } from './LocalBookUploadModal'
 import { clearOfflineBook, getShelfSnapshot, saveShelfSnapshot } from '../../offlineCache'
-import { ReaderTheme } from '../../readerSettings'
 import { cleanAuthor, cleanTitle } from '../../searchFilters'
 import { ClearCacheScope, stepsForScope } from '../../shelfClearCache'
 import { ShelfKindTag } from '../../ShelfKindTag'
@@ -121,13 +120,12 @@ function formatRelativeTime(timestampMs?: number): string {
   return new Date(timestampMs).toLocaleDateString()
 }
 
-export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange, onRefreshRunningChange, sources, theme }: {
+export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange, onRefreshRunningChange, sources }: {
   onOpenBook: (item: BookshelfItem) => void
   onOpenTasks: (section?: DeviceTaskTab) => void
   onShelfItemsChange: (items: BookshelfItem[]) => void
   onRefreshRunningChange: (running: boolean) => void
   sources: SourceSummary[]
-  theme: ReaderTheme
 }) {
   const { t } = useTranslation()
   const [items, setItems] = useState<BookshelfItem[]>([])
@@ -898,7 +896,6 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
       <AutomationCenter
         items={items}
         refreshStatus={refreshStatus}
-        caching={caching}
         onOpenBook={item => openManageFromShelf(item)}
         onOpenTasks={onOpenTasks}
       />
@@ -1516,7 +1513,6 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
       {clearingCacheItem && (
         <ClearCacheScopeModal
           item={clearingCacheItem}
-          theme={theme}
           busy={clearingCache}
           busyScope={clearingScope}
           onClose={() => dispatchShelfModal({ type: 'closeClearCacheScope' })}
