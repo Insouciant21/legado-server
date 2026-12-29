@@ -1,7 +1,7 @@
 # AGENTS.md — 自动化代理项目注意事项
 
-给在本仓库工作的编码代理的实操备忘。项目结构见 README.md，导入边界见
-docs/backup-format.md。
+给在本仓库工作的编码代理的实操备忘。项目结构见 README.md。当前服务端 Android 备份导入边界见
+docs/backup-format.md，具体行为以 server/src/main/kotlin/io/legado/server/BackupImporter.kt 为准。
 
 ## Android 行为参照
 
