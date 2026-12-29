@@ -9,8 +9,6 @@ import org.jsoup.parser.Parser
 import org.jsoup.select.NodeTraversor
 import org.jsoup.select.NodeVisitor
 import java.io.ByteArrayInputStream
-import java.io.ByteArrayOutputStream
-import java.io.File
 import java.net.URLDecoder
 import java.nio.ByteBuffer
 import java.nio.charset.Charset
@@ -20,7 +18,6 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.IdentityHashMap
 import java.util.LinkedHashMap
-import java.util.UUID
 import java.util.concurrent.Semaphore
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile

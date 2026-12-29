@@ -1,16 +1,7 @@
 package io.legado.server
 
-import java.net.URI
-
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import org.sqlite.SQLiteConfig
 import java.io.Closeable
 import java.nio.file.Files
@@ -624,7 +615,6 @@ class Database(private val path: String) : Closeable, AutoCloseable {
     }
 
     fun deleteSession(session: UserSession) = write { db -> db.prepareStatement("delete from session where id = ?").use { it.setString(1, session.id); it.executeUpdate() } }
-
 
     fun getSetting(key: String): String? = connect { db ->
         db.prepareStatement("select value from app_setting where key=?").use {

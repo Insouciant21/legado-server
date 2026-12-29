@@ -4,28 +4,10 @@ import java.net.URI
 
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
-import org.sqlite.SQLiteConfig
-import java.io.Closeable
-import java.nio.file.Files
-import java.nio.file.Path
-import java.security.MessageDigest
-import java.security.SecureRandom
 import java.sql.Connection
-import java.sql.ResultSet
-import java.util.Base64
-import java.util.concurrent.ConcurrentLinkedQueue
-import java.util.concurrent.locks.ReentrantLock
-import javax.crypto.SecretKeyFactory
-import javax.crypto.spec.PBEKeySpec
-import kotlin.concurrent.withLock
-
 
 class LocalFileVersionMismatchException(message: String) : IllegalStateException(message)
 
@@ -1028,7 +1010,6 @@ fun Database.batchBookshelfOperation(
 }
 fun Database.coverContentType(key: String): String? = connect { db -> db.prepareStatement("select content_type from cover_cache where cache_key=?").use { it.setString(1, key); it.executeQuery().use { rs -> if (rs.next()) rs.getString(1) else null } } }
 
-
 fun Database.getBookVariable(sourceId: String, bookUrl: String): String? = connect { db ->
     db.prepareStatement("select variable from book_shelf where source_id=? and book_url=?").use {
         it.setString(1, sourceId); it.setString(2, bookUrl)
@@ -1080,7 +1061,6 @@ internal fun Database.parseBookVariables(raw: String?): Map<String, String> {
         }.toMap()
     }.getOrDefault(emptyMap())
 }
-
 
 internal fun Database.getBookshelf(db: Connection, sourceId: String, bookUrl: String): BookshelfItem? = db.prepareStatement("""select s.source_id,s.book_url,s.name,s.author,s.toc_url,s.cover_key,p.chapter_index,p.scroll_position,s.last_read_at,coalesce(c.cached_chapters,0),coalesce(c.total_chapters,0),coalesce(c.state,'idle'),c.last_error,s.completed,s.alternate_sources,s.group_name,s.cover_url,s.book_kind,s.variable,p.position_ms,coalesce(s.catalog_chapters,0),coalesce(p.position_started,0),s.latest_chapter_title,s.latest_chapter_time,s.last_check_time,s.last_check_count,coalesce(s.can_update,1),coalesce(s.update_error,0),s.local_file_sha256,s.local_file_ext,s.local_file_size,s.local_delivery_mode,s.local_page_count,s.local_parsed_version from book_shelf s left join reading_progress p on p.source_id=s.source_id and p.book_url=s.book_url left join book_cache_status c on c.source_id=s.source_id and c.book_url=s.book_url where s.source_id=? and s.book_url=?""").use { it.setString(1, sourceId); it.setString(2, bookUrl); it.executeQuery().use { rs -> if (rs.next()) rs.toShelf() else null } }
 

@@ -1,32 +1,5 @@
 package io.legado.server
 
-import java.net.URI
-
-import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
-import org.sqlite.SQLiteConfig
-import java.io.Closeable
-import java.nio.file.Files
-import java.nio.file.Path
-import java.security.MessageDigest
-import java.security.SecureRandom
-import java.sql.Connection
-import java.sql.ResultSet
-import java.util.Base64
-import java.util.concurrent.ConcurrentLinkedQueue
-import java.util.concurrent.locks.ReentrantLock
-import javax.crypto.SecretKeyFactory
-import javax.crypto.spec.PBEKeySpec
-import kotlin.concurrent.withLock
-
-
 fun Database.importLibrary(entries: List<BackupShelfEntry>): LibraryImportResult {
     if (entries.isEmpty()) return LibraryImportResult(0, 0, 0)
     val now = System.currentTimeMillis()
