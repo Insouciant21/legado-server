@@ -12,7 +12,7 @@ docs/backup-format.md。
 ## gettext 的 `_` 绝不能被循环遮蔽
 
 KOReader 插件模块普遍以 `local _ = require("gettext")` 引入翻译函数
-（main.lua、legado/webdav.lua、legado/book_detail.lua 等）。在这些模块里
+（plugin/legado-server.koplugin/main.lua、plugin/legado-server.koplugin/legado_server/bookshelf.lua、plugin/legado-server.koplugin/legado_server/reader.lua 等）。在这些模块里
 **永远不要把 `_` 用作循环变量名**：
 
 ```lua
@@ -31,7 +31,7 @@ for item_index, item in ipairs(items) do
 end
 ```
 
-如果 `showWebDAVDirectory` 里的循环使用 `for _, item`，循环体内的
+如果某个弹出列表函数里的循环使用 `for _, item`，循环体内的
 `_("Folder")` 会抛出 `attempt to call local '_' (a number value)`，WebDAV
 目录列表无法打开。
 

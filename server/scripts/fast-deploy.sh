@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-SERVER_DIR="$ROOT_DIR/server"
+SERVER_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT_DIR="$(cd "$SERVER_DIR/.." && pwd)"
 CONTAINER="${LEGADO_CONTAINER:-legado-server}"
 PORT="${LEGADO_PORT:-28095}"
 
@@ -39,7 +39,7 @@ fi
 if [[ "$FORCE" -eq 0 && "$MODE" != "web" ]]; then
   CONTAINER_CREATED_ISO="$(docker inspect --format '{{.Created}}' "$CONTAINER")"
   CONTAINER_CREATED_EPOCH="$(date -d "$CONTAINER_CREATED_ISO" +%s 2>/dev/null || echo 0)"
-  for dep_file in "$SERVER_DIR/server/build.gradle" "$SERVER_DIR/gradle/libs.versions.toml"; do
+  for dep_file in "$SERVER_DIR/build.gradle" "$SERVER_DIR/gradle/libs.versions.toml"; do
     if [[ -f "$dep_file" ]]; then
       FILE_EPOCH="$(stat -c %Y "$dep_file")"
       if [[ "$FILE_EPOCH" -gt "$CONTAINER_CREATED_EPOCH" ]]; then
@@ -56,13 +56,31 @@ fi
 if [[ "$MODE" == "backend" || "$MODE" == "all" ]]; then
   T0="$(date +%s)"
   echo "[1/3] Building server jar incrementally with host Gradle daemon..."
-  (cd "$SERVER_DIR" && ./gradlew :server:jar -Plegado.skipWebBuild=true --console=plain)
-  JAR_PATH="$(find "$SERVER_DIR/server/build/libs" -maxdepth 1 -name 'server-*.jar' ! -name '*-all.jar' | head -n 1)"
+  (cd "$SERVER_DIR" && ./gradlew jar -Plegado.skipWebBuild=true --console=plain)
+  shopt -s nullglob
+  JAR_CANDIDATES=("$SERVER_DIR"/build/libs/server-*.jar)
+  shopt -u nullglob
+  JAR_PATH=""
+  for candidate in "${JAR_CANDIDATES[@]}"; do
+    case "$(basename "$candidate")" in
+      *-all.jar) continue ;;
+    esac
+    if [[ -n "$JAR_PATH" ]]; then
+      echo "Multiple server-*.jar artifacts found in $SERVER_DIR/build/libs; clean first." >&2
+      exit 1
+    fi
+    JAR_PATH="$candidate"
+  done
   if [[ -z "$JAR_PATH" || ! -f "$JAR_PATH" ]]; then
-    echo "Built server jar not found in $SERVER_DIR/server/build/libs" >&2
+    echo "Built server jar not found in $SERVER_DIR/build/libs" >&2
     exit 1
   fi
   JAR_NAME="$(basename "$JAR_PATH")"
+  # Container startScripts CLASSPATH must reference the exact JAR name being hot-deployed.
+  if ! docker exec "$CONTAINER" sh -c "grep -F -q 'lib/$JAR_NAME' /app/bin/legado-server"; then
+    echo "Container start script /app/bin/legado-server does not reference $JAR_NAME; rebuild the image." >&2
+    exit 1
+  fi
   echo "[2/3] Copying $JAR_NAME ($(du -h "$JAR_PATH" | awk '{print $1}')) into $CONTAINER:/app/lib/$JAR_NAME ($(($(date +%s) - T0))s)..."
   docker cp "$JAR_PATH" "$CONTAINER:/app/lib/$JAR_NAME"
 fi
