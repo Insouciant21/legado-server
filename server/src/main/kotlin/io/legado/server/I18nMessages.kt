@@ -8,8 +8,6 @@ import io.ktor.server.response.*
 object ServerMessages {
     const val DEFAULT_LOCALE = "zh-CN"
 
-    val SUPPORTED_LOCALES = setOf("zh-CN", "zh-TW", "en-US", "ja-JP")
-
     private val bundles: Map<String, Map<String, String>> = mapOf(
         "zh-CN" to mapOf(
             "unauthenticated" to "请先登录",

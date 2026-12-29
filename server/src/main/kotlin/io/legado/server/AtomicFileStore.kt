@@ -22,7 +22,7 @@ data class PurgeResult(val files: Int, val bytes: Long)
  * ## 为什么相对路径要过 [resolve] 这一关
  * AGENTS.md 铁律：`Path.resolve()` 对非法字符（书名里的换行、`/`、`:`）**会抛异常**，
  * 不是返回一个不存在的路径。而本存储的路径现在**由书名/章节名拼出来**（这是用户明确要的
- * 「方便本地查看」），所以拼装一侧必须走 [cacheSafeName] 清洗，存储一侧必须再校验一次
+ * 「方便本地查看」），所以拼装一侧必须走 [safeNameOrNull] 清洗，存储一侧必须再校验一次
  * （拒绝 `..`、绝对路径、盘符、空字节、反斜杠，并要求 `normalize()` 后仍在根目录内）。
  *
  * ## 读取**不依赖中文**（[findByNameFree]）
@@ -426,18 +426,14 @@ private val CACHE_WINDOWS_RESERVED: Set<String> =
     setOf("CON", "PRN", "AUX", "NUL") + (1..9).flatMap { listOf("COM$it", "LPT$it") }
 
 /**
- * 把用户数据（书名/章节名）洗成**可以当目录名用**的字符串。
+ * 把用户数据（书名/章节名）洗成**可以当目录名用**的字符串；[raw] 为 null 或清洗结果为空时返回 null。
  *
  * 规则（顺序就是语义，评测看的就是这几条）：
  * 1. 控制字符与 `\ / : * ? " < > |` → `_`；
- * 2. 空白折叠成单空格；
- * 3. 去掉结尾的 `.` 与空格（Windows 不允许）；
- * 4. 按 [maxLength] 截断，**截断后仍要去尾点/空格**；
- * 5. 空结果回退 [CACHE_UNNAMED]；命中 Windows 保留设备名则追加 `_`。
+ * 2. 空白折叠成单空格并去掉首尾空白，再去掉结尾的 `.` 与空格（Windows 不允许）；
+ * 3. 按 [maxLength] 截断，**截断后仍要去尾点/空格**；
+ * 4. 清洗结果为空返回 null（需要默认名的调用方自行回退 [CACHE_UNNAMED]）；命中 Windows 保留设备名则追加 `_`。
  */
-fun cacheSafeName(raw: String?, maxLength: Int): String = safeNameOrNull(raw, maxLength) ?: CACHE_UNNAMED
-
-/** 同 [cacheSafeName]，但**清洗后为空返回 null**（章节目录要用它区分「没标题」与「标题就叫未命名」）。 */
 private fun safeNameOrNull(raw: String?, maxLength: Int): String? {
     if (raw == null) return null
     val replaced = buildString(raw.length) {

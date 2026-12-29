@@ -613,7 +613,6 @@ private fun Database.computeTocCacheStats(
 }
 
 internal data class CachedTocSnapshot(
-    val tocKey: String,
     val chapters: List<Chapter>,
     val revision: Long,
 )
@@ -663,7 +662,7 @@ internal fun Database.exactCachedTocSnapshot(
             ?.let { applyIgnoredBookCacheChapters(db, sourceId, bookUrl, it) }
             ?.takeIf { it.isNotEmpty() }
         if (chapters != null) {
-            return CachedTocSnapshot(candidate, chapters, row.second)
+            return CachedTocSnapshot(chapters, row.second)
         }
     }
     return null
@@ -754,16 +753,6 @@ fun Database.clearBookCacheContent(sourceId: String, bookUrl: String): Int = wri
     deleted
 }
 
-fun Database.updateBookCacheProgress(sourceId: String, bookUrl: String, cachedCount: Int) = write { db ->
-    db.prepareStatement("update book_cache_status set cached_chapters = ?, updated_at = ? where source_id = ? and book_url = ?").use { statement ->
-        statement.setInt(1, cachedCount)
-        statement.setLong(2, System.currentTimeMillis())
-        statement.setString(3, sourceId)
-        statement.setString(4, bookUrl)
-        statement.executeUpdate()
-    }
-    recordKindleChange(KindleChangeSignal.CACHE_PROGRESS)
-}
 fun Database.cacheBookContent(
     sourceId: String,
     bookUrl: String,

@@ -130,7 +130,6 @@ class BrowserRuntime(
     private var browser: Browser? = null
     private val refetchClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15)).build()
     @Volatile private var stopped = false
-    @Volatile private var activeSession: BrowserSession? = null
 
     private companion object {
         /** Android BackstageWebView 默认 60 秒。 */
@@ -615,7 +614,6 @@ class BrowserRuntime(
                     finish(session, completed = false)
                     continue
                 }
-                activeSession = session
                 session.state = "loading"
                 try {
                     openSession(session)
@@ -628,7 +626,6 @@ class BrowserRuntime(
                 } finally {
                     val completed = !session.cancelRequested && session.error == null
                     finish(session, completed = completed)
-                    activeSession = null
                 }
                 drainOperations()
                 pruneCompletedResults()

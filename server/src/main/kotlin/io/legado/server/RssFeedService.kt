@@ -28,7 +28,6 @@ class RssFeedService(
     private val database: Database,
     private val runner: RuleRunner,
     val imageCache: RssImageCache,
-    private val log: (String) -> Unit = {},
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }

@@ -28,8 +28,6 @@ internal object QueryTtf {
     fun sha256(bytes: ByteArray): String =
         MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
-    fun sha256(text: String): String = sha256(text.toByteArray(Charsets.UTF_8))
-
     /** 命中缓存则直接复用；未命中按 [key] 缓存解析结果。 */
     fun parse(key: String?, bytes: ByteArray): QueryTTF {
         if (key != null) {

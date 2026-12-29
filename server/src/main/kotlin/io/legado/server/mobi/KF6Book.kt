@@ -26,11 +26,6 @@ class KF6Book(
         processSectionsMap()
     }
 
-    fun getResourceByHref(href: String): ByteArray? {
-        val recindex = href.substringAfter("recindex:").toIntOrNull() ?: return null
-        return getResource(recindex - 1).array()
-    }
-
     fun getSectionText(section: KF6Section): String {
         val byteArray = readTextRange(section.start, section.length)
         return String(byteArray, charset)

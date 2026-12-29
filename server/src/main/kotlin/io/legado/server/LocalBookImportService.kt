@@ -90,7 +90,6 @@ class LocalBookImportService(
         val tempFile: Path,
         val sizeBytes: Long,
         val sha256: String,
-        val headerBytes: ByteArray,
         private val onCleanup: (() -> Unit)? = null,
     ) {
         fun cleanup() {
@@ -504,7 +503,6 @@ class LocalBookImportService(
                     tempFile = tempFile,
                     sizeBytes = totalBytes,
                     sha256 = sha256,
-                    headerBytes = actualHeader,
                     onCleanup = { activeStagedFiles.remove(normalizedTemp) },
                 ),
             )
