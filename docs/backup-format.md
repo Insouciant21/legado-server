@@ -28,21 +28,33 @@ rssStar.json
 
 ## 字段归并、过滤与关联规则
 
-- **书源与分组**：书源按 `bookSourceUrl` 计算身份，保留原 `bookSourceGroup`（备份导入是唯一采用
-  书源自带分组的入口）；解析失败的书源单条跳过并在结果中记录错误，不阻断其余书源导入。
-- **书架范围**：只跳过手机本地书（`ShelfKind.LOCAL`，如 `content://`/`file://`/`webDav::` 指向手机本机
-  文件的条目）。在线文字书、漫画和有声书全部保留，类型由 `ShelfKind` / 书源 `bookSourceType` 回填确定。
-- **书架分组与书签**：只保留本次导入的非本地书架实际引用到的 `bookGroup.json` 分组；书签（`bookmark.json`）
-  按 `bookName` 与非空 `bookAuthor` 组合匹配非本地书架条目，匹配不上的跳过并计入 `bookmarksSkipped`。
-- **阅读进度**：直接取书架条目内的 `durChapterIndex`、`durChapterTime`、`durChapterPos` 等字段
-  （其中 `durChapterPos` 只用于有声书），**不读取** `readRecord.json` / `readRecordDetail.json` /
-  `readRecordSession.json`。
+- **书源与分组**：书源身份取 `bookSourceUrl`（也接受 `sourceUrl`、`url` 别名，见 `SourceCodec.parse`），
+  既不允许缺字段也不允许空白。普通 JSON/网络/订阅导入（`importSources(..., applyGroups = false)`）
+  只填补已有书源为空的 `source_group`，不覆盖用户已设分组；备份导入（`applyGroups = true`）则以备份为准
+  覆盖 `source_group`（含备份中的空分组）。解析失败的书源（含缺 `bookSourceUrl`）单条跳过不阻断整批：
+  预览在 `BackupImportPreview.errors` 中返回逐条错误文本，正式导入 `BackupImportSummary` 只返回成功/更新计数
+  而不携带错误明细。
+- **书架解析与本地书过滤**：`parseShelf` 先跳过 `origin` 空白、`bookUrl` 空白或
+  `SourceCodec.normalizeSourceId(origin)` 为空白的条目。随后按 `ShelfKind.isLocalBook` 过滤本地书
+  （满足任一即判为 `ShelfKind.LOCAL`：`bookUrl` 以 `content://` 或 `file://` 开头（忽略大小写）、`origin`
+  以 `webDav::` 或 `loc_book` 开头（含本服务自身导入本地书使用的 `loc_book` 虚拟来源）、或 `type` 去空白后
+  等于 `"264"`）。其余在线文字书、漫画和有声书全部保留，类型由 `ShelfKind` / 书源 `bookSourceType` 回填确定。
+- **书架分组与书签**：只保留本次导入的非本地书架实际引用到的 `bookGroup.json` 分组。书签（`bookmark.json`，
+  自身要求 `bookName` 非空白）按 `name` 和 `author`（两侧的 `null` 都归一化为空字符串 `""`）匹配非本地书架
+  条目——因此书签和书架记录都没有作者时也会匹配成功；匹配不上的书签跳过并计入 `bookmarksSkipped`。
+- **阅读进度**：落库来源仅为书架条目的 `durChapterIndex`（`chapterIndex`）和 `durChapterPos`
+  （`chapterPos`），不读 `durChapterTime` 决定是否生成进度（`durChapterTime` 仅作 `updated_at` 时间戳，
+  为空时用当前时间），也**不读取** `readRecord.json` / `readRecordDetail.json` / `readRecordSession.json`。
+  仅当 `chapterIndex > 0 || chapterPos > 0` 时写入 `reading_progress`：例如文字书 `durChapterIndex = 0`、
+  `durChapterPos = 31` 时仍会写入一条 `chapter_index = 0`、`position_started = 1` 的进度记录
+  （`position_started` 由 `chapterPos > 0` 决定）。`position_ms` 仅对 `audio` 类型写入 `chapterPos`
+  （毫秒），文字/漫画写 `NULL`。
 
 ## 预览与导入的关系
 
 `BackupImporter.preview()` 与 `BackupImporter.import()` 共用同一个 `parseBackup()` 解析和本地书过滤逻辑，
 预览不写数据库、不补抓封面。预览中的数量表示解析后可交给导入器的记录数，不代表最终新增或更新的行数；
-实际入库结果以数据库 `import*` 系列方法（去重、更新已有条目）返回的 `BackupImportSummary` 为准。
+实际入库结果以数据库 `import*` 系列方法（去重、更新已有条目）统计后汇总成的 `BackupImportSummary` 为准。
 
 ---
 
