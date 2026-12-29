@@ -396,7 +396,7 @@ class LocalBookImportService(
     }
 
     /**
-     * 将输入流边校验边写入临时文件，返回 SHA-256、真实大小与头部魔数字节。
+     * 将输入流边校验边写入临时文件，成功返回暂存文件对象（含 SHA-256 与真实大小），失败返回失败明细。
      * `onTempFileCreated` 在创建临时文件后立即回调，确保协程在任意边界取消时都能回收临时文件。
      */
     fun stageStream(
