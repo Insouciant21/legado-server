@@ -278,20 +278,6 @@ function Store:state()
     end)
 end
 
-function Store:books()
-    local state, err = self:state()
-    if not state then return nil, err end
-    local books = {}
-    for book_id, book in pairs(state.books) do
-        if book.book_id == book_id then books[#books + 1] = book end
-    end
-    table.sort(books, function(left, right)
-        if left.title == right.title then return left.book_id < right.book_id end
-        return tostring(left.title) < tostring(right.title)
-    end)
-    return books
-end
-
 local function summarize_book(book_id, book, store, remote_positions)
     if type(book) ~= "table" or book.book_id ~= book_id
             or type(book.title) ~= "string" or type(book.chapters) ~= "table" then
@@ -1510,33 +1496,17 @@ function Store:progress_snapshot()
     end)
 end
 
-function Store:progress_summary()
-    return checked(function()
-        local progress = self:_read_progress()
-        local receipt_count = progress.receipt_summary.successful_count
-        for receipt_id, receipt in pairs(progress.receipts) do
-            if type(receipt_id) == "string" and type(receipt) == "table" then receipt_count = receipt_count + 1 end
-        end
-        return {
-            pending = #progress.pending,
-            verified_receipts = receipt_count,
-        }
-    end)
-end
-
 function Store:sync_status()
     return checked(function()
         local meta, meta_err = self:_sync_meta(true)
         need(meta, meta_err)
-        local progress, progress_err = self:progress_summary()
-        need(progress, progress_err)
+        local progress = self:_read_progress()
         return {
             last_sync_at = meta.last_sync_at,
             last_sync_attempt_at = meta.last_sync_attempt_at,
             last_sync_error = meta.last_sync_error,
-            pending_progress = progress.pending,
+            pending_progress = #progress.pending,
             conflict_count = meta.conflict_count or 0,
-            conflicts = copy(meta.conflicts or self:array()),
         }
     end)
 end

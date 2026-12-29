@@ -55,9 +55,7 @@ local function clear_automatic_failure(kind)
     task.retry_at_epoch = nil
     task.consecutive_failures = 0
     task.last_error = nil
-    task.last_error_at = nil
     task.last_skip_reason = nil
-    task.last_success_at = os.time()
 end
 
 local function cancel_automatic(task)
@@ -90,7 +88,6 @@ local function finish_automatic(kind, result)
             server_url = result.server_url,
             rediscovery_tried = result.rediscovery_tried,
         } or { message = tostring(result or "") }
-        task.last_error_at = os.time()
         logger.warn("Legado server background", kind, "failed (#" .. tostring(task.consecutive_failures) .. "):",
             tostring(task.last_error.code or "unknown"),
             tostring(task.last_error.message or ""),
@@ -489,22 +486,6 @@ end
 function Plugin:serverMenuSubtitle()
     local summary = self:mainMenuSummary()
     return summary.unavailable and _("Unavailable") or summary.server
-end
-
-function Plugin:client()
-    if not self.store or self.storage_error then return nil, self.storage_error or _("Local storage is unavailable.") end
-    local settings, err = self.store:settings()
-    if not settings then return nil, err end
-    if not settings.server_url or not settings.device_token then return nil, _("Pair this Kindle with the server first.") end
-    return Client.new{
-        server_url = settings.server_url,
-        server_id = settings.server_id,
-        server_name = settings.server_name,
-        discovery_port = settings.discovery_port,
-        device_id = settings.device_id,
-        device_token = settings.device_token,
-        store = self.store,
-    }
 end
 
 function Plugin:withServerClient(operation)
@@ -1392,7 +1373,7 @@ function Plugin:forgetServer(parent_menu)
             for kind, task in pairs(automatic_tasks) do
                 cancel_automatic(task)
                 task.retry_at, task.retry_delay, task.retry_at_epoch = nil, nil, nil
-                task.consecutive_failures, task.last_error, task.last_error_at = 0, nil, nil
+                task.consecutive_failures, task.last_error = 0, nil
                 task.last_skip_reason = nil
             end
             if self.reader then self.reader.device_id = nil end

@@ -1067,15 +1067,15 @@ msgstr "点按续读 · 长按目录"
 msgid "No items"
 msgstr "暂无书籍"
 
-#: plugin/legado-server.koplugin/legado_server/reader.lua:199
+#: plugin/legado-server.koplugin/legado_server/reader.lua:410
 #, no-lua-format
-msgid "Cannot map the saved chapter to this EPUB."
-msgstr "无法将已保存章节映射到此 EPUB。"
+msgid "Cannot map the saved position to this document."
+msgstr "无法将已保存的阅读位置映射到此文档。"
 
-#: plugin/legado-server.koplugin/legado_server/reader.lua:314
+#: plugin/legado-server.koplugin/legado_server/reader.lua:525
 #, no-lua-format
-msgid "The whole-book EPUB is not available locally. Sync with the server first."
-msgstr "本地没有可用的整本 EPUB，请先与服务器同步。"
+msgid "The book file is not available locally. Sync with the server first."
+msgstr "本地没有可用的书籍文件，请先与服务器同步。"
 
 #: plugin/legado-server.koplugin/legado_server/reader.lua:377
 #: plugin/legado-server.koplugin/legado_server/reader.lua:445
