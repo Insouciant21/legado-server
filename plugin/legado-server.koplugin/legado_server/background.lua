@@ -70,7 +70,6 @@ function Background.run(task, finished)
     end
     UIManager:scheduleIn(delay, poll)
     return {
-        pid = pid,
         cancel = function()
             if finished_called then return false end
             UIManager:unschedule(poll)
