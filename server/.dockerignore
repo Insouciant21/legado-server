@@ -1,12 +1,13 @@
 .git
-.gradle
+**/.gradle
+**/.kotlin
 .gradle-home
 .gradle-project-cache
 .gradle-project
 gradle-project-cache
 gradle-cache
 **/build
-web/node_modules
+**/node_modules
 web/dist
 web/.astro
 web/.vite
@@ -14,4 +15,9 @@ web/coverage
 web/playwright-report
 web/test-results
 web/tsconfig.tsbuildinfo
+.env
+.env.*
+data
+.data
+*.log
 AGENTS.md

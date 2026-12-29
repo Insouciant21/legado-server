@@ -30,7 +30,7 @@
 | **有声书** | 后端 API 保留有声书籍入库、音频规则解析、音频代理、缓存与预取能力；精简 WebUI 不提供音频播放器。 |
 | **WebDAV 与备份** | `/webdav` 文件端点继续提供服务器存储区；配置导入弹窗可直接上传 Android 备份 ZIP，也可用 HTTP Basic 连接任意外部 WebDAV，列出 `backup*.zip` 后下载并交给同一个 `BackupImporter`。导入覆盖书源、替换规则、在线书架、阅读进度、书架分组和书签，手机本机文件会跳过。 |
 
-书源 JSON 中的 `exploreUrl` 与 `ruleExplore` 字段和规则解析能力保留；发现页 UI 与 `/api/explore` 功能路由已移除。
+书源 JSON 中的 `exploreUrl` 与 `ruleExplore` 字段和规则解析能力保留，WebUI 提供 `/explore/` 发现页，对应后端 `/api/sources/{id}/explore/*` 等接口。
 
 ## EPUB 文件和设备同步
 
@@ -79,15 +79,24 @@ Docker Engine 和 Docker Desktop；后者会在虚拟机中运行容器，无法
 端口默认发布到所有网卡。电脑还有不可信或公网接口时，可用系统防火墙只允许私网
 访问 `28095/tcp` 和 `47832/udp`。
 
-构建和启动使用 `compose.server.yml`；管理员凭据存放在仓库外的私有环境文件。
+构建和启动使用本目录下的 `compose.server.yml`（构建上下文即本目录）；管理员凭据通过 `--env-file` 指定的私有环境文件注入，勿将凭据文件提交进 Git。
 
-### 独立 JAR
+### 独立 JAR 与本地构建（JDK 21）
+
+本目录 `server/` 是单模块 Gradle 根项目：
 
 ```bash
+# 完整构建（Gradle buildWeb 自动构建 web/ 前端并打进 JAR）
+./gradlew fatJar distZip
+# 普通应用 jar：build/libs/server-0.1.0.jar；Fat JAR：build/libs/legado-server-0.1.0-all.jar
+
+# 运行 Fat JAR
 LEGADO_PORT=8080 LEGADO_DATA_DIR=./ls_data LEGADO_SECURE_COOKIES=false \
 ADMIN_PASSWORD='your_password_at_least_12_chars' \
-java -jar legado-server.jar
+java -jar build/libs/legado-server-0.1.0-all.jar
 ```
+
+直接执行 `./gradlew run` 时若未设置 `LEGADO_DATA_DIR`，默认写入当前项目目录下的 `./data`。
 
 ## 环境变量
 

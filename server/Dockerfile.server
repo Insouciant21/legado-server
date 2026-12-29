@@ -59,38 +59,40 @@ ENV PATH="${GRADLE_HOME}/bin:${PATH}"
 WORKDIR /src
 COPY gradle/ gradle/
 COPY build.gradle settings.gradle ./
-COPY server/build.gradle server/settings.gradle server/
 
 # Resolve and stage third-party runtime JARs (~236 MB) before copying application sources
 # so routine Kotlin edits reuse this layer instead of re-exporting all dependencies.
 RUN --mount=type=cache,id=legado-gradle-user,target=/root/.gradle \
-    --mount=type=cache,id=legado-gradle-build,target=/src/server/build \
+    --mount=type=cache,id=legado-gradle-build-single,target=/src/build \
     GRADLE_OPTS="-Dorg.gradle.jvmargs=-Xmx3g -Dorg.gradle.workers.max=4" \
-    gradle :server:syncRuntimeLibs \
+    gradle syncRuntimeLibs \
         --no-daemon --build-cache \
         --project-cache-dir=/root/.gradle/project-cache --console=plain \
         -Plegado.skipWebBuild=true \
         -Dorg.gradle.vfs.watch=false \
     && rm -rf /src/deps-lib \
-    && cp -a /src/server/build/runtime-libs /src/deps-lib
+    && cp -a /src/build/runtime-libs /src/deps-lib
 
-COPY server/src/ server/src/
+COPY src/ src/
 
 # Compile only the application JAR (~4 MB) and launch scripts. The persistent Gradle
 # build cache mount keeps incremental Kotlin compilation fast across builds.
 RUN --mount=type=cache,id=legado-gradle-user,target=/root/.gradle \
-    --mount=type=cache,id=legado-gradle-build,target=/src/server/build \
+    --mount=type=cache,id=legado-gradle-build-single,target=/src/build \
     GRADLE_OPTS="-Dorg.gradle.jvmargs=-Xmx3g -Dorg.gradle.workers.max=4" \
-    gradle :server:jar :server:startScripts \
+    gradle jar startScripts \
         --no-daemon --build-cache --configuration-cache \
         --project-cache-dir=/root/.gradle/project-cache --console=plain \
         -Plegado.skipWebBuild=true \
         -Dorg.gradle.vfs.watch=false \
     && rm -rf /src/app-dist \
     && mkdir -p /src/app-dist/bin /src/app-dist/lib \
-    && cp -a /src/server/build/scripts/* /src/app-dist/bin/ \
-    && find /src/server/build/libs -maxdepth 1 -name 'server-*.jar' ! -name '*-all.jar' -exec cp -a {} /src/app-dist/lib/ \; \
-    && sed -i 's|^CLASSPATH=|CLASSPATH=$APP_HOME/lib/legado-web-static.jar:|' /src/app-dist/bin/legado-server
+    && cp -a /src/build/scripts/* /src/app-dist/bin/ \
+    && sh -ec 'set -- /src/build/libs/server-*.jar; \
+        if [ "$#" -ne 1 ] || [ ! -f "$1" ]; then echo "Expected exactly one server-*.jar in /src/build/libs, got: $*" >&2; exit 1; fi; \
+        cp -a "$1" /src/app-dist/lib/' \
+    && sed -i 's|^CLASSPATH=|CLASSPATH=$APP_HOME/lib/legado-web-static.jar:|' /src/app-dist/bin/legado-server \
+    && grep -F -q 'lib/legado-web-static.jar:$APP_HOME/lib/server-' /src/app-dist/bin/legado-server
 
 FROM ${DOCKER_REGISTRY}eclipse-temurin:21-jre-jammy
 ENV LEGADO_DATA_DIR=/data LEGADO_PORT=8080 LEGADO_SECURE_COOKIES=false
@@ -111,7 +113,7 @@ RUN --mount=type=bind,from=playwright-tools,source=/tmp/playwright-tools,target=
 
 COPY --from=playwright-tools /opt/ms-playwright /opt/ms-playwright
 RUN chmod -R a+rX /opt/ms-playwright
-COPY --chmod=755 server/docker-entrypoint.sh /app/entrypoint.sh
+COPY --chmod=755 docker-entrypoint.sh /app/entrypoint.sh
 
 # Keep third-party JARs (~236 MB), static web assets (~2 MB), and the compiled
 # application JAR (~4 MB) in separate layers so Kotlin or frontend edits only

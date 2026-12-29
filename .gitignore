@@ -1,54 +1,50 @@
+# Private environment and local secrets
 .env
 .env.*
+
+# Python caches and build metadata
 __pycache__/
 *.py[cod]
 .mypy_cache/
 .ruff_cache/
+*.egg-info/
+
+# Local build & packaging outputs
 dist/
 build/
-*.egg-info/
 artifacts/
 .zcode/
 *.zip
 *.sqlite
 *.sqlite3
 *.log
-
-# Server subtree was merged as ordinary source. Keep build outputs and local
-# runtime state out of the Kindle repository.
-server/.gradle/
-server/.kotlin/
-server/build/
-server/server/build/
-server/local.properties
-server/.idea/
-server/.cxx/
-server/.externalNativeBuild/
-server/captures/
-server/release/
-server/tmp/
-server/node_modules/
-server/**/node_modules/
-server/web/dist/
-server/web/tsconfig.tsbuildinfo
-server/server/src/main/resources/static/
-server/.env
-server/.data/
-server/.agents/
-server/.worktrees/
-server/data/
 server.log
+tmp/
 
-# Native libraries are rebuilt by make plugin-zip for the target ABI.
+# External read-only reference checkout (not tracked by this repo)
+android-reference/
+
+# Native libraries (not built by current plugins)
 *.so
 
 # Local KPW4 rendering captures are development artifacts.
 /legado-emoji-*.png
-tmp/
-
-android-reference/
 
 # Generated gettext catalogs are rebuilt from their .po sources.
 /messages.mo
 /plugin/*/l10n/*/*.mo
 !/plugin/legado-server.koplugin/l10n/zh_CN/legado-server.mo
+
+# Server Gradle / Node / runtime state (recursive to also cover stale nested dirs)
+/server/**/.gradle/
+/server/**/.kotlin/
+/server/**/node_modules/
+/server/**/data/
+/server/**/.data/
+/server/local.properties
+/server/.idea/
+/server/.vscode/
+/server/.env
+/server/src/main/resources/static/
+/server/.agents/
+/server/.worktrees/

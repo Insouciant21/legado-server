@@ -1,0 +1,72 @@
+name: Build Server JAR
+
+# Build-only verification on PRs and pushes to main.
+# Release publication is intentionally not performed here.
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'server/**'
+      - '.github/workflows/server-jar.yml'
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'server/**'
+      - '.github/workflows/server-jar.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build & Package Server JAR
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: server
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: 'npm'
+          cache-dependency-path: 'server/web/package-lock.json'
+
+      - name: Setup Java JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+          cache: 'gradle'
+
+      - name: Install Web Dependencies
+        working-directory: server/web
+        run: npm ci --no-audit --fund=false
+
+      - name: Build Fat JAR & Distribution (includes web build via Gradle)
+        run: |
+          chmod +x gradlew
+          ./gradlew :fatJar :distZip --no-daemon
+
+      - name: Stage Build Artifacts
+        run: |
+          mkdir -p artifacts
+          cp build/libs/legado-server-*-all.jar artifacts/legado-server.jar
+          cp build/distributions/legado-server-*.zip artifacts/legado-server-dist.zip
+          ls -lh artifacts/
+
+      - name: Upload Build Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: legado-server-binaries
+          path: |
+            server/artifacts/legado-server.jar
+            server/artifacts/legado-server-dist.zip
+          if-no-files-found: error
+          retention-days: 7

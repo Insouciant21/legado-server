@@ -18,6 +18,3 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = 'legado-server'
-
-include ':server'
-

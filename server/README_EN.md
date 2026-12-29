@@ -32,7 +32,7 @@
 
 Whole-book EPUB sync records carry stable chapter IDs, ordering, titles, and readiness only. Per-chapter hashes, paths, and sizes remain server-side for bundle publication and EPUB generation, but are omitted from large Kindle reset snapshots. The device verifies each immutable file once during installation and caches that verification, so later resets and reader opens do not repeatedly hash an entire shelf.
 
-Source JSON fields `exploreUrl` and `ruleExplore` and their rule parsing remain supported; the discovery UI and `/api/explore` feature routes have been removed.
+Source JSON fields `exploreUrl` and `ruleExplore` and their rule parsing remain supported; the WebUI provides a `/explore/` page backed by `/api/sources/{id}/explore/*` endpoints.
 
 ## EPUB files and Kindle sync
 
@@ -59,12 +59,18 @@ networks to reach `28095/tcp` and `47832/udp`.
 Build and start the service with `compose.server.yml`; keep the administrator
 environment file outside the repository.
 
-### Standalone JAR
+### Standalone JAR & local build (JDK 21)
+
+`server/` is a single-module Gradle root project:
 
 ```bash
+# Full build (Gradle buildWeb builds web/ and embeds it in the JAR)
+./gradlew fatJar distZip
+# Plain jar: build/libs/server-0.1.0.jar; fat jar: build/libs/legado-server-0.1.0-all.jar
+
 LEGADO_PORT=8080 LEGADO_DATA_DIR=./ls_data LEGADO_SECURE_COOKIES=false \
 ADMIN_PASSWORD='your_password_at_least_12_chars' \
-java -jar legado-server.jar
+java -jar build/libs/legado-server-0.1.0-all.jar
 ```
 
 ## Environment Variables
