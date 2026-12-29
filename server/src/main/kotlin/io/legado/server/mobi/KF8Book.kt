@@ -3,7 +3,6 @@ package io.legado.server.mobi
 import io.legado.server.mobi.entities.FdstHeader
 import io.legado.server.mobi.entities.Fragment
 import io.legado.server.mobi.entities.KF8Pos
-import io.legado.server.mobi.entities.KF8Resource
 import io.legado.server.mobi.entities.KF8Section
 import io.legado.server.mobi.entities.MobiEntryHeaders
 import io.legado.server.mobi.entities.NCX
@@ -66,20 +65,6 @@ class KF8Book(
         val fid = match.groupValues[1].toInt(32)
         val off = match.groupValues[2].toInt(32)
         return KF8Pos(fid, off)
-    }
-
-    private fun parseResourceURI(href: String): KF8Resource? {
-        val match = kindleResourceRegex.find(href) ?: return null
-        val resourceType = match.groupValues[1]
-        val id = match.groupValues[2].toInt(32)
-        val type = match.groupValues[3]
-        return KF8Resource(resourceType, id, type)
-    }
-
-    fun getResourceByHref(href: String): ByteArray? {
-        val resource = parseResourceURI(href) ?: return null
-        if (resource.resourceType == "flow") return null
-        return getResource(resource.id - 1).array()
     }
 
     fun getSectionByHref(href: String): KF8Section? {
@@ -329,8 +314,5 @@ class KF8Book(
 
     companion object {
         val kindlePosRegex = "kindle:pos:fid:(\\w+):off:(\\w+)".toRegex()
-        val kindleResourceRegex =
-            "kindle:(flow|embed):(\\w+)(?:\\?mime=(\\w+/[-+.\\w]+))?".toRegex()
     }
-
 }

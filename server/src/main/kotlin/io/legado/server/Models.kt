@@ -317,7 +317,6 @@ data class SourceLoginStateRecord(
     val contentHash: String? = null,
 )
 @Serializable data class ValidateResponse(val valid: Boolean, val errors: List<String>, val warnings: List<String>)
-@Serializable data class DebugRequest(val keyword: String = "测试")
 @Serializable data class SearchRequest(
     val keyword: String = "",
     val query: String = "",

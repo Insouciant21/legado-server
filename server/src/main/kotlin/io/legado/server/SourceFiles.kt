@@ -23,9 +23,6 @@ import java.util.zip.ZipInputStream
  * externalCache 的父目录之内（`../` 可以写出去），这里要求必须落在根目录内。
  */
 internal class SourceFileStore(private val root: Path) {
-    /** Android `FileUtils.getCachePath()` 的等价物（下载产物被指到该根下）。 */
-    val cachePath: String get() = root.toString()
-
     fun resolve(path: String): Path {
         val relative = path.trim().removePrefix("/")
         val resolved = root.resolve(relative).normalize()
@@ -36,8 +33,6 @@ internal class SourceFileStore(private val root: Path) {
     }
 
     fun exists(path: String): Boolean = Files.exists(resolve(path))
-
-    fun isDirectory(path: String): Boolean = Files.isDirectory(resolve(path))
 
     fun readBytes(path: String): ByteArray? {
         val file = resolve(path)

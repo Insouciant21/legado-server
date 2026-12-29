@@ -62,7 +62,7 @@ fun Application.legadoApplication(
         coverRoot = config.coverCacheDirectory,
         log = { message -> log.info(message) },
     )
-    val auth = AuthService(database, config.secureCookies)
+    val auth = AuthService(database)
     val subscriptions = SubscriptionService(database) { message -> log.info(message) }
     val browserRuntime = BrowserRuntime(database)
     val runner = RuleRunner(
@@ -161,7 +161,7 @@ fun Application.legadoApplication(
         database = database,
         runner = runner,
         imageCache = rssImageCache,
-    ) { message -> log.info(message) }
+    )
     val localBookImport = LocalBookImportService(
         localBooksDirectory = config.localBooksDirectory,
         coverCache = coverCache,

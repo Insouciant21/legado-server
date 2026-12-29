@@ -1,7 +1,6 @@
 package io.legado.server
 
 import io.ktor.http.*
-import java.net.InetAddress
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest

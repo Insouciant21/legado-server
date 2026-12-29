@@ -7,7 +7,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -91,7 +90,6 @@ class LocalBookImportService(
         val tempFile: Path,
         val sizeBytes: Long,
         val sha256: String,
-        val headerBytes: ByteArray,
         private val onCleanup: (() -> Unit)? = null,
     ) {
         fun cleanup() {
@@ -398,7 +396,7 @@ class LocalBookImportService(
     }
 
     /**
-     * 将输入流边校验边写入临时文件，返回 SHA-256、真实大小与头部魔数字节。
+     * 将输入流边校验边写入临时文件，成功返回暂存文件对象（含 SHA-256 与真实大小），失败返回失败明细。
      * `onTempFileCreated` 在创建临时文件后立即回调，确保协程在任意边界取消时都能回收临时文件。
      */
     fun stageStream(
@@ -505,7 +503,6 @@ class LocalBookImportService(
                     tempFile = tempFile,
                     sizeBytes = totalBytes,
                     sha256 = sha256,
-                    headerBytes = actualHeader,
                     onCleanup = { activeStagedFiles.remove(normalizedTemp) },
                 ),
             )

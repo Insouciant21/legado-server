@@ -8,9 +8,6 @@ import org.jsoup.nodes.TextNode
 import org.jsoup.parser.Parser
 import org.jsoup.select.NodeTraversor
 import org.jsoup.select.NodeVisitor
-import java.io.ByteArrayInputStream
-import java.io.ByteArrayOutputStream
-import java.io.File
 import java.net.URLDecoder
 import java.nio.ByteBuffer
 import java.nio.charset.Charset
@@ -20,11 +17,9 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.IdentityHashMap
 import java.util.LinkedHashMap
-import java.util.UUID
 import java.util.concurrent.Semaphore
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
-import java.util.zip.ZipInputStream
 
 data class ParsedBook(
     val title: String,
@@ -50,31 +45,6 @@ object LocalBookParser {
         """^(?:第[0-9一二三四五六七八九十百千万零两]+[章回节卷集幕计篇部]|Chapter\s+[0-9]+|引子|序言|序章|楔子|尾声|后记|番外|终章)(?:[^\r\n]{0,40})$""",
         RegexOption.IGNORE_CASE
     )
-
-    fun parse(filename: String, bytes: ByteArray): ParsedBook {
-        val ext = LocalBookFormats.normalizeExtension(filename)
-        return when (ext) {
-            "epub" -> parseEpub(filename, bytes)
-            "txt" -> parseTxt(filename, bytes)
-            "mobi", "azw", "azw3", "umd", "pdf", "cbz", "cbr" -> {
-                val temp = Files.createTempFile("legado-parse-", ".$ext")
-                try {
-                    Files.write(temp, bytes)
-                    parseFile(filename, temp)
-                } finally {
-                    Files.deleteIfExists(temp)
-                }
-            }
-            else -> {
-                // 自动探测是否为 zip/epub 结构
-                if (bytes.size >= 4 && bytes[0] == 0x50.toByte() && bytes[1] == 0x4B.toByte()) {
-                    runCatching { parseEpub(filename, bytes) }.getOrElse { parseTxt(filename, bytes) }
-                } else {
-                    parseTxt(filename, bytes)
-                }
-            }
-        }
-    }
 
     /** 限制高内存电子书解析并发（独立于 16 路异步任务队列），防止多本大 EPUB/MOBI/UMD 同时展开打爆堆内存。 */
     private val heavyParseSemaphore = Semaphore(4, true)
@@ -239,35 +209,6 @@ object LocalBookParser {
             }
             return parseEpubEntries(filename, reader)
         }
-    }
-
-    /**
-     * EPUB 规范解压与元数据、目录、正文提取（带 Zip Bomb 安全限制）
-     */
-    fun parseEpub(filename: String, bytes: ByteArray): ParsedBook {
-        val entries = mutableMapOf<String, ByteArray>()
-        var entryCount = 0
-        var totalExpanded = 0L
-        ZipInputStream(ByteArrayInputStream(bytes)).use { zis ->
-            var entry: ZipEntry? = zis.nextEntry
-            while (entry != null) {
-                entryCount++
-                require(entryCount <= LocalBookFormats.MAX_ZIP_ENTRIES) {
-                    "EPUB 条目数量超出安全限制（${LocalBookFormats.MAX_ZIP_ENTRIES}）"
-                }
-                if (!entry.isDirectory) {
-                    val name = normalizeZipPath(entry.name)
-                    val data = LocalBookExtendedParsers.readBoundedBytes(zis, LocalBookFormats.MAX_ZIP_SINGLE_ENTRY_BYTES)
-                    totalExpanded += data.size
-                    require(totalExpanded <= LocalBookFormats.MAX_ZIP_EXPANDED_BYTES) {
-                        "EPUB 解压体积超出安全限制（${LocalBookFormats.MAX_ZIP_EXPANDED_BYTES / 1024 / 1024} MiB）"
-                    }
-                    entries[name] = data
-                }
-                entry = zis.nextEntry
-            }
-        }
-        return parseEpubEntries(filename) { path -> findZipEntry(entries, path) }
     }
 
     private fun parseEpubEntries(filename: String, readEntry: (String) -> ByteArray?): ParsedBook {
@@ -595,11 +536,6 @@ object LocalBookParser {
             coverContentType = coverContentType,
             chapters = finalChapters,
         )
-    }
-
-    private fun findZipEntry(entries: Map<String, ByteArray>, path: String): ByteArray? {
-        val norm = normalizeZipPath(path)
-        return entries[norm] ?: entries.entries.firstOrNull { it.key.equals(norm, ignoreCase = true) }?.value
     }
 
     private fun extractHtmlContent(bytes: ByteArray): String {

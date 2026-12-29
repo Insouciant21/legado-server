@@ -4,28 +4,13 @@ import java.net.URI
 
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import org.sqlite.SQLiteConfig
-import java.io.Closeable
-import java.nio.file.Files
 import java.nio.file.Path
-import java.security.MessageDigest
-import java.security.SecureRandom
 import java.sql.Connection
-import java.sql.ResultSet
-import java.util.Base64
-import java.util.concurrent.ConcurrentLinkedQueue
-import java.util.concurrent.locks.ReentrantLock
-import javax.crypto.SecretKeyFactory
-import javax.crypto.spec.PBEKeySpec
-import kotlin.concurrent.withLock
-
 
 fun Database.listSources(query: String?): List<SourceSummary> = connect { db ->
     val sql = if (query.isNullOrBlank()) {
@@ -144,7 +129,7 @@ fun Database.getSource(id: String): SourceRecord? = connect { db ->
  * - 同时给出总数与已启用数：搜索只会用到已启用的书源，两个数字都摆出来，
  *   用户看到「某分组 12 个源」时不会因为其中 5 个被停用而困惑。
  * - 分组名按 `trim()` 后聚合，避免导入数据里带尾空格的分组名被拆成两组。
- * - 聚合用 `collate nocase`：范围过滤（[listSearchSourceRecords]）本身就是大小写不敏感的，
+ * - 聚合用 `collate nocase`：范围过滤本身就是大小写不敏感的，
  *   若这里区分大小写，列表会把 `News`/`news` 显示成两组、而点选任一组都会同时命中两者。
  */
 fun Database.listSourceGroups(): List<SourceGroupSummary> = connect { db ->
@@ -210,43 +195,10 @@ fun Database.clearSourceGroup(name: String): Int = write { db ->
     }
 }
 
-/**
- * 取出用于一次搜索的书源。
- *
- * @param sourceIds 只搜这些书源（null / 空表示不限）。
- * @param group     只搜这个书源分组；[SourceGroupFilter.UNGROUPED] 表示「未分组」。
- *                  空白表示不限。与 [sourceIds] 同时给出时按 AND 取交集。
- */
-fun Database.listSearchSourceRecords(sourceIds: List<String>?, group: String? = null): List<SourceRecord> = connect { db ->
-    val ids = sourceIds?.distinct()?.takeIf { it.isNotEmpty() }
-    val conditions = mutableListOf("enabled = 1")
-    val params = mutableListOf<String>()
-    if (ids != null) {
-        conditions += "id in (${ids.joinToString(",") { "?" }})"
-        params += ids
-    }
-    val groupName = group?.trim()?.takeIf { it.isNotBlank() }
-    if (groupName != null) {
-        if (groupName == SourceGroupFilter.UNGROUPED) {
-            conditions += "(source_group is null or trim(source_group) = '')"
-        } else {
-            conditions += "source_group = ? collate nocase"
-            params += groupName
-        }
-    }
-    val sql = "select id, payload, version, updated_at from source where ${conditions.joinToString(" and ")} order by name collate nocase"
-    db.prepareStatement(sql).use { statement ->
-        params.forEachIndexed { index, value -> statement.setString(index + 1, value) }
-        statement.executeQuery().use { rs -> buildList { while (rs.next()) add(SourceRecord(rs.getString(1), rs.getString(2), rs.getLong(3), rs.getLong(4))) } }
-    }
-}
 
 /**
- * 解析新的搜索范围协议：分组与单个书源按并集搜索，结果按书源 id 去重。
- *
- * 旧版 [listSearchSourceRecords] 保留其「sourceIds 与 group 取交集」语义，供旧客户端
- * 与既有调用方继续使用；新 HTTP/WS 搜索统一调用本方法。按 500 个 id 分块查询，避免
- * SQLite 参数数量限制阻断大量单独书源的组合搜索。
+ * 解析搜索范围协议：分组与单个书源按并集搜索，结果按书源 id 去重（旧版单个 `group` 入参并入分组并集）。
+ * 按 500 个 id 分块查询，避免 SQLite 参数数量限制阻断大量单独书源的组合搜索。
  */
 fun Database.listSearchSourceRecordsForScope(
     sourceIds: List<String>?,

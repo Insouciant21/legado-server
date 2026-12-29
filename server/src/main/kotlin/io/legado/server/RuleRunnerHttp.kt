@@ -1,27 +1,11 @@
 package io.legado.server
 
-import com.jayway.jsonpath.JsonPath
 import kotlinx.serialization.json.Json
-import kotlinx.coroutines.CancellationException
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonObject
 import org.jsoup.Jsoup
-import org.jsoup.nodes.Element
-import org.mozilla.javascript.BaseFunction
-import org.mozilla.javascript.ClassShutter
 import org.mozilla.javascript.Context
-import org.mozilla.javascript.Function
-import org.mozilla.javascript.NativeArray
-import org.mozilla.javascript.NativeJSON
-import org.mozilla.javascript.NativeObject
-import org.mozilla.javascript.ScriptRuntime
-import org.mozilla.javascript.Scriptable
-import org.mozilla.javascript.ScriptableObject
 import okhttp3.ConnectionSpec
 import okhttp3.MediaType
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
@@ -31,9 +15,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
-import java.net.InetAddress
 import java.net.URI
-import java.nio.file.Path
 import java.net.URLEncoder
 import java.nio.ByteBuffer
 import java.nio.charset.Charset
@@ -41,14 +23,12 @@ import java.nio.charset.CodingErrorAction
 import java.security.SecureRandom
 import java.security.cert.X509Certificate
 import java.time.Duration
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.zip.GZIPInputStream
 import java.util.zip.InflaterInputStream
 import javax.net.ssl.SSLContext
 import javax.net.ssl.TrustManager
 import javax.net.ssl.X509TrustManager
-
 
 /**
  * 书源网络 TLS 主机名策略 —— 对齐 Android 实际两条路径：
@@ -158,7 +138,6 @@ internal fun RuleRunner.fetch(
     return fetchUrl(cleanUrl, mergedOptions, null, sourceId, db, callTimeoutMillis, stateKind)
 }
 
-
 internal fun RuleRunner.mergeOptions(sourceHeaders: Map<String, String>, options: UrlOptions?): UrlOptions {
     if (sourceHeaders.isEmpty()) return options ?: UrlOptions()
     val combined = sourceHeaders.toMutableMap()
@@ -213,7 +192,6 @@ internal fun RuleRunner.splitUrlOptions(value: String): Pair<String, UrlOptions?
 /** Android `HexUtil.encodeHexStr`：小写十六进制、无分隔符。 */
 internal fun RuleRunner.hexEncodeBytes(bytes: ByteArray): String =
     bytes.joinToString("") { "%02x".format(it) }
-
 
 internal fun RuleRunner.parseUri(url: String): URI {
     val trimmed = url.trim()
@@ -969,7 +947,6 @@ internal fun RuleRunner.percentEncodeQueryValue(value: String, charset: Charset)
     return output.toString()
 }
 
-
 /**
  * Android `AnalyzeUrl` 的 POST body / Content-Type 决议。
  *
@@ -1015,7 +992,6 @@ internal fun RuleRunner.planPostBody(
  * [defaultContentType] 非 null 表示请求头里需要补上的默认 Content-Type。
  */
 internal data class PostBodyPlan(val body: String?, val defaultContentType: String?)
-
 
 internal fun encodeForm(body: String, charset: Charset, charsetName: String?): String {
     val checkEncoded = charsetName.isNullOrBlank()

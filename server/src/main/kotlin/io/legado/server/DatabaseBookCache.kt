@@ -1,31 +1,8 @@
 package io.legado.server
 
-import java.net.URI
-
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
-import org.sqlite.SQLiteConfig
-import java.io.Closeable
-import java.nio.file.Files
-import java.nio.file.Path
-import java.security.MessageDigest
-import java.security.SecureRandom
 import java.sql.Connection
-import java.sql.ResultSet
-import java.util.Base64
-import java.util.concurrent.ConcurrentLinkedQueue
-import java.util.concurrent.locks.ReentrantLock
-import javax.crypto.SecretKeyFactory
-import javax.crypto.spec.PBEKeySpec
-import kotlin.concurrent.withLock
-
 
 internal fun Database.tocRevision(sourceId: String, tocUrl: String): Long? = connect { db ->
     db.prepareStatement("""
@@ -636,7 +613,6 @@ private fun Database.computeTocCacheStats(
 }
 
 internal data class CachedTocSnapshot(
-    val tocKey: String,
     val chapters: List<Chapter>,
     val revision: Long,
 )
@@ -686,7 +662,7 @@ internal fun Database.exactCachedTocSnapshot(
             ?.let { applyIgnoredBookCacheChapters(db, sourceId, bookUrl, it) }
             ?.takeIf { it.isNotEmpty() }
         if (chapters != null) {
-            return CachedTocSnapshot(candidate, chapters, row.second)
+            return CachedTocSnapshot(chapters, row.second)
         }
     }
     return null
@@ -777,16 +753,6 @@ fun Database.clearBookCacheContent(sourceId: String, bookUrl: String): Int = wri
     deleted
 }
 
-fun Database.updateBookCacheProgress(sourceId: String, bookUrl: String, cachedCount: Int) = write { db ->
-    db.prepareStatement("update book_cache_status set cached_chapters = ?, updated_at = ? where source_id = ? and book_url = ?").use { statement ->
-        statement.setInt(1, cachedCount)
-        statement.setLong(2, System.currentTimeMillis())
-        statement.setString(3, sourceId)
-        statement.setString(4, bookUrl)
-        statement.executeUpdate()
-    }
-    recordKindleChange(KindleChangeSignal.CACHE_PROGRESS)
-}
 fun Database.cacheBookContent(
     sourceId: String,
     bookUrl: String,

@@ -10,7 +10,7 @@ import io.ktor.server.sessions.*
 import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
 
-class AuthService(val database: Database, private val secureCookies: Boolean) {
+class AuthService(val database: Database) {
     private val attempts = ConcurrentHashMap<String, Attempt>()
     private val basicAuthorizations = ConcurrentHashMap<String, Long>()
 

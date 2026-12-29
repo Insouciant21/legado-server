@@ -1,31 +1,6 @@
 package io.legado.server
 
-import java.net.URI
-
-import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
-import org.sqlite.SQLiteConfig
-import java.io.Closeable
-import java.nio.file.Files
-import java.nio.file.Path
-import java.security.MessageDigest
-import java.security.SecureRandom
-import java.sql.Connection
 import java.sql.ResultSet
-import java.util.Base64
-import java.util.concurrent.ConcurrentLinkedQueue
-import java.util.concurrent.locks.ReentrantLock
-import javax.crypto.SecretKeyFactory
-import javax.crypto.spec.PBEKeySpec
-import kotlin.concurrent.withLock
-
 
 private const val MANGA_CHAPTER_SELECT =
     "select source_id,book_url,chapter_url,chapter_index,pinned,images_json,total,ready,skipped,state,last_error,created_at,updated_at from manga_chapter_cache"
