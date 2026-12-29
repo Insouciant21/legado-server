@@ -1043,14 +1043,14 @@ msgstr ""
 msgid "No items"
 msgstr ""
 
-#: plugin/legado-server.koplugin/legado_server/reader.lua:199
+#: plugin/legado-server.koplugin/legado_server/reader.lua:410
 #, no-lua-format
-msgid "Cannot map the saved chapter to this EPUB."
+msgid "Cannot map the saved position to this document."
 msgstr ""
 
-#: plugin/legado-server.koplugin/legado_server/reader.lua:314
+#: plugin/legado-server.koplugin/legado_server/reader.lua:525
 #, no-lua-format
-msgid "The whole-book EPUB is not available locally. Sync with the server first."
+msgid "The book file is not available locally. Sync with the server first."
 msgstr ""
 
 #: plugin/legado-server.koplugin/legado_server/reader.lua:377
