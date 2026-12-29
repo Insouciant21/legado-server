@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { api, BookDetails, Chapter, SearchResult, SearchStreamEvent, streamSearch } from './api'
 import { Icon } from './icons'
 import { isSourceSwitchBookMatch } from './searchFilters'
-import { matchBestChapter, normalizeChapterTitle, remapChapterAfterSourceSwitch } from './sourceSwitchRemap'
+import { matchBestChapter } from './sourceSwitchRemap'
 import { toast } from './Toast'
 import { M3Button, M3Card, M3Checkbox, M3Dialog, M3EmptyState, M3IconButton, M3Progress, M3Tag } from './ui/m3'
 
@@ -557,6 +557,3 @@ export function SourceSwitchModal({
     </M3Dialog>
   )
 }
-
-export { matchBestChapter, normalizeChapterTitle, remapChapterAfterSourceSwitch }
-export type { SourceRemapResult } from './sourceSwitchRemap'

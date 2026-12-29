@@ -28,8 +28,6 @@ function readRailExpanded(): boolean {
   }
 }
 
-export type { AppPage } from './appRoutes'
-
 export interface AppHeaderProps {
   page: AppPage
   settings: ReaderSettings

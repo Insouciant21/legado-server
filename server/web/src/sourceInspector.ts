@@ -3,15 +3,6 @@ import type { OpenBook } from './openBook'
 
 export type SourceHealthStatus = 'idle' | 'checking' | 'valid' | 'vip_restricted' | 'incomplete' | 'error'
 
-export interface ChapterSampleInfo {
-  index: number
-  title: string
-  length: number
-  isVipKeyword: boolean
-  isTruncated: boolean
-  isNotice: boolean
-}
-
 export interface SourceHealthInspection {
   sourceId: string
   bookUrl: string

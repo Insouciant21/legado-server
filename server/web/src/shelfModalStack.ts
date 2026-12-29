@@ -27,9 +27,6 @@ export function shelfItemKey(item: Pick<BookshelfItem, 'sourceId' | 'bookUrl'>):
   return `${item.sourceId}\u0000${item.bookUrl}`
 }
 
-/** 当前可见的弹窗层级：书架 / 一级（书籍管理）/ 二级（清除缓存范围选择）。 */
-export type ShelfModalLayer = 'shelf' | 'manage' | 'clearCacheScope'
-
 /**
  * 单一状态：层级 + 该层级的书。
  *

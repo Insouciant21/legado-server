@@ -5,7 +5,6 @@ export type ReaderSettings = {
 }
 
 const storageKey = 'legado-reader-settings-v2'
-export type MediaBookKind = 'comic' | 'audio'
 
 export type ReaderSessionState = {
   book: {
@@ -42,7 +41,6 @@ export function isRestorableReaderState(value: unknown): value is ReaderSessionS
     return typeof item.title === 'string' && item.title.trim().length > 0 && typeof item.url === 'string' && item.url.trim().length > 0
   })
 }
-export const isMediaReaderState = isRestorableReaderState
 
 export const READER_SESSION_STORAGE_KEY = 'legado-open-book-v1'
 

@@ -19,7 +19,6 @@ import {
 } from './ui/m3'
 
 type Props = {
-  theme: string
   onClose: () => void
   onImported: (summary: BackupImportSummary) => void
 }

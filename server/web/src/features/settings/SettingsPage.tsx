@@ -1,7 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
 import type { DeviceTaskTab, SettingsTab } from '../../appRoutes'
 import type { SourceSummary } from '../../api'
-import type { ReaderTheme } from '../../readerSettings'
 import { Icon } from '../../icons'
 import { M3Card, M3Segmented, M3Spinner, M3Tag } from '../../ui/m3'
 
@@ -10,7 +9,6 @@ const RssSourcesPanel = lazy(() => import('../rss/RssSourcesPanel'))
 const DevicesPage = lazy(() => import('../devices/DevicesPage'))
 
 type Props = {
-  theme: ReaderTheme
   tab: SettingsTab
   onTabChange: (tab: SettingsTab) => void
   deviceTab?: DeviceTaskTab
@@ -26,7 +24,6 @@ type Props = {
 }
 
 export default function SettingsPage({
-  theme,
   tab,
   onTabChange,
   deviceTab,
@@ -115,7 +112,6 @@ export default function SettingsPage({
           />
         ) : (
           <DevicesPage
-            theme={theme}
             tab={deviceTab}
             onTabChange={onDeviceTabChange}
             onOpenShelf={onOpenShelf}

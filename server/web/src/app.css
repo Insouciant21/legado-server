@@ -24,7 +24,6 @@
 :root {
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
-  --safe-left: env(safe-area-inset-left, 0px);
   --safe-right: env(safe-area-inset-right, 0px);
 
   --font-sans: "Google Sans", "Noto Sans SC Variable", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
@@ -50,7 +49,6 @@
   --z-bottom-bar: 140;
   --z-batch: 180;
   --z-fab: 300;
-  --z-toast: 3200;
 }
 
 /* Custom semantic container tokens for M3 Expressive (Light / Paper / Dark) */
@@ -58,16 +56,12 @@
   --m3-elevation-1:
     0 1px 3px 1px color-mix(in srgb, var(--mtrl-sys-color-shadow) 8%, transparent),
     0 1px 2px color-mix(in srgb, var(--mtrl-sys-color-shadow) 12%, transparent);
-  --m3-elevation-2:
-    0 2px 6px 2px color-mix(in srgb, var(--mtrl-sys-color-shadow) 8%, transparent),
-    0 1px 2px color-mix(in srgb, var(--mtrl-sys-color-shadow) 12%, transparent);
   --m3-elevation-4:
     0 6px 14px 4px color-mix(in srgb, var(--mtrl-sys-color-shadow) 10%, transparent),
     0 2px 4px color-mix(in srgb, var(--mtrl-sys-color-shadow) 14%, transparent);
 
   /* Spatial & effects motion curves aligned with material's prebuilt linear() spring */
   --m3-spring-spatial-fast: linear(0, 0.102, 0.323, 0.57, 0.784, 0.942, 1.039, 1.085, 1.094, 1.082, 1.06, 1.037, 1.018, 1.004, 0.995, 0.992, 0.991, 0.992, 0.995, 0.997, 0.999, 1, 1.001, 1.001, 1);
-  --m3-spring-spatial-default: linear(0, 0.066, 0.203, 0.355, 0.496, 0.616, 0.713, 0.788, 0.845, 0.888, 0.92, 0.943, 0.96, 0.971, 0.98, 0.986, 0.99, 0.993, 0.995, 0.997, 0.998, 0.998, 0.999, 0.999, 1);
   --m3-spring-effects-default: cubic-bezier(0.2, 0, 0, 1);
 
   /* Semantic media roles mapped directly to MD3e 2025 tertiary/secondary tokens.
@@ -355,12 +349,6 @@ m-button.m3-automation-problem-btn {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.m3-surface-tonal {
-  background-color: var(--mtrl-sys-color-surface-container-high);
-  border-radius: var(--mtrl-sys-shape-corner-large);
-  padding: 14px 16px;
 }
 
 /* M3 Tonal / Filled / Outlined Status Tags — strictly paired MD3 tokens */
@@ -797,28 +785,6 @@ m-navigation-bar.m3-mobile-nav-bar::part(navigation-bar) {
   .m3-search-form .m3-search-spinner {
     display: none;
   }
-}
-
-/* Scrollable horizontal chip/filter strip — keep chips strictly single-line */
-.m3-scroll-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  overflow-x: auto;
-  flex-wrap: nowrap;
-  scrollbar-width: none;
-  -webkit-overflow-scrolling: touch;
-  padding-block: 8px;
-  margin-block: -8px;
-}
-
-.m3-scroll-row::-webkit-scrollbar {
-  display: none;
-}
-
-.m3-scroll-row > .m3-chips-single {
-  flex: 0 0 auto;
 }
 
 /* Bookshelf responsive filter toolbar */
@@ -2152,11 +2118,6 @@ mark.legado-highlight {
   scrollbar-width: none;
 }
 
-.m3-chips-single {
-  display: inline-flex;
-  vertical-align: middle;
-}
-
 .m3-dropdown-root {
   display: inline-flex;
   position: relative;
@@ -2373,8 +2334,7 @@ mark.legado-highlight {
   padding: 12px 14px 14px;
 }
 
-.m3-loading-indicator,
-.m3-loading-inline {
+.m3-loading-indicator {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -2725,5 +2685,3 @@ m-select::part(list) {
 .m3-strong { font-weight: 600; }
 .m3-medium { font-weight: 500; }
 .m3-block { display: block; }
-.m3-hidden { display: none; }
-.m3-self-start { align-self: flex-start; }

@@ -16,10 +16,8 @@ import {
   ChevronDown,
   ChevronRight,
   ClipboardPaste,
-  Clock,
   CloudDownload,
   Code2,
-  Columns2,
   Compass,
   Cookie,
   Copy,
@@ -47,7 +45,6 @@ import {
   Pause,
   Pencil,
   Pin,
-  PinOff,
   Play,
   Plus,
   Radio,
@@ -58,10 +55,7 @@ import {
   Send,
   Server,
   Settings,
-  SkipBack,
-  SkipForward,
   SlidersHorizontal,
-  Sparkles,
   Square,
   Star,
   Sun,
@@ -69,7 +63,6 @@ import {
   Trash2,
   Upload,
   Volume2,
-  VolumeX,
   Wifi,
   X,
   type LucideProps,
@@ -94,7 +87,6 @@ export type IconName =
   | 'close'
   | 'cloudDownload'
   | 'code'
-  | 'columns'
   | 'compass'
   | 'cookie'
   | 'copy'
@@ -123,7 +115,6 @@ export type IconName =
   | 'moon'
   | 'panelLeft'
   | 'pin'
-  | 'pinOff'
   | 'plus'
   | 'refresh'
   | 'rss'
@@ -134,19 +125,14 @@ export type IconName =
   | 'settings'
   | 'sliders'
   | 'source'
-  | 'sparkles'
   | 'star'
   | 'sun'
   | 'trash'
   | 'upload'
   | 'volume2'
-  | 'volumeX'
   | 'play'
   | 'pause'
-  | 'skipBack'
-  | 'skipForward'
   | 'stop'
-  | 'clock'
   | 'wifi'
 
 const ICONS: Record<IconName, React.ComponentType<LucideProps>> = {
@@ -168,7 +154,6 @@ const ICONS: Record<IconName, React.ComponentType<LucideProps>> = {
   close: X,
   cloudDownload: CloudDownload,
   code: Code2,
-  columns: Columns2,
   compass: Compass,
   cookie: Cookie,
   copy: Copy,
@@ -197,7 +182,6 @@ const ICONS: Record<IconName, React.ComponentType<LucideProps>> = {
   moon: Moon,
   panelLeft: PanelLeft,
   pin: Pin,
-  pinOff: PinOff,
   plus: Plus,
   refresh: RefreshCw,
   rss: Rss,
@@ -208,19 +192,14 @@ const ICONS: Record<IconName, React.ComponentType<LucideProps>> = {
   settings: Settings,
   sliders: SlidersHorizontal,
   source: Radio,
-  sparkles: Sparkles,
   star: Star,
   sun: Sun,
   trash: Trash2,
   upload: Upload,
   volume2: Volume2,
-  volumeX: VolumeX,
   play: Play,
   pause: Pause,
-  skipBack: SkipBack,
-  skipForward: SkipForward,
   stop: Square,
-  clock: Clock,
   wifi: Wifi,
 }
 
