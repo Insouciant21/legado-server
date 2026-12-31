@@ -762,7 +762,8 @@ m-navigation-bar.m3-mobile-nav-bar::part(navigation-bar) {
     background-color: var(--mtrl-sys-color-surface);
     border-radius: var(--mtrl-sys-shape-corner-extra-large);
     border: none;
-    min-height: calc(100dvh - 32px);
+    /* 16px top + 24px bottom padding of .m3-main-viewport = 40px. */
+    min-height: calc(100dvh - 40px);
     padding: 24px 28px;
   }
 }
