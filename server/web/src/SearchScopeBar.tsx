@@ -1,7 +1,11 @@
+import type { CSSProperties } from 'react'
+import { M3eAssistChip, M3eFilterChip } from '@m3e/react/chips'
+import { M3eDropdown, type M3eDropdownElement } from '@m3e/react/dropdown'
+import { M3eOption } from '@m3e/react/option'
+
 import { useTranslation } from 'react-i18next'
 import { SourceGroupSummary, SourceSummary, UNGROUPED_SOURCE_GROUP } from './api'
 import { Icon } from './icons'
-import { M3ChipSet, M3Select, type M3ChipSetItem } from './ui/m3'
 
 export function removeGroupSourceOverrides(selectedSourceIds: string[], groupMemberIds: string[]) {
   const members = new Set(groupMemberIds)
@@ -54,28 +58,16 @@ export function SearchScopeBar({
 
   const toggleGroup = onToggleGroup ?? onSelectGroup ?? (() => undefined)
 
-  const chipItems: M3ChipSetItem[] = [
-    ...(onOpenPicker
-      ? [{
-          key: '__picker__',
-          label: pickerLabel,
-          variant: 'assist' as const,
-          icon: <Icon name="sliders" size={14} />,
-          onClick: onOpenPicker,
-          title: t('search.scopePickerAria', '打开搜索范围选择器'),
-        }]
-      : []),
+  const chipItems = [
     {
       key: '__all__',
       label: t('search.scopeAll'),
-      variant: 'filter',
       selected: allSelected,
       onClick: onSelectAll,
     },
     ...enabledGroups.map(group => ({
       key: `group:${group.name}`,
       label: `${group.name} (${group.enabledCount})`,
-      variant: 'filter' as const,
       selected: groupSet.has(group.name),
       onClick: () => toggleGroup(group.name),
     })),
@@ -86,7 +78,6 @@ export function SearchScopeBar({
           label: ungroupedEnabledCount !== undefined
             ? `${t('search.scopeUngrouped')} (${ungroupedEnabledCount})`
             : t('search.scopeUngrouped'),
-          variant: 'filter' as const,
           selected: groupSet.has(UNGROUPED_SOURCE_GROUP),
           onClick: () => toggleGroup(UNGROUPED_SOURCE_GROUP),
         }]),
@@ -94,22 +85,51 @@ export function SearchScopeBar({
 
   return (
     <div className="m3-row-wrap" role="group" aria-label={t('search.scopeLabel')}>
-      <M3ChipSet
-        selection="multiple"
-        aria-label={t('search.scopeLabel')}
-        items={chipItems}
-      />
+      <div role="group" className="m3-chip-set-inline" aria-label={t('search.scopeLabel')}>
+        {onOpenPicker && (
+          <M3eAssistChip title={t('search.scopePickerAria', '打开搜索范围选择器')} onClick={onOpenPicker}>
+            <Icon slot="icon" name="sliders" size={14} />
+            {pickerLabel}
+          </M3eAssistChip>
+        )}
+        {chipItems.map(item => (
+          <M3eFilterChip
+            key={item.key}
+            selected={item.selected}
+            onBeforeInput={event => event.preventDefault()}
+            onClick={item.onClick}
+          >
+            {item.label}
+          </M3eFilterChip>
+        ))}
+      </div>
       {!onOpenPicker && sources && onSelectSource ? (
-        <M3Select
-          aria-label={t('search.singleSourceAria')}
+        <M3eDropdown
           value={selectedSourceId}
-          onChange={onSelectSource}
-          style={{ width: 180 }}
-          options={[
-            { value: '', label: t('search.unlimited') },
-            ...sources.map(source => ({ value: source.id, label: source.name })),
-          ]}
-        />
+          aria-label={t('search.singleSourceAria')}
+          className="m3-select-inner"
+          style={Object.assign({ width: '100%', '--md-sys-density-scale': '0' } as CSSProperties, {
+            width: 180,
+          })}
+          onChange={e => {
+            const value = (e.currentTarget as M3eDropdownElement).value
+            const nextValue = typeof value === 'string' ? value : ''
+            if (nextValue !== selectedSourceId) {
+              onSelectSource(nextValue)
+            }
+          }}
+        >
+          {(
+            [
+              { value: '', label: t('search.unlimited') },
+              ...sources.map(source => ({ value: source.id, label: source.name })),
+            ] as Array<{ value: string; label: string; disabled?: boolean }>
+          ).map(opt => (
+            <M3eOption key={opt.value} value={opt.value} disabled={opt.disabled}>
+              {opt.label}
+            </M3eOption>
+          ))}
+        </M3eDropdown>
       ) : null}
     </div>
   )

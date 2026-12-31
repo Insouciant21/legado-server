@@ -1,6 +1,11 @@
 import { useState } from 'react'
+import type { ReactNode } from 'react'
+import { M3eButton } from '@m3e/react/button'
+import { M3eDialog } from '@m3e/react/dialog'
+import { M3eLoadingIndicator } from '@m3e/react/loading-indicator'
+import { M3eButtonSegment, M3eSegmentedButton } from '@m3e/react/segmented-button'
+import { M3eSlider, M3eSliderThumb } from '@m3e/react/slider'
 import { useTranslation } from 'react-i18next'
-import { M3Button, M3Dialog, M3Segmented, M3Slider, M3Tag } from './ui/m3'
 
 export const MIN_BOOK_CACHE_CONCURRENCY = 1
 export const MAX_BOOK_CACHE_CONCURRENCY = 9
@@ -66,51 +71,117 @@ export function CacheConcurrencyDialog({
   }
 
   return (
-    <M3Dialog
-      open
-      onClose={() => { if (!busy) onCancel() }}
-      closeOnEsc={!busy}
-      closeOnOverlayClick={!busy}
-      zIndex={2600}
-      size="sm"
-      headline={t('shelf.cacheConcurrencyTitle', '章节并发数')}
-      actions={
-        <>
-          <M3Button variant="text" tone="neutral" disabled={busy} onClick={onCancel}>
-            {t('common.cancel', '取消')}
-          </M3Button>
-          <M3Button variant="filled" loading={busy} onClick={confirm}>
-            {busy ? t('shelf.startingCache', '启动中…') : '开始缓存'}
-          </M3Button>
-        </>
-      }
-    >
-      <div className="m3-stack m3-gap-4">
-        <div className="m3-between">
-          <span className="m3-body-sm m3-truncate m3-medium">{bookName}</span>
-          <M3Tag tone="primary">{chapterConcurrency} 并发 · {levelLabel}</M3Tag>
-        </div>
-
-        <M3Slider
-          min={MIN_BOOK_CACHE_CONCURRENCY}
-          max={MAX_BOOK_CACHE_CONCURRENCY}
-          step={1}
-          value={chapterConcurrency}
-          disabled={busy}
-          onChange={setChapterConcurrency}
-          aria-label="章节并发数"
-          className="m3-concurrency-slider"
-        />
-
-        <M3Segmented
-          fullWidth
-          value={PRESETS.includes(chapterConcurrency as (typeof PRESETS)[number]) ? String(chapterConcurrency) : ''}
-          onChange={value => {
-            if (!busy && value) setChapterConcurrency(Number(value))
-          }}
-          options={PRESETS.map(v => ({ value: String(v), label: `${v}`, disabled: busy }))}
-        />
+    <M3eDialog open className="m3-dialog m3-dialog-sm  " disableClose={busy} onClosed={onCancel}>
+      <div slot="header" className="m3-dialog-header-slot">
+        {t('shelf.cacheConcurrencyTitle', '章节并发数')}
       </div>
-    </M3Dialog>
+      <div className="m3-dialog-body">
+        <div className="m3-stack m3-gap-4">
+          <div className="m3-between">
+            <span className="m3-body-sm m3-truncate m3-medium">{bookName}</span>
+            <span className="m3-tag m3-tag-tonal m3-tag-primary">
+              <span className="m3-tag-label">
+                {chapterConcurrency} 并发 · {levelLabel}
+              </span>
+            </span>
+          </div>
+
+          <M3eSlider
+            min={MIN_BOOK_CACHE_CONCURRENCY}
+            max={MAX_BOOK_CACHE_CONCURRENCY}
+            step={1}
+            labelled
+            discrete
+            disabled={busy}
+            aria-label="章节并发数"
+            className="m3-slider m3-concurrency-slider"
+            style={{ width: '100%' }}
+            onInput={e => {
+              const value = (e.target as unknown as { value: number | null }).value
+              if (value != null && Number.isFinite(Number(value)) && Number(value) !== chapterConcurrency) {
+                setChapterConcurrency(Number(value))
+              }
+            }}
+          >
+            <M3eSliderThumb value={chapterConcurrency} />
+          </M3eSlider>
+
+          <M3eSegmentedButton
+            className="m3-connected-group m3-connected-group-full"
+            style={{ width: '100%' }}
+          >
+            {(
+              PRESETS.map(v => ({ value: String(v), label: `${v}`, disabled: busy })) as ReadonlyArray<{
+                value: string
+                label: string
+                icon?: ReactNode
+                disabled?: boolean
+              }>
+            ).map(option => (
+              <M3eButtonSegment
+                key={option.value}
+                value={option.value}
+                checked={
+                  option.value ===
+                  (PRESETS.includes(chapterConcurrency as (typeof PRESETS)[number])
+                    ? String(chapterConcurrency)
+                    : '')
+                }
+                disabled={option.disabled}
+                onBeforeInput={e => e.preventDefault()}
+                onClick={() => {
+                  if (option.disabled) return
+                  if (
+                    option.value !==
+                    (PRESETS.includes(chapterConcurrency as (typeof PRESETS)[number])
+                      ? String(chapterConcurrency)
+                      : '')
+                  ) {
+                    if (!busy && option.value) setChapterConcurrency(Number(option.value))
+                  }
+                }}
+              >
+                {option.icon ? <span slot="icon">{option.icon}</span> : null}
+                {option.label}
+              </M3eButtonSegment>
+            ))}
+          </M3eSegmentedButton>
+        </div>
+      </div>
+      <div slot="actions" className="m3-dialog-actions m3-dialog-actions-end">
+        {
+          <>
+            <M3eButton
+              variant="text"
+              size="small"
+              type="button"
+              disabled={busy}
+              data-tone="neutral"
+              className="m3-btn"
+              onClick={e => {
+                if (e.defaultPrevented || busy) return
+                onCancel?.()
+              }}
+            >
+              {t('common.cancel', '取消')}
+            </M3eButton>
+            <M3eButton
+              variant="filled"
+              size="small"
+              type="button"
+              loading={busy}
+              className="m3-btn"
+              onClick={e => {
+                if (e.defaultPrevented || busy) return
+                confirm?.()
+              }}
+            >
+              <M3eLoadingIndicator slot="loading-indicator" />
+              {busy ? t('shelf.startingCache', '启动中…') : '开始缓存'}
+            </M3eButton>
+          </>
+        }
+      </div>
+    </M3eDialog>
   )
 }

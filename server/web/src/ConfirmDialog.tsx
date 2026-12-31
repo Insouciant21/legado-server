@@ -1,6 +1,8 @@
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import { useEffect, useState, useSyncExternalStore, type CSSProperties } from 'react'
 import { installConfirmDialogHistoryGuard } from './appHistory'
-import { M3Button, M3Dialog, M3TextField } from './ui/m3'
+import { M3eButton } from '@m3e/react/button'
+import { M3eDialog } from '@m3e/react/dialog'
+import { M3eTextField } from '@m3e/react/text-field'
 
 export interface ConfirmDialogOptions {
   title?: string
@@ -56,9 +58,7 @@ const queue: DialogRequest[] = []
 const listeners = new Set<() => void>()
 
 function emitChange(): void {
-  for (const listener of listeners) {
-    listener()
-  }
+  for (const listener of listeners) listener()
 }
 
 function subscribe(listener: () => void): () => void {
@@ -77,7 +77,7 @@ function getServerSnapshot(): DialogRequest | null {
 }
 
 const FOCUSABLE_CONTROL_SELECTOR =
-  'm-icon-button:not([disabled]), m-button:not([disabled]), button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+  'm3e-icon-button:not([disabled]), m3e-button:not([disabled]), button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
 
 function isElementVisibleForFocus(el: HTMLElement): boolean {
   if (!el.isConnected) return false
@@ -116,11 +116,11 @@ function findEnclosingMenuHost(start: HTMLElement): HTMLElement | null {
   let node: Node | null = start
   while (node) {
     if (node instanceof HTMLElement) {
-      if (node.tagName === 'M-MENU') return node
+      if (node.tagName === 'M3E-MENU') return node
       const role = node.getAttribute('role')
       if (role === 'menu') {
         const root = node.getRootNode()
-        if (root instanceof ShadowRoot && root.host instanceof HTMLElement && root.host.tagName === 'M-MENU') {
+        if (root instanceof ShadowRoot && root.host instanceof HTMLElement && root.host.tagName === 'M3E-MENU') {
           return root.host
         }
         return node
@@ -137,18 +137,11 @@ function findEnclosingMenuHost(start: HTMLElement): HTMLElement | null {
 }
 
 function resolveMenuTrigger(menuHost: HTMLElement): HTMLElement | null {
-  const anchored = (menuHost as HTMLElement & { anchor?: unknown }).anchor
-  if (anchored instanceof HTMLElement) {
-    const control = findFocusableIn(anchored)
-    if (control) return control
-  }
   const dropdownTrigger = menuHost.closest('.m3-dropdown-root')?.querySelector<HTMLElement>('.m3-dropdown-trigger') ?? null
   if (dropdownTrigger) {
     const control = findFocusableIn(dropdownTrigger)
     if (control) return control
   }
-  const splitButton = menuHost.closest('m-split-button')
-  if (splitButton instanceof HTMLElement) return splitButton
   return null
 }
 
@@ -173,7 +166,7 @@ function isFocusLost(): boolean {
   const current = document.activeElement
   if (!current || current === document.body || current === document.documentElement) return true
   if (!(current instanceof HTMLElement)) return true
-  if (current.tagName === 'M-MENU') return true
+  if (current.tagName === 'M3E-MENU') return true
   return !isElementVisibleForFocus(current)
 }
 
@@ -239,19 +232,11 @@ export function isConfirmDialogOpen(): boolean {
   return activeRequest !== null
 }
 
-/**
- * Cancels any active and queued confirm/prompt dialogs (resolving to `false` / `null`).
- * Used when navigation or history traversal must abort pending confirmation state.
- */
 export function cancelAllConfirmDialogs(restoreFocus = true): void {
   if (!activeRequest && queue.length === 0) return
   cancelAllPending(restoreFocus)
 }
 
-/**
- * Opens an MD3 Expressive confirmation modal and resolves to `true` on confirm
- * or `false` on cancel / Escape / backdrop dismissal.
- */
 export function confirmDialog(optionsOrMessage: string | ConfirmDialogOptions): Promise<boolean> {
   if (typeof document === 'undefined') return Promise.resolve(false)
   const opts: ConfirmDialogOptions = typeof optionsOrMessage === 'string'
@@ -273,10 +258,6 @@ export function confirmDialog(optionsOrMessage: string | ConfirmDialogOptions): 
   })
 }
 
-/**
- * Opens an MD3 Expressive input prompt modal and resolves to the entered string
- * (which may be empty when allowed) or `null` on cancel / Escape / backdrop dismissal.
- */
 export function promptDialog(options: PromptDialogOptions): Promise<string | null> {
   if (typeof document === 'undefined') return Promise.resolve(null)
   return new Promise<string | null>(resolve => {
@@ -297,62 +278,99 @@ export function promptDialog(options: PromptDialogOptions): Promise<string | nul
   })
 }
 
+const DIALOG_MAX_WIDTH: CSSProperties = {
+  '--m3e-dialog-max-width': 'min(420px, calc(100vw - 32px))',
+} as CSSProperties
+
 function PromptDialogView({ active }: { active: PromptRequest }) {
   const [inputValue, setInputValue] = useState(active.defaultValue)
+  const [open, setOpen] = useState(true)
+
+  const closeWith = (value: string | null) => {
+    setOpen(false)
+    settleActive(value)
+  }
 
   return (
-    <M3Dialog
-      open
-      size="sm"
-      headline={active.title}
-      onClose={() => settleActive(null)}
-      actions={
-        <>
-          <M3Button variant="text" tone="neutral" onClick={() => settleActive(null)}>
-            {active.cancelLabel}
-          </M3Button>
-          <M3Button variant="filled" tone="primary" onClick={() => settleActive(inputValue)}>
-            {active.confirmLabel}
-          </M3Button>
-        </>
-      }
-    >
+    <M3eDialog open={open} closeLabel="关闭" style={DIALOG_MAX_WIDTH} onClosed={() => settleActive(null)}>
+      <span slot="header" className="m3-dialog-headline-text">
+        {active.title}
+      </span>
       <div className="m3-stack m3-gap-3">
         {active.message && (
           <div
             className="m3-body-md"
-            style={{
-              whiteSpace: 'pre-wrap',
-              overflowWrap: 'anywhere',
-              wordBreak: 'break-word',
-            }}
+            style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', wordBreak: 'break-word' }}
           >
             {active.message}
           </div>
         )}
-        <M3TextField
+        <M3eTextField
           label={active.label}
           placeholder={active.placeholder}
           value={inputValue}
-          onChange={setInputValue}
-          autoFocus
+          onInput={e => setInputValue((e.currentTarget as unknown as { value: string }).value)}
+          ref={el => {
+            if (el) window.setTimeout(() => el.focus(), 80)
+          }}
           onKeyDown={event => {
             if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
               event.preventDefault()
-              settleActive(inputValue)
+              closeWith(inputValue)
             }
           }}
         />
       </div>
-    </M3Dialog>
+      <div slot="actions" className="m3-dialog-actions m3-dialog-actions-end">
+        <M3eButton variant="text" onClick={() => closeWith(null)}>
+          {active.cancelLabel}
+        </M3eButton>
+        <M3eButton variant="filled" onClick={() => closeWith(inputValue)}>
+          {active.confirmLabel}
+        </M3eButton>
+      </div>
+    </M3eDialog>
+  )
+}
+
+function ActiveConfirmDialog({ active }: { active: ConfirmRequest }) {
+  const [open, setOpen] = useState(true)
+
+  const closeWith = (value: boolean) => {
+    setOpen(false)
+    settleActive(value)
+  }
+
+  return (
+    <M3eDialog open={open} closeLabel="关闭" style={DIALOG_MAX_WIDTH} onClosed={() => settleActive(false)}>
+      <span slot="header" className="m3-dialog-headline-text">
+        {active.title}
+      </span>
+      <div
+        className="m3-body-md"
+        style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', wordBreak: 'break-word' }}
+      >
+        {active.message}
+      </div>
+      <div slot="actions" className="m3-dialog-actions m3-dialog-actions-end">
+        <M3eButton variant="text" onClick={() => closeWith(false)}>
+          {active.cancelLabel}
+        </M3eButton>
+        <M3eButton
+          variant="filled"
+          data-tone={active.tone === 'danger' ? 'danger' : 'primary'}
+          onClick={() => closeWith(true)}
+        >
+          {active.confirmLabel}
+        </M3eButton>
+      </div>
+    </M3eDialog>
   )
 }
 
 export function ConfirmDialogHost() {
   const active = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot)
 
-  // Block global save shortcuts (Ctrl/Cmd+S) from leaking through an open
-  // confirmation or prompt modal to an underlying editor listener.
   useEffect(() => {
     if (!active) return undefined
     const blockSaveShortcut = (event: KeyboardEvent) => {
@@ -380,36 +398,7 @@ export function ConfirmDialogHost() {
   if (!active) return null
 
   if (active.kind === 'confirm') {
-    return (
-      <M3Dialog
-        key={active.id}
-        open
-        size="sm"
-        headline={active.title}
-        onClose={() => settleActive(false)}
-        actions={
-          <>
-            <M3Button variant="text" tone="neutral" onClick={() => settleActive(false)}>
-              {active.cancelLabel}
-            </M3Button>
-            <M3Button variant="filled" tone={active.tone} onClick={() => settleActive(true)}>
-              {active.confirmLabel}
-            </M3Button>
-          </>
-        }
-      >
-        <div
-          className="m3-body-md"
-          style={{
-            whiteSpace: 'pre-wrap',
-            overflowWrap: 'anywhere',
-            wordBreak: 'break-word',
-          }}
-        >
-          {active.message}
-        </div>
-      </M3Dialog>
-    )
+    return <ActiveConfirmDialog key={active.id} active={active} />
   }
 
   return <PromptDialogView key={active.id} active={active} />

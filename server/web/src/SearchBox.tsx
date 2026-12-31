@@ -1,8 +1,9 @@
-import React, { useEffect, useRef } from 'react'
+import { useRef } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Search } from 'material/react'
+import { M3eButton } from '@m3e/react/button'
+import { M3eLoadingIndicator } from '@m3e/react/loading-indicator'
+import { M3eSearchBar } from '@m3e/react/search'
 import { Icon } from './icons'
-import { M3Button, M3Spinner } from './ui/m3'
 
 export interface SearchBoxProps {
   keyword: string
@@ -14,23 +15,9 @@ export interface SearchBoxProps {
 
 export function SearchBox({ keyword, loading, onChange, onSubmit, onStop }: SearchBoxProps) {
   const { t } = useTranslation()
-  const searchRef = useRef<HTMLElement | null>(null)
   const composingRef = useRef(false)
   const canSubmit = keyword.trim().length > 0
   const placeholder = t('library.searchPlaceholder', '输入书名或作者')
-
-  useEffect(() => {
-    const el = searchRef.current
-    if (!el) return
-    const onCompositionStart = () => { composingRef.current = true }
-    const onCompositionEnd = () => { composingRef.current = false }
-    el.addEventListener('compositionstart', onCompositionStart)
-    el.addEventListener('compositionend', onCompositionEnd)
-    return () => {
-      el.removeEventListener('compositionstart', onCompositionStart)
-      el.removeEventListener('compositionend', onCompositionEnd)
-    }
-  }, [])
 
   const triggerSubmit = (value = keyword) => {
     if (value.trim().length > 0 && !loading) onSubmit()
@@ -44,57 +31,91 @@ export function SearchBox({ keyword, loading, onChange, onSubmit, onStop }: Sear
         triggerSubmit()
       }}
     >
-      <Search
-        ref={searchRef as never}
+      <M3eSearchBar
         className="m3-search-control"
-        variant="divided"
-        fullWidth
-        minWidth="0"
-        maxWidth="100%"
-        noExpandOnFocus
-        value={keyword}
-        placeholder={placeholder}
-        aria-label={placeholder}
-        onInput={event => {
-          const next = (event as CustomEvent<{ value?: string }>).detail?.value ?? ''
-          onChange(next)
+        clearable
+        clearLabel={t('common.clear', '清空')}
+        onClear={() => {
+          composingRef.current = false
+          onChange('')
         }}
-        onChange={event => {
-          if (composingRef.current) return
-          const next = (event as CustomEvent<{ value?: string }>).detail?.value ?? keyword
-          triggerSubmit(next)
-        }}
-      />
-      {loading && (
-        <M3Spinner
-          size={18}
-          className="m3-search-spinner"
-          label={t('library.searching', '正在搜索')}
+        style={{ '--m3e-search-bar-width': '100%', minWidth: 0, width: '100%' } as React.CSSProperties}
+      >
+        <Icon slot="leading" name="search" size={20} />
+        <input
+          slot="input"
+          type="search"
+          value={keyword}
+          placeholder={placeholder}
+          aria-label={placeholder}
+          autoComplete="off"
+          spellCheck={false}
+          enterKeyHint="search"
+          onCompositionStart={() => {
+            composingRef.current = true
+          }}
+          onCompositionEnd={() => {
+            composingRef.current = false
+          }}
+          onChange={event => {
+            const next = event.currentTarget.value
+            onChange(next)
+            if (next === '') {
+              // Clearing via native search input / clear affordance
+              composingRef.current = false
+            }
+          }}
+          onKeyDown={event => {
+            if (event.key === 'Enter' && !event.nativeEvent.isComposing && !composingRef.current) {
+              event.preventDefault()
+              triggerSubmit(event.currentTarget.value)
+            }
+          }}
         />
+      </M3eSearchBar>
+      {loading && (
+        <span
+          className="m3-search-spinner"
+          role="status"
+          aria-label={t('library.searching', '正在搜索')}
+          style={{ display: 'inline-flex', alignItems: 'center', flexShrink: 0 }}
+        >
+          <M3eLoadingIndicator
+            style={
+              {
+                '--m3e-loading-indicator-active-indicator-size': '20px',
+                '--m3e-loading-indicator-container-size': '20px',
+                width: 20,
+                height: 20,
+              } as React.CSSProperties
+            }
+          />
+        </span>
       )}
       {loading ? (
-        <M3Button
+        <M3eButton
           type="button"
-          size="sm"
+          size="small"
           variant="tonal"
-          tone="danger"
-          onClick={onStop}
-          icon={<Icon name="stop" size={14} />}
+          data-tone="danger"
+          className="m3-btn m3-btn-sm"
+          onClick={() => onStop()}
           style={{ flexShrink: 0 }}
         >
+          <Icon slot="icon" name="stop" size={14} />
           {t('library.stopSearch', '停止')}
-        </M3Button>
+        </M3eButton>
       ) : (
-        <M3Button
-          type="button"
-          onClick={() => triggerSubmit()}
-          size="sm"
+        <M3eButton
+          type="submit"
+          size="small"
           variant="filled"
+          className="m3-btn m3-btn-sm"
           disabled={!canSubmit}
           style={{ flexShrink: 0 }}
         >
           {t('library.startSearch', '搜索')}
-        </M3Button>
+        </M3eButton>
       )}
     </form>
   )

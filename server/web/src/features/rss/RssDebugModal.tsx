@@ -1,17 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
+import type { CSSProperties } from 'react'
+import { M3eButton } from '@m3e/react/button'
+import { M3eCard } from '@m3e/react/card'
+import { M3eDialog } from '@m3e/react/dialog'
+import { M3eIconButton } from '@m3e/react/icon-button'
+import { M3eLoadingIndicator } from '@m3e/react/loading-indicator'
+import { M3eTextField, type M3eTextFieldElement } from '@m3e/react/text-field'
 import { api, type RssArticleSummary, type RssDebugEvent } from '../../api'
 import { Icon } from '../../icons'
-import {
-  M3Alert,
-  M3Button,
-  M3Card,
-  M3Collapse,
-  M3Dialog,
-  M3IconButton,
-  M3Spinner,
-  M3Tag,
-  M3TextField,
-} from '../../ui/m3'
 
 type Props = {
   sourceId: string
@@ -111,154 +107,249 @@ export function RssDebugModal({ sourceId, sourceName, initialKey = '', onClose }
   const lastListSrc = [...events].reverse().find(e => e.listSrc)?.listSrc ?? null
 
   return (
-    <M3Dialog
+    <M3eDialog
       open
-      onClose={() => {
+      className="m3-dialog m3-dialog-lg  "
+      onClosed={() => {
         stopStream(true)
         onClose()
       }}
-      size="lg"
-      zIndex={2660}
-      headline={
-        <div className="m3-between m3-gap-2">
-          <div className="m3-row">
-            <Icon name="bug" size={18} />
-            <span className="m3-truncate">调试订阅源 · {sourceName}</span>
+    >
+      <div slot="header" className="m3-dialog-header-slot">
+        {
+          <div className="m3-between m3-gap-2">
+            <div className="m3-row">
+              <Icon name="bug" size={18} />
+              <span className="m3-truncate">调试订阅源 · {sourceName}</span>
+            </div>
+            <M3eIconButton
+              variant="standard"
+              size="extra-small"
+              aria-label="关闭"
+              className="m3-icon-btn m3-icon-btn-sm"
+              onClick={e => {
+                if (e.defaultPrevented) return
+                stopStream(true)
+                onClose()
+              }}
+            >
+              <Icon name="close" size={18} />
+            </M3eIconButton>
           </div>
-          <M3IconButton
-            size="sm"
-            aria-label="关闭"
-            onClick={() => {
+        }
+      </div>
+      <div className="m3-dialog-body">
+        <div className="m3-stack">
+          <div className="m3-row-wrap m3-gap-2" style={{ alignItems: 'flex-start' }}>
+            <M3eTextField
+              type="text"
+              value={key}
+              label="调试入口"
+              placeholder="例如：默认 或 https://example.invalid/feed.xml"
+              hintText="分类名或指定 URL，留空自动从首分类开始"
+              onInput={event => setKey?.((event.currentTarget as M3eTextFieldElement).value)}
+              onKeyDown={e => {
+                if (e.defaultPrevented) return
+                if (e.key === 'Enter' && !running) {
+                  e.preventDefault()
+                  void startDebug()
+                }
+              }}
+              className="m3-text-field"
+              style={Object.assign({ width: '100%' } as CSSProperties, { flex: '1 1 180px', minWidth: 0 })}
+            ></M3eTextField>
+            {running ? (
+              <M3eButton
+                variant="outlined"
+                size="small"
+                type="button"
+                data-tone="danger"
+                className="m3-btn m3-rss-debug-action-btn"
+                onClick={e => {
+                  if (e.defaultPrevented) return
+                  stopStream(true)
+                }}
+              >
+                <span slot="icon" className="m3-slot-icon">
+                  {<Icon name="stop" size={15} />}
+                </span>
+                停止
+              </M3eButton>
+            ) : (
+              <M3eButton
+                variant="filled"
+                size="small"
+                type="button"
+                className="m3-btn m3-rss-debug-action-btn"
+                onClick={e => {
+                  if (e.defaultPrevented) return
+                  void startDebug()
+                }}
+              >
+                <span slot="icon" className="m3-slot-icon">
+                  {<Icon name="play" size={15} />}
+                </span>
+                开始调试
+              </M3eButton>
+            )}
+          </div>
+
+          {error && (
+            <div className="m3-card m3-alert-card m3-alert-error">
+              <div role="alert" className="m3-alert">
+                <span className="m3-alert-icon">{<Icon name="alert" size={18} />}</span>
+                <div className="m3-alert-body">
+                  <div className="m3-alert-content">{error}</div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          <M3eCard
+            variant="outlined"
+            className="m3-card m3-card-outlined"
+            style={{ '--legado-card-padding': '12px', maxHeight: 260, overflowY: 'auto' } as CSSProperties}
+          >
+            <div className="m3-card-body">
+              {events.length === 0 ? (
+                <div className="m3-body-sm m3-muted" style={{ padding: '12px 4px' }}>
+                  {running ? (
+                    <div className="m3-row">
+                      <M3eLoadingIndicator
+                        variant="uncontained"
+                        aria-label="Loading"
+                        className="m3-loading-indicator"
+                        style={
+                          {
+                            '--m3e-loading-indicator-active-indicator-size': '16px',
+                            '--m3e-loading-indicator-container-size': '16px',
+                            width: '16px',
+                            height: '16px',
+                            flexShrink: 0,
+                          } as CSSProperties
+                        }
+                      />
+                      <span>正在运行调试（任务 {runId}）…</span>
+                    </div>
+                  ) : (
+                    '点击「开始调试」查看分类解析、列表抓取、条目标签与正文提取日志。'
+                  )}
+                </div>
+              ) : (
+                <div className="m3-stack m3-gap-1-5">
+                  {events.map(ev => (
+                    <div key={ev.seq} className="m3-row" style={{ gap: 8, alignItems: 'flex-start' }}>
+                      <span
+                        className={[
+                          'm3-tag',
+                          'm3-tag-' + 'tonal',
+                          'm3-tag-' + (ev.state < 0 ? 'error' : ev.finished ? 'success' : 'neutral'),
+                        ]
+                          .filter(Boolean)
+                          .join(' ')}
+                      >
+                        <span className="m3-tag-label">{ev.stage}</span>
+                      </span>
+                      <span
+                        className="m3-body-xs m3-mono"
+                        style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', flex: 1 }}
+                      >
+                        {ev.message}
+                      </span>
+                    </div>
+                  ))}
+                  {running && (
+                    <div className="m3-row m3-body-xs m3-muted" style={{ gap: 8, paddingTop: 4 }}>
+                      <M3eLoadingIndicator
+                        variant="uncontained"
+                        aria-label="Loading"
+                        className="m3-loading-indicator"
+                        style={
+                          {
+                            '--m3e-loading-indicator-active-indicator-size': '14px',
+                            '--m3e-loading-indicator-container-size': '14px',
+                            width: '14px',
+                            height: '14px',
+                            flexShrink: 0,
+                          } as CSSProperties
+                        }
+                      />
+                      <span>持续接收调试事件…</span>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </M3eCard>
+
+          {previewArticles.length > 0 && (
+            <div className="m3-stack m3-gap-1-5">
+              <span className="m3-title-sm">列表预览（{previewArticles.length} 条）</span>
+              <div className="m3-stack" style={{ gap: 6, maxHeight: 160, overflowY: 'auto' }}>
+                {previewArticles.slice(0, 8).map(item => (
+                  <M3eCard
+                    key={item.id}
+                    variant="outlined"
+                    className="m3-card m3-card-outlined"
+                    style={{ '--legado-card-padding': '8px 10px' } as CSSProperties}
+                  >
+                    <div className="m3-card-body">
+                      <div className="m3-title-sm m3-truncate">{item.title}</div>
+                      <div className="m3-body-xs m3-muted m3-mono m3-truncate">{item.link}</div>
+                    </div>
+                  </M3eCard>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {(lastListSrc || lastContentSrc) && (
+            <div className="m3-card m3-collapse-card">
+              <details className="m3-collapse">
+                <summary className="m3-collapse-summary">
+                  <span className="m3-collapse-label">{'查看原始抓取片段（调试）'}</span>
+                  <span className="m3-collapse-chevron" aria-hidden="true">
+                    <Icon name="chevronDown" size={18} />
+                  </span>
+                </summary>
+                <hr className="m3-divider-hr" />
+                <div className="m3-collapse-body">
+                  <div className="m3-stack m3-gap-2">
+                    {lastListSrc && (
+                      <pre className="m3-code-block" style={{ maxHeight: 140 }}>
+                        {lastListSrc.slice(0, 3000)}
+                      </pre>
+                    )}
+                    {lastContentSrc && (
+                      <pre className="m3-code-block" style={{ maxHeight: 140 }}>
+                        {lastContentSrc.slice(0, 3000)}
+                      </pre>
+                    )}
+                  </div>
+                </div>
+              </details>
+            </div>
+          )}
+        </div>
+      </div>
+      <div slot="actions" className="m3-dialog-actions m3-dialog-actions-end">
+        {
+          <M3eButton
+            variant="outlined"
+            size="small"
+            type="button"
+            data-tone="neutral"
+            className="m3-btn"
+            onClick={e => {
+              if (e.defaultPrevented) return
               stopStream(true)
               onClose()
             }}
           >
-            <Icon name="close" size={18} />
-          </M3IconButton>
-        </div>
-      }
-      actions={
-        <M3Button
-          variant="outlined"
-          tone="neutral"
-          onClick={() => {
-            stopStream(true)
-            onClose()
-          }}
-        >
-          关闭
-        </M3Button>
-      }
-    >
-      <div className="m3-stack">
-        <div className="m3-row-wrap m3-gap-2" style={{ alignItems: 'flex-start' }}>
-          <M3TextField
-            label="调试入口"
-            helper="分类名或指定 URL，留空自动从首分类开始"
-            value={key}
-            placeholder="例如：默认 或 https://example.invalid/feed.xml"
-            onChange={setKey}
-            style={{ flex: '1 1 180px', minWidth: 0 }}
-            onKeyDown={e => {
-              if (e.key === 'Enter' && !running) {
-                e.preventDefault()
-                void startDebug()
-              }
-            }}
-          />
-          {running ? (
-            <M3Button
-              variant="outlined"
-              tone="danger"
-              icon={<Icon name="stop" size={15} />}
-              onClick={() => stopStream(true)}
-              className="m3-rss-debug-action-btn"
-            >
-              停止
-            </M3Button>
-          ) : (
-            <M3Button
-              variant="filled"
-              icon={<Icon name="play" size={15} />}
-              onClick={() => void startDebug()}
-              className="m3-rss-debug-action-btn"
-            >
-              开始调试
-            </M3Button>
-          )}
-        </div>
-
-        {error && (
-          <M3Alert tone="error" icon={<Icon name="alert" size={18} />}>
-            {error}
-          </M3Alert>
-        )}
-
-        <M3Card variant="outlined" style={{ padding: 12, maxHeight: 260, overflowY: 'auto' }}>
-          {events.length === 0 ? (
-            <div className="m3-body-sm m3-muted" style={{ padding: '12px 4px' }}>
-              {running ? (
-                <div className="m3-row">
-                  <M3Spinner size={16} />
-                  <span>正在运行调试（任务 {runId}）…</span>
-                </div>
-              ) : (
-                '点击「开始调试」查看分类解析、列表抓取、条目标签与正文提取日志。'
-              )}
-            </div>
-          ) : (
-            <div className="m3-stack m3-gap-1-5">
-              {events.map(ev => (
-                <div key={ev.seq} className="m3-row" style={{ gap: 8, alignItems: 'flex-start' }}>
-                  <M3Tag tone={ev.state < 0 ? 'error' : ev.finished ? 'success' : 'neutral'}>
-                    {ev.stage}
-                  </M3Tag>
-                  <span className="m3-body-xs m3-mono" style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', flex: 1 }}>
-                    {ev.message}
-                  </span>
-                </div>
-              ))}
-              {running && (
-                <div className="m3-row m3-body-xs m3-muted" style={{ gap: 8, paddingTop: 4 }}>
-                  <M3Spinner size={14} />
-                  <span>持续接收调试事件…</span>
-                </div>
-              )}
-            </div>
-          )}
-        </M3Card>
-
-        {previewArticles.length > 0 && (
-          <div className="m3-stack m3-gap-1-5">
-            <span className="m3-title-sm">列表预览（{previewArticles.length} 条）</span>
-            <div className="m3-stack" style={{ gap: 6, maxHeight: 160, overflowY: 'auto' }}>
-              {previewArticles.slice(0, 8).map(item => (
-                <M3Card key={item.id} variant="outlined" style={{ padding: '8px 10px' }}>
-                  <div className="m3-title-sm m3-truncate">{item.title}</div>
-                  <div className="m3-body-xs m3-muted m3-mono m3-truncate">{item.link}</div>
-                </M3Card>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {(lastListSrc || lastContentSrc) && (
-          <M3Collapse summary="查看原始抓取片段（调试）">
-            <div className="m3-stack m3-gap-2">
-              {lastListSrc && (
-                <pre className="m3-code-block" style={{ maxHeight: 140 }}>
-                  {lastListSrc.slice(0, 3000)}
-                </pre>
-              )}
-              {lastContentSrc && (
-                <pre className="m3-code-block" style={{ maxHeight: 140 }}>
-                  {lastContentSrc.slice(0, 3000)}
-                </pre>
-              )}
-            </div>
-          </M3Collapse>
-        )}
+            关闭
+          </M3eButton>
+        }
       </div>
-    </M3Dialog>
+    </M3eDialog>
   )
 }

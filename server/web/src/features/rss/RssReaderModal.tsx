@@ -1,17 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import type { CSSProperties } from 'react'
+import { M3eButton } from '@m3e/react/button'
+import { M3eDialog } from '@m3e/react/dialog'
+import { M3eDropdown, type M3eDropdownElement } from '@m3e/react/dropdown'
+import { M3eIconButton } from '@m3e/react/icon-button'
+import { M3eLoadingIndicator } from '@m3e/react/loading-indicator'
+import { M3eOption } from '@m3e/react/option'
+import { M3eTextField, type M3eTextFieldElement } from '@m3e/react/text-field'
 import { api, type RssArticleContentResponse } from '../../api'
 import { Icon } from '../../icons'
 import { toast } from '../../Toast'
-import {
-  M3Alert,
-  M3Button,
-  M3Dialog,
-  M3IconButton,
-  M3Select,
-  M3Spinner,
-  M3Tag,
-  M3TextField,
-} from '../../ui/m3'
 
 type Props = {
   sourceId: string
@@ -195,190 +193,376 @@ export function RssReaderModal({
   const mediaSrc = content?.mediaProxyUrl || safeExternalHttpUrl(content?.mediaUrl) || ''
 
   return (
-    <M3Dialog
-      open
-      onClose={onClose}
-      size="lg"
-      zIndex={2700}
-      headline={
-        <div className="m3-between" style={{ gap: 8, alignItems: 'flex-start' }}>
-          <div className="m3-stack" style={{ gap: 4, flex: 1, minWidth: 0 }}>
-            <div className="m3-title-md" style={{ wordBreak: 'break-word' }}>
-              {content?.title || titleHint || '订阅正文'}
-            </div>
-            {(content?.origin || content?.pubDate || content?.sort) && (
-              <div className="m3-row-wrap m3-body-xs m3-muted">
-                {content.sort && <M3Tag tone="neutral">{content.sort}</M3Tag>}
-                {content.pubDate && <span>{content.pubDate}</span>}
-                {content.origin && <span className="m3-mono m3-truncate" style={{ maxWidth: 260 }}>{content.origin}</span>}
+    <M3eDialog open className="m3-dialog m3-dialog-lg  " onClosed={onClose}>
+      <div slot="header" className="m3-dialog-header-slot">
+        {
+          <div className="m3-between" style={{ gap: 8, alignItems: 'flex-start' }}>
+            <div className="m3-stack" style={{ gap: 4, flex: 1, minWidth: 0 }}>
+              <div className="m3-title-md" style={{ wordBreak: 'break-word' }}>
+                {content?.title || titleHint || '订阅正文'}
               </div>
-            )}
-          </div>
-          <div className="m3-row" style={{ gap: 4, flexShrink: 0 }}>
-            {!isStarMode && (
-              <M3IconButton
-                size="sm"
-                title="重新抓取正文"
-                aria-label="重新抓取正文"
-                disabled={loading}
-                onClick={() => void loadContent(true)}
-              >
-                <Icon name="refresh" size={17} />
-              </M3IconButton>
-            )}
-            <M3IconButton size="sm" aria-label="关闭" onClick={onClose}>
-              <Icon name="close" size={18} />
-            </M3IconButton>
-          </div>
-        </div>
-      }
-      actions={
-        <div className="m3-between" style={{ width: '100%', flexWrap: 'wrap', gap: 8 }}>
-          <div className="m3-row m3-gap-1-5">
-            {!isStarMode && (
-              <>
-                <M3Button size="xs" variant="outlined" tone="neutral" disabled={!hasPrev} onClick={onPrevArticle}>
-                  <Icon name="arrowLeft" size={14} /> 上一篇
-                </M3Button>
-                <M3Button size="xs" variant="outlined" tone="neutral" disabled={!hasNext} onClick={onNextArticle}>
-                  下一篇 <Icon name="arrowRight" size={14} />
-                </M3Button>
-              </>
-            )}
-          </div>
-          <div className="m3-row m3-wrap">
-            {safeLink && (
-              <M3Button
-                size="xs"
-                variant="outlined"
-                tone="neutral"
-                icon={<Icon name="externalLink" size={14} />}
-                onClick={() => window.open(safeLink, '_blank', 'noopener,noreferrer')}
-              >
-                打开原文
-              </M3Button>
-            )}
-            <M3Button variant="filled" tone="neutral" onClick={onClose}>
-              关闭
-            </M3Button>
-          </div>
-        </div>
-      }
-    >
-      <div className="m3-stack">
-        {content && (
-          <div className="m3-between" style={{ flexWrap: 'wrap', gap: 8, padding: '8px 10px', borderRadius: 12, background: 'var(--mtrl-sys-color-surface-container-low)' }}>
-            <div className="m3-row m3-wrap">
-              <M3Select
-                value={groupOptions.includes(starGroupChoice) || starGroupChoice === CUSTOM_GROUP_SENTINEL ? starGroupChoice : DEFAULT_STAR_GROUP}
-                onChange={v => void handleUpdateStarGroup(v)}
-                options={[
-                  ...groupOptions.map(name => ({ value: name, label: `分组：${name}` })),
-                  { value: CUSTOM_GROUP_SENTINEL, label: '+ 新建分组…' },
-                ]}
-                aria-label="收藏分组"
-                style={{ minWidth: 170 }}
-              />
-              {starGroupChoice === CUSTOM_GROUP_SENTINEL && (
-                <div className="m3-row m3-gap-1-5">
-                  <M3TextField
-                    value={customGroup}
-                    placeholder="输入分组名"
-                    onChange={setCustomGroup}
-                    style={{ width: 140 }}
-                  />
-                  <M3Button size="xs" variant="tonal" onClick={() => void handleApplyCustomGroup()}>
-                    确定
-                  </M3Button>
+              {(content?.origin || content?.pubDate || content?.sort) && (
+                <div className="m3-row-wrap m3-body-xs m3-muted">
+                  {content.sort && (
+                    <span className="m3-tag m3-tag-tonal m3-tag-neutral">
+                      <span className="m3-tag-label">{content.sort}</span>
+                    </span>
+                  )}
+                  {content.pubDate && <span>{content.pubDate}</span>}
+                  {content.origin && (
+                    <span className="m3-mono m3-truncate" style={{ maxWidth: 260 }}>
+                      {content.origin}
+                    </span>
+                  )}
                 </div>
               )}
             </div>
-            <M3Button
-              size="xs"
-              variant={content.isStarred ? 'tonal' : 'outlined'}
-              tone={content.isStarred ? 'primary' : 'neutral'}
-              loading={busyStar}
-              disabled={loading}
-              icon={<Icon name="star" size={14} />}
-              onClick={() => void handleToggleStar()}
+            <div className="m3-row" style={{ gap: 4, flexShrink: 0 }}>
+              {!isStarMode && (
+                <M3eIconButton
+                  variant="standard"
+                  size="extra-small"
+                  disabled={loading}
+                  title="重新抓取正文"
+                  aria-label="重新抓取正文"
+                  className="m3-icon-btn m3-icon-btn-sm"
+                  onClick={e => {
+                    if (e.defaultPrevented || loading) return
+                    void loadContent(true)
+                  }}
+                >
+                  <Icon name="refresh" size={17} />
+                </M3eIconButton>
+              )}
+              <M3eIconButton
+                variant="standard"
+                size="extra-small"
+                aria-label="关闭"
+                className="m3-icon-btn m3-icon-btn-sm"
+                onClick={e => {
+                  if (e.defaultPrevented) return
+                  onClose?.()
+                }}
+              >
+                <Icon name="close" size={18} />
+              </M3eIconButton>
+            </div>
+          </div>
+        }
+      </div>
+      <div className="m3-dialog-body">
+        <div className="m3-stack">
+          {content && (
+            <div
+              className="m3-between"
+              style={{
+                flexWrap: 'wrap',
+                gap: 8,
+                padding: '8px 10px',
+                borderRadius: 12,
+                background: 'var(--md-sys-color-surface-container-low)',
+              }}
             >
-              {content.isStarred ? '已收藏（取消）' : '加入收藏'}
-            </M3Button>
-          </div>
-        )}
-
-        {loading ? (
-          <div className="m3-empty-state" style={{ minHeight: 260 }}>
-            <div className="m3-row m3-gap-2-5">
-              <M3Spinner size={20} />
-              <span className="m3-body-sm m3-muted">正在解析文章内容…</span>
-            </div>
-          </div>
-        ) : error ? (
-          <M3Alert tone="error" icon={<Icon name="alert" size={18} />}>
-            <div className="m3-stack m3-gap-2">
-              <span>{error}</span>
-              <div>
-                <M3Button size="xs" variant="tonal" onClick={() => void loadContent(true)}>
-                  重试
-                </M3Button>
-              </div>
-            </div>
-          </M3Alert>
-        ) : content?.degradedReason && content.renderMode !== 'external_only' ? (
-          <M3Alert tone="warning" icon={<Icon name="alert" size={16} />}>
-            {content.degradedReason}
-          </M3Alert>
-        ) : null}
-
-        {!loading && !error && content && (
-          content.renderMode === 'media_image' ? (
-            <div className="m3-rss-media-wrap">
-              {mediaSrc ? (
-                <img src={mediaSrc} alt={content.title} className="m3-rss-media-img" referrerPolicy="no-referrer" />
-              ) : (
-                <M3Alert tone="info">未找到可显示的图片资源，可点击上方“打开原文”查看。</M3Alert>
-              )}
-            </div>
-          ) : content.renderMode === 'media_video' ? (
-            <div className="m3-rss-media-wrap">
-              {mediaSrc ? (
-                <video controls preload="metadata" src={mediaSrc} className="m3-rss-media-video" />
-              ) : (
-                <M3Alert tone="info">未找到可播放的视频流，可点击上方“打开原文”查看。</M3Alert>
-              )}
-            </div>
-          ) : content.renderMode === 'external_only' ? (
-            <M3Alert tone="info" title="需在外部页面查看" icon={<Icon name="externalLink" size={18} />}>
-              <div className="m3-stack m3-gap-2-5">
-                <span className="m3-body-sm">
-                  {content.degradedReason || '该订阅条目需要执行网页脚本或仅提供外部原文链接。'}
-                </span>
-                {safeLink && (
-                  <div>
-                    <M3Button
-                      size="sm"
-                      variant="filled"
-                      icon={<Icon name="externalLink" size={15} />}
-                      onClick={() => window.open(safeLink, '_blank', 'noopener,noreferrer')}
+              <div className="m3-row m3-wrap">
+                <M3eDropdown
+                  value={
+                    groupOptions.includes(starGroupChoice) || starGroupChoice === CUSTOM_GROUP_SENTINEL
+                      ? starGroupChoice
+                      : DEFAULT_STAR_GROUP
+                  }
+                  aria-label="收藏分组"
+                  className="m3-select-inner"
+                  style={Object.assign({ width: '100%', '--md-sys-density-scale': '0' } as CSSProperties, {
+                    minWidth: 170,
+                  })}
+                  onChange={e => {
+                    const value = (e.currentTarget as M3eDropdownElement).value
+                    const nextValue = typeof value === 'string' ? value : ''
+                    if (
+                      nextValue !==
+                      (groupOptions.includes(starGroupChoice) || starGroupChoice === CUSTOM_GROUP_SENTINEL
+                        ? starGroupChoice
+                        : DEFAULT_STAR_GROUP)
+                    ) {
+                      void handleUpdateStarGroup(nextValue)
+                    }
+                  }}
+                >
+                  {(
+                    [
+                      ...groupOptions.map(name => ({ value: name, label: `分组：${name}` })),
+                      { value: CUSTOM_GROUP_SENTINEL, label: '+ 新建分组…' },
+                    ] as Array<{ value: string; label: string; disabled?: boolean }>
+                  ).map(opt => (
+                    <M3eOption key={opt.value} value={opt.value} disabled={opt.disabled}>
+                      {opt.label}
+                    </M3eOption>
+                  ))}
+                </M3eDropdown>
+                {starGroupChoice === CUSTOM_GROUP_SENTINEL && (
+                  <div className="m3-row m3-gap-1-5">
+                    <M3eTextField
+                      type="text"
+                      value={customGroup}
+                      placeholder="输入分组名"
+                      onInput={event => setCustomGroup?.((event.currentTarget as M3eTextFieldElement).value)}
+                      className="m3-text-field"
+                      style={Object.assign({ width: '100%' } as CSSProperties, { width: 140 })}
+                    ></M3eTextField>
+                    <M3eButton
+                      variant="tonal"
+                      size="extra-small"
+                      type="button"
+                      className="m3-btn m3-btn-xs"
+                      onClick={e => {
+                        if (e.defaultPrevented) return
+                        void handleApplyCustomGroup()
+                      }}
                     >
-                      在浏览器中打开原文
-                    </M3Button>
+                      确定
+                    </M3eButton>
                   </div>
                 )}
               </div>
-            </M3Alert>
-          ) : (
-            <iframe
-              className="m3-rss-reader-frame"
-              title={content.title}
-              sandbox="allow-popups"
-              referrerPolicy="no-referrer"
-              srcDoc={content.sanitizedHtml || ''}
-            />
-          )
-        )}
+              <M3eButton
+                variant={content.isStarred ? 'tonal' : 'outlined'}
+                size="extra-small"
+                type="button"
+                loading={busyStar}
+                disabled={loading}
+                data-tone={content.isStarred ? 'primary' : 'neutral'}
+                className="m3-btn m3-btn-xs"
+                onClick={e => {
+                  if (e.defaultPrevented || loading || busyStar) return
+                  void handleToggleStar()
+                }}
+              >
+                <M3eLoadingIndicator slot="loading-indicator" />
+                <span slot="icon" className="m3-slot-icon">
+                  {<Icon name="star" size={14} />}
+                </span>
+                {content.isStarred ? '已收藏（取消）' : '加入收藏'}
+              </M3eButton>
+            </div>
+          )}
+
+          {loading ? (
+            <div className="m3-empty-state" style={{ minHeight: 260 }}>
+              <div className="m3-row m3-gap-2-5">
+                <M3eLoadingIndicator
+                  variant="uncontained"
+                  aria-label="Loading"
+                  className="m3-loading-indicator"
+                  style={
+                    {
+                      '--m3e-loading-indicator-active-indicator-size': '20px',
+                      '--m3e-loading-indicator-container-size': '20px',
+                      width: '20px',
+                      height: '20px',
+                      flexShrink: 0,
+                    } as CSSProperties
+                  }
+                />
+                <span className="m3-body-sm m3-muted">正在解析文章内容…</span>
+              </div>
+            </div>
+          ) : error ? (
+            <div className="m3-card m3-alert-card m3-alert-error">
+              <div role="alert" className="m3-alert">
+                <span className="m3-alert-icon">{<Icon name="alert" size={18} />}</span>
+                <div className="m3-alert-body">
+                  <div className="m3-alert-content">
+                    <div className="m3-stack m3-gap-2">
+                      <span>{error}</span>
+                      <div>
+                        <M3eButton
+                          variant="tonal"
+                          size="extra-small"
+                          type="button"
+                          className="m3-btn m3-btn-xs"
+                          onClick={e => {
+                            if (e.defaultPrevented) return
+                            void loadContent(true)
+                          }}
+                        >
+                          重试
+                        </M3eButton>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          ) : content?.degradedReason && content.renderMode !== 'external_only' ? (
+            <div className="m3-card m3-alert-card m3-alert-warning">
+              <div role="status" className="m3-alert">
+                <span className="m3-alert-icon">{<Icon name="alert" size={16} />}</span>
+                <div className="m3-alert-body">
+                  <div className="m3-alert-content">{content.degradedReason}</div>
+                </div>
+              </div>
+            </div>
+          ) : null}
+
+          {!loading &&
+            !error &&
+            content &&
+            (content.renderMode === 'media_image' ? (
+              <div className="m3-rss-media-wrap">
+                {mediaSrc ? (
+                  <img
+                    src={mediaSrc}
+                    alt={content.title}
+                    className="m3-rss-media-img"
+                    referrerPolicy="no-referrer"
+                  />
+                ) : (
+                  <div className="m3-card m3-alert-card m3-alert-info">
+                    <div role="status" className="m3-alert">
+                      <div className="m3-alert-body">
+                        <div className="m3-alert-content">
+                          未找到可显示的图片资源，可点击上方“打开原文”查看。
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            ) : content.renderMode === 'media_video' ? (
+              <div className="m3-rss-media-wrap">
+                {mediaSrc ? (
+                  <video controls preload="metadata" src={mediaSrc} className="m3-rss-media-video" />
+                ) : (
+                  <div className="m3-card m3-alert-card m3-alert-info">
+                    <div role="status" className="m3-alert">
+                      <div className="m3-alert-body">
+                        <div className="m3-alert-content">
+                          未找到可播放的视频流，可点击上方“打开原文”查看。
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            ) : content.renderMode === 'external_only' ? (
+              <div className="m3-card m3-alert-card m3-alert-info">
+                <div role="status" className="m3-alert">
+                  <span className="m3-alert-icon">{<Icon name="externalLink" size={18} />}</span>
+                  <div className="m3-alert-body">
+                    <div className="m3-alert-title">{'需在外部页面查看'}</div>
+                    <div className="m3-alert-content">
+                      <div className="m3-stack m3-gap-2-5">
+                        <span className="m3-body-sm">
+                          {content.degradedReason || '该订阅条目需要执行网页脚本或仅提供外部原文链接。'}
+                        </span>
+                        {safeLink && (
+                          <div>
+                            <M3eButton
+                              variant="filled"
+                              size="small"
+                              type="button"
+                              className="m3-btn m3-btn-sm"
+                              onClick={e => {
+                                if (e.defaultPrevented) return
+                                window.open(safeLink, '_blank', 'noopener,noreferrer')
+                              }}
+                            >
+                              <span slot="icon" className="m3-slot-icon">
+                                {<Icon name="externalLink" size={15} />}
+                              </span>
+                              在浏览器中打开原文
+                            </M3eButton>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <iframe
+                className="m3-rss-reader-frame"
+                title={content.title}
+                sandbox="allow-popups"
+                referrerPolicy="no-referrer"
+                srcDoc={content.sanitizedHtml || ''}
+              />
+            ))}
+        </div>
       </div>
-    </M3Dialog>
+      <div slot="actions" className="m3-dialog-actions m3-dialog-actions-end">
+        {
+          <div className="m3-between" style={{ width: '100%', flexWrap: 'wrap', gap: 8 }}>
+            <div className="m3-row m3-gap-1-5">
+              {!isStarMode && (
+                <>
+                  <M3eButton
+                    variant="outlined"
+                    size="extra-small"
+                    type="button"
+                    disabled={!hasPrev}
+                    data-tone="neutral"
+                    className="m3-btn m3-btn-xs"
+                    onClick={e => {
+                      if (e.defaultPrevented || !hasPrev) return
+                      onPrevArticle?.()
+                    }}
+                  >
+                    <Icon name="arrowLeft" size={14} /> 上一篇
+                  </M3eButton>
+                  <M3eButton
+                    variant="outlined"
+                    size="extra-small"
+                    type="button"
+                    disabled={!hasNext}
+                    data-tone="neutral"
+                    className="m3-btn m3-btn-xs"
+                    onClick={e => {
+                      if (e.defaultPrevented || !hasNext) return
+                      onNextArticle?.()
+                    }}
+                  >
+                    下一篇 <Icon name="arrowRight" size={14} />
+                  </M3eButton>
+                </>
+              )}
+            </div>
+            <div className="m3-row m3-wrap">
+              {safeLink && (
+                <M3eButton
+                  variant="outlined"
+                  size="extra-small"
+                  type="button"
+                  data-tone="neutral"
+                  className="m3-btn m3-btn-xs"
+                  onClick={e => {
+                    if (e.defaultPrevented) return
+                    window.open(safeLink, '_blank', 'noopener,noreferrer')
+                  }}
+                >
+                  <span slot="icon" className="m3-slot-icon">
+                    {<Icon name="externalLink" size={14} />}
+                  </span>
+                  打开原文
+                </M3eButton>
+              )}
+              <M3eButton
+                variant="filled"
+                size="small"
+                type="button"
+                data-tone="neutral"
+                className="m3-btn"
+                onClick={e => {
+                  if (e.defaultPrevented) return
+                  onClose?.()
+                }}
+              >
+                关闭
+              </M3eButton>
+            </div>
+          </div>
+        }
+      </div>
+    </M3eDialog>
   )
 }

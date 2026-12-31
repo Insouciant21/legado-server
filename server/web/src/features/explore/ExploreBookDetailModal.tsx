@@ -1,4 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
+import type { CSSProperties } from 'react'
+import { M3eButton } from '@m3e/react/button'
+import { M3eDialog } from '@m3e/react/dialog'
+import { M3eIconButton } from '@m3e/react/icon-button'
+import { M3eLoadingIndicator } from '@m3e/react/loading-indicator'
 import { useTranslation } from 'react-i18next'
 import { api, BookDetails, Chapter, SearchResult, SourceSummary } from '../../api'
 import { BookCover } from '../../BookCover'
@@ -9,7 +14,6 @@ import { cleanAuthor, cleanTitle } from '../../searchFilters'
 import { ShelfKindTag } from '../../ShelfKindTag'
 import { SourceLoginModal } from '../../SourceLoginModal'
 import { toast } from '../../Toast'
-import { M3Alert, M3Button, M3Dialog, M3IconButton, M3Spinner, M3Tag } from '../../ui/m3'
 
 function buildFallbackDetails(result: SearchResult): BookDetails {
   return {
@@ -169,159 +173,270 @@ export function ExploreBookDetailModal({
 
   return (
     <>
-      <M3Dialog
-        open
-        onClose={onClose}
-        size="lg"
-        closeOnEsc={!childDialogOpen}
-        closeOnOverlayClick={!childDialogOpen}
-        headline={
-          <div className="m3-between" style={{ gap: 8, width: '100%' }}>
-            <span className="m3-truncate">{details.name}</span>
-            <div className="m3-row" style={{ flexShrink: 0, gap: 4 }}>
-              {source?.hasLogin && (
-                <M3Button size="xs" variant="text" disabled={loading} icon={<Icon name="key" size={14} />} onClick={() => setLoginOpen(true)}>
-                  登录
-                </M3Button>
-              )}
-              <M3IconButton size="sm" onClick={onClose} aria-label="关闭">
-                <Icon name="close" size={18} />
-              </M3IconButton>
-            </div>
-          </div>
-        }
-      >
-        <div className="m3-stack m3-gap-4">
-          <div className="m3-row" style={{ alignItems: 'flex-start', gap: 16 }}>
-            <div style={{ width: 88, position: 'relative' }} className="legado-cover-frame">
-              <BookCover coverUrl={details.coverUrl} name={details.name} />
-              <ShelfKindTag bookKind={details.bookKind} />
-            </div>
-            <div className="m3-stack" style={{ flex: 1, gap: 8, minWidth: 0 }}>
-              <span className="m3-body-sm m3-muted">
-                {details.author || t('common.unknownAuthor', '未知作者')}
-                {source?.name ? ` · ${source.name}` : ''}
-              </span>
-              <div className="m3-row-wrap m3-gap-1-5">
-                {details.kind && <M3Tag tone="neutral">{details.kind}</M3Tag>}
-                {details.wordCount && <M3Tag tone="neutral">{details.wordCount}</M3Tag>}
-                {!loading && <M3Tag tone="primary">{chapters.length} 章</M3Tag>}
-              </div>
-              {(details.lastChapter || latestChapter) && (
-                <span className="m3-body-xs m3-muted m3-truncate">
-                  最新：{details.lastChapter || latestChapter!.title}
-                </span>
-              )}
-              <div className="m3-row-wrap" style={{ gap: 8, paddingTop: 4 }}>
-                <M3Button
-                  size="sm"
-                  variant={inShelf ? 'tonal' : 'filled'}
-                  icon={<Icon name={inShelf ? 'check' : 'plus'} size={15} />}
-                  onClick={inShelf ? onOpenShelf : () => void addToShelf()}
-                  disabled={shelfBusy || loading || Boolean(error)}
-                >
-                  {inShelf ? '在书架中' : '加入书架'}
-                </M3Button>
-                <M3Button
-                  size="sm"
-                  variant="outlined"
-                  tone="neutral"
-                  loading={cacheBusy}
-                  icon={<Icon name="cloudDownload" size={15} />}
-                  disabled={loading || Boolean(error) || cacheBusy || shelfBusy}
-                  onClick={() => {
-                    if ((details.bookKind ?? 'novel') === 'novel') setCacheConcurrencyOpen(true)
-                    else void cacheBook()
+      <M3eDialog open className="m3-dialog m3-dialog-lg  " disableClose={childDialogOpen} onClosed={onClose}>
+        <div slot="header" className="m3-dialog-header-slot">
+          {
+            <div className="m3-between" style={{ gap: 8, width: '100%' }}>
+              <span className="m3-truncate">{details.name}</span>
+              <div className="m3-row" style={{ flexShrink: 0, gap: 4 }}>
+                {source?.hasLogin && (
+                  <M3eButton
+                    variant="text"
+                    size="extra-small"
+                    type="button"
+                    disabled={loading}
+                    className="m3-btn m3-btn-xs"
+                    onClick={e => {
+                      if (e.defaultPrevented || loading) return
+                      setLoginOpen(true)
+                    }}
+                  >
+                    <span slot="icon" className="m3-slot-icon">
+                      {<Icon name="key" size={14} />}
+                    </span>
+                    登录
+                  </M3eButton>
+                )}
+                <M3eIconButton
+                  variant="standard"
+                  size="extra-small"
+                  aria-label="关闭"
+                  className="m3-icon-btn m3-icon-btn-sm"
+                  onClick={e => {
+                    if (e.defaultPrevented) return
+                    onClose?.()
                   }}
                 >
-                  缓存全本
-                </M3Button>
-                <M3Button
-                  size="sm"
-                  variant="text"
-                  icon={<Icon name="bookOpen" size={15} />}
-                  disabled={loading || Boolean(error) || chapters.length === 0}
-                  onClick={() => onRead(openBook)}
-                >
-                  阅读
-                </M3Button>
+                  <Icon name="close" size={18} />
+                </M3eIconButton>
               </div>
             </div>
-          </div>
-
-          {loading ? (
-            <div className="m3-row" style={{ justifyContent: 'center', padding: '24px 0', gap: 10 }}>
-              <M3Spinner size={22} />
-              <span className="m3-body-sm m3-muted">获取详情与目录…</span>
-            </div>
-          ) : error ? (
-            <M3Alert
-              tone="error"
-              icon={<Icon name="alert" size={18} />}
-              action={
-                <M3Button size="xs" variant="outlined" tone="neutral" onClick={() => void loadBook()}>
-                  重试
-                </M3Button>
-              }
-            >
-              {error}
-            </M3Alert>
-          ) : (
-            <div className="m3-stack m3-gap-3-5">
-              {details.intro && (
-                <div className="m3-surface-box m3-stack m3-gap-1-5">
-                  <span className="m3-body-xs m3-muted m3-strong">简介</span>
-                  <div
-                    className={introExpanded ? 'm3-body-sm' : 'm3-body-sm m3-clamp-2'}
-                    style={{ whiteSpace: 'pre-line', WebkitLineClamp: introExpanded ? undefined : 4 }}
-                  >
-                    {details.intro}
-                  </div>
-                  {details.intro.length > 120 && (
-                    <M3Button size="xs" variant="text" style={{ alignSelf: 'flex-start' }} onClick={() => setIntroExpanded(v => !v)}>
-                      {introExpanded ? '收起简介' : '展开简介'}
-                    </M3Button>
+          }
+        </div>
+        <div className="m3-dialog-body">
+          <div className="m3-stack m3-gap-4">
+            <div className="m3-row" style={{ alignItems: 'flex-start', gap: 16 }}>
+              <div style={{ width: 88, position: 'relative' }} className="legado-cover-frame">
+                <BookCover coverUrl={details.coverUrl} name={details.name} />
+                <ShelfKindTag bookKind={details.bookKind} />
+              </div>
+              <div className="m3-stack" style={{ flex: 1, gap: 8, minWidth: 0 }}>
+                <span className="m3-body-sm m3-muted">
+                  {details.author || t('common.unknownAuthor', '未知作者')}
+                  {source?.name ? ` · ${source.name}` : ''}
+                </span>
+                <div className="m3-row-wrap m3-gap-1-5">
+                  {details.kind && (
+                    <span className="m3-tag m3-tag-tonal m3-tag-neutral">
+                      <span className="m3-tag-label">{details.kind}</span>
+                    </span>
+                  )}
+                  {details.wordCount && (
+                    <span className="m3-tag m3-tag-tonal m3-tag-neutral">
+                      <span className="m3-tag-label">{details.wordCount}</span>
+                    </span>
+                  )}
+                  {!loading && (
+                    <span className="m3-tag m3-tag-tonal m3-tag-primary">
+                      <span className="m3-tag-label">{chapters.length} 章</span>
+                    </span>
                   )}
                 </div>
-              )}
+                {(details.lastChapter || latestChapter) && (
+                  <span className="m3-body-xs m3-muted m3-truncate">
+                    最新：{details.lastChapter || latestChapter!.title}
+                  </span>
+                )}
+                <div className="m3-row-wrap" style={{ gap: 8, paddingTop: 4 }}>
+                  <M3eButton
+                    variant={inShelf ? 'tonal' : 'filled'}
+                    size="small"
+                    type="button"
+                    disabled={shelfBusy || loading || Boolean(error)}
+                    className="m3-btn m3-btn-sm"
+                    onClick={e => {
+                      if (e.defaultPrevented || shelfBusy || loading || Boolean(error) || false) return
+                      if (inShelf) {
+                        onOpenShelf()
+                      } else {
+                        void addToShelf()
+                      }
+                    }}
+                  >
+                    <span slot="icon" className="m3-slot-icon">
+                      {<Icon name={inShelf ? 'check' : 'plus'} size={15} />}
+                    </span>
+                    {inShelf ? '在书架中' : '加入书架'}
+                  </M3eButton>
+                  <M3eButton
+                    variant="outlined"
+                    size="small"
+                    type="button"
+                    loading={cacheBusy}
+                    disabled={loading || Boolean(error) || cacheBusy || shelfBusy}
+                    data-tone="neutral"
+                    className="m3-btn m3-btn-sm"
+                    onClick={e => {
+                      if (
+                        e.defaultPrevented ||
+                        loading ||
+                        Boolean(error) ||
+                        cacheBusy ||
+                        shelfBusy ||
+                        cacheBusy
+                      )
+                        return
+                      if ((details.bookKind ?? 'novel') === 'novel') setCacheConcurrencyOpen(true)
+                      else void cacheBook()
+                    }}
+                  >
+                    <M3eLoadingIndicator slot="loading-indicator" />
+                    <span slot="icon" className="m3-slot-icon">
+                      {<Icon name="cloudDownload" size={15} />}
+                    </span>
+                    缓存全本
+                  </M3eButton>
+                  <M3eButton
+                    variant="text"
+                    size="small"
+                    type="button"
+                    disabled={loading || Boolean(error) || chapters.length === 0}
+                    className="m3-btn m3-btn-sm"
+                    onClick={e => {
+                      if (e.defaultPrevented || loading || Boolean(error) || chapters.length === 0) return
+                      onRead(openBook)
+                    }}
+                  >
+                    <span slot="icon" className="m3-slot-icon">
+                      {<Icon name="bookOpen" size={15} />}
+                    </span>
+                    阅读
+                  </M3eButton>
+                </div>
+              </div>
+            </div>
 
-              {chapters.length > 0 && (
-                <div className="m3-stack m3-gap-2">
-                  <div className="m3-between">
-                    <span className="m3-title-sm">目录预览</span>
-                    <span className="m3-body-xs m3-muted">共 {chapters.length} 章</span>
+            {loading ? (
+              <div className="m3-row" style={{ justifyContent: 'center', padding: '24px 0', gap: 10 }}>
+                <M3eLoadingIndicator
+                  variant="uncontained"
+                  aria-label="Loading"
+                  className="m3-loading-indicator"
+                  style={
+                    {
+                      '--m3e-loading-indicator-active-indicator-size': '22px',
+                      '--m3e-loading-indicator-container-size': '22px',
+                      width: '22px',
+                      height: '22px',
+                      flexShrink: 0,
+                    } as CSSProperties
+                  }
+                />
+                <span className="m3-body-sm m3-muted">获取详情与目录…</span>
+              </div>
+            ) : error ? (
+              <div className="m3-card m3-alert-card m3-alert-error">
+                <div role="alert" className="m3-alert">
+                  <span className="m3-alert-icon">{<Icon name="alert" size={18} />}</span>
+                  <div className="m3-alert-body">
+                    <div className="m3-alert-content">{error}</div>
                   </div>
-                  <div className="m3-grid-2 m3-gap-1-5">
-                    {chapters.slice(0, 16).map(item => (
-                      <div
-                        key={`${item.index}-${item.url}`}
-                        className="m3-between"
-                        style={{
-                          padding: '8px 12px',
-                          borderRadius: 10,
-                          backgroundColor: item.isVolume ? 'var(--mtrl-sys-color-surface-container-high)' : 'var(--mtrl-sys-color-surface-container-low)',
-                          border: '1px solid var(--mtrl-sys-color-outline-variant)',
+                  <div className="m3-alert-action">
+                    {
+                      <M3eButton
+                        variant="outlined"
+                        size="extra-small"
+                        type="button"
+                        data-tone="neutral"
+                        className="m3-btn m3-btn-xs"
+                        onClick={e => {
+                          if (e.defaultPrevented) return
+                          void loadBook()
                         }}
                       >
-                        <span className="m3-body-xs m3-truncate" style={{ fontWeight: item.isVolume ? 600 : 400 }}>
-                          {item.title}
-                        </span>
-                        {(item.isVip || item.isPay || item.tag || item.wordCount) && (
-                          <span className="m3-body-xs m3-muted m3-shrink-0">
-                            {[item.isVip ? 'VIP' : '', item.isPay ? '已购' : '', item.tag || '', item.wordCount || '']
-                              .filter(Boolean)
-                              .join(' · ')}
-                          </span>
-                        )}
-                      </div>
-                    ))}
+                        重试
+                      </M3eButton>
+                    }
                   </div>
                 </div>
-              )}
-            </div>
-          )}
+              </div>
+            ) : (
+              <div className="m3-stack m3-gap-3-5">
+                {details.intro && (
+                  <div className="m3-surface-box m3-stack m3-gap-1-5">
+                    <span className="m3-body-xs m3-muted m3-strong">简介</span>
+                    <div
+                      className={introExpanded ? 'm3-body-sm' : 'm3-body-sm m3-clamp-2'}
+                      style={{ whiteSpace: 'pre-line', WebkitLineClamp: introExpanded ? undefined : 4 }}
+                    >
+                      {details.intro}
+                    </div>
+                    {details.intro.length > 120 && (
+                      <M3eButton
+                        variant="text"
+                        size="extra-small"
+                        type="button"
+                        className="m3-btn m3-btn-xs"
+                        style={{ alignSelf: 'flex-start' }}
+                        onClick={e => {
+                          if (e.defaultPrevented) return
+                          setIntroExpanded(v => !v)
+                        }}
+                      >
+                        {introExpanded ? '收起简介' : '展开简介'}
+                      </M3eButton>
+                    )}
+                  </div>
+                )}
+
+                {chapters.length > 0 && (
+                  <div className="m3-stack m3-gap-2">
+                    <div className="m3-between">
+                      <span className="m3-title-sm">目录预览</span>
+                      <span className="m3-body-xs m3-muted">共 {chapters.length} 章</span>
+                    </div>
+                    <div className="m3-grid-2 m3-gap-1-5">
+                      {chapters.slice(0, 16).map(item => (
+                        <div
+                          key={`${item.index}-${item.url}`}
+                          className="m3-between"
+                          style={{
+                            padding: '8px 12px',
+                            borderRadius: 10,
+                            backgroundColor: item.isVolume
+                              ? 'var(--md-sys-color-surface-container-high)'
+                              : 'var(--md-sys-color-surface-container-low)',
+                            border: '1px solid var(--md-sys-color-outline-variant)',
+                          }}
+                        >
+                          <span
+                            className="m3-body-xs m3-truncate"
+                            style={{ fontWeight: item.isVolume ? 600 : 400 }}
+                          >
+                            {item.title}
+                          </span>
+                          {(item.isVip || item.isPay || item.tag || item.wordCount) && (
+                            <span className="m3-body-xs m3-muted m3-shrink-0">
+                              {[
+                                item.isVip ? 'VIP' : '',
+                                item.isPay ? '已购' : '',
+                                item.tag || '',
+                                item.wordCount || '',
+                              ]
+                                .filter(Boolean)
+                                .join(' · ')}
+                            </span>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
         </div>
-      </M3Dialog>
+      </M3eDialog>
 
       {loginOpen && (
         <SourceLoginModal

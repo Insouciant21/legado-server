@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { M3eButton } from '@m3e/react/button'
+import { M3eIconButton } from '@m3e/react/icon-button'
 import { api, ApiRequestError } from '../../api'
 import { Icon } from '../../icons'
 import type { OpenBook } from '../../openBook'
 import { toast } from '../../Toast'
-import { M3Button, M3IconButton, M3Tag } from '../../ui/m3'
 
 type Props = {
   openBook: OpenBook
@@ -167,37 +168,60 @@ export function LocalPdfViewer({ openBook, onClose, onBookChange }: Props) {
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100dvh', background: 'var(--mtrl-sys-color-surface)' }}>
+    <div
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        height: '100dvh',
+        background: 'var(--md-sys-color-surface)',
+      }}
+    >
       <header
         className="m3-between m3-wrap"
         style={{
           padding: '8px 14px',
           gap: 10,
-          borderBottom: '1px solid var(--mtrl-sys-color-outline-variant)',
-          background: 'var(--mtrl-sys-color-surface-container)',
+          borderBottom: '1px solid var(--md-sys-color-outline-variant)',
+          background: 'var(--md-sys-color-surface-container)',
           flexShrink: 0,
         }}
       >
         <div className="m3-row m3-gap-2" style={{ minWidth: 0, flex: 1 }}>
-          <M3IconButton size="sm" onClick={handleClose} aria-label="返回书架">
+          <M3eIconButton
+            variant="standard"
+            size="extra-small"
+            aria-label="返回书架"
+            className="m3-icon-btn m3-icon-btn-sm"
+            onClick={e => {
+              if (e.defaultPrevented) return
+              handleClose?.()
+            }}
+          >
             <Icon name="arrowLeft" size={18} />
-          </M3IconButton>
+          </M3eIconButton>
           <span className="m3-title-sm m3-truncate">{openBook.details.name}</span>
-          <M3Tag tone="primary">PDF</M3Tag>
+          <span className="m3-tag m3-tag-tonal m3-tag-primary">
+            <span className="m3-tag-label">PDF</span>
+          </span>
           <span className="m3-body-xs m3-muted" style={{ whiteSpace: 'nowrap' }}>
             {totalPages !== null ? '通过页码控件翻页同步进度' : '总页数未知，仅支持按页码跳转'}
           </span>
         </div>
 
         <div className="m3-row m3-gap-2" style={{ flexShrink: 0 }}>
-          <M3IconButton
-            size="sm"
+          <M3eIconButton
+            variant="standard"
+            size="extra-small"
             disabled={page <= 1}
-            onClick={() => persistPage(page - 1)}
             aria-label="上一页"
+            className="m3-icon-btn m3-icon-btn-sm"
+            onClick={e => {
+              if (e.defaultPrevented || page <= 1) return
+              persistPage(page - 1)
+            }}
           >
             <Icon name="arrowLeft" size={16} />
-          </M3IconButton>
+          </M3eIconButton>
           <form
             onSubmit={e => {
               e.preventDefault()
@@ -221,45 +245,62 @@ export function LocalPdfViewer({ openBook, onClose, onBookChange }: Props) {
                 width: 60,
                 padding: '4px 6px',
                 borderRadius: 6,
-                border: '1px solid var(--mtrl-sys-color-outline)',
-                background: 'var(--mtrl-sys-color-surface)',
-                color: 'var(--mtrl-sys-color-on-surface)',
+                border: '1px solid var(--md-sys-color-outline)',
+                background: 'var(--md-sys-color-surface)',
+                color: 'var(--md-sys-color-on-surface)',
                 textAlign: 'center',
                 fontSize: 13,
               }}
             />
             <span className="m3-body-xs m3-muted">{totalPages !== null ? `/ ${totalPages} 页` : '页'}</span>
           </form>
-          <M3IconButton
-            size="sm"
+          <M3eIconButton
+            variant="standard"
+            size="extra-small"
             disabled={totalPages !== null && page >= totalPages}
-            onClick={() => persistPage(page + 1)}
             aria-label="下一页"
+            className="m3-icon-btn m3-icon-btn-sm"
+            onClick={e => {
+              if (e.defaultPrevented || (totalPages !== null && page >= totalPages)) return
+              persistPage(page + 1)
+            }}
           >
             <Icon name="arrowRight" size={16} />
-          </M3IconButton>
-          <M3Button
-            size="xs"
+          </M3eIconButton>
+          <M3eButton
             variant="outlined"
-            tone="neutral"
-            icon={<Icon name="externalLink" size={14} />}
-            onClick={() => window.open(iframeSrc, '_blank', 'noopener,noreferrer')}
+            size="extra-small"
+            type="button"
+            data-tone="neutral"
+            className="m3-btn m3-btn-xs"
+            onClick={e => {
+              if (e.defaultPrevented) return
+              window.open(iframeSrc, '_blank', 'noopener,noreferrer')
+            }}
           >
+            <span slot="icon" className="m3-slot-icon">
+              {<Icon name="externalLink" size={14} />}
+            </span>
             新窗口
-          </M3Button>
-          <M3Button
-            size="xs"
+          </M3eButton>
+          <M3eButton
             variant="tonal"
-            icon={<Icon name="download" size={14} />}
-            onClick={() => {
+            size="extra-small"
+            type="button"
+            className="m3-btn m3-btn-xs"
+            onClick={e => {
+              if (e.defaultPrevented) return
               const a = document.createElement('a')
               a.href = downloadUrl
               a.download = `${openBook.details.name}.pdf`
               a.click()
             }}
           >
+            <span slot="icon" className="m3-slot-icon">
+              {<Icon name="download" size={14} />}
+            </span>
             下载原文件
-          </M3Button>
+          </M3eButton>
         </div>
       </header>
 

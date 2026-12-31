@@ -1,4 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import type { ReactNode, CSSProperties } from 'react'
+import { M3eButton } from '@m3e/react/button'
+import { M3eCard } from '@m3e/react/card'
+import { M3eLoadingIndicator } from '@m3e/react/loading-indicator'
+import { M3eLinearProgressIndicator } from '@m3e/react/progress-indicator'
+import { M3eTab, M3eTabs } from '@m3e/react/tabs'
 import { confirmDialog } from './ConfirmDialog'
 import {
   api,
@@ -20,18 +26,6 @@ import { Icon } from './icons'
 import { isLocalBook } from './localBook'
 import { getShelfSnapshot } from './offlineCache'
 import { useKindleRealtime } from './kindleRealtimeStore'
-import {
-  M3Alert,
-  M3Button,
-  M3Card,
-  M3Collapse,
-  M3EmptyState,
-  M3Progress,
-  M3Spinner,
-  M3Tabs,
-  M3Tag,
-  type M3TagTone,
-} from './ui/m3'
 
 type Props = {
   tab?: DeviceTaskTab
@@ -377,45 +371,95 @@ export function KindleDevicesModal({
       <div className="m3-between m3-wrap m3-gap-2-5">
         <h1 className="m3-title-lg m3-desktop-title">设备与任务</h1>
         <div className="m3-row" style={{ gap: 8, marginLeft: 'auto' }}>
-          <M3Tag tone="primary">在线配对 {activeDevices.length} 台</M3Tag>
-          <M3Button
-            size="sm"
+          <span className="m3-tag m3-tag-tonal m3-tag-primary">
+            <span className="m3-tag-label">在线配对 {activeDevices.length} 台</span>
+          </span>
+          <M3eButton
             variant="outlined"
-            tone="neutral"
+            size="small"
+            type="button"
             loading={activeLoading}
-            icon={<Icon name="refresh" size={15} />}
-            onClick={refreshActiveTab}
+            data-tone="neutral"
+            className="m3-btn m3-btn-sm"
+            onClick={e => {
+              if (e.defaultPrevented || activeLoading) return
+              refreshActiveTab?.()
+            }}
           >
+            <M3eLoadingIndicator slot="loading-indicator" />
+            <span slot="icon" className="m3-slot-icon">
+              {<Icon name="refresh" size={15} />}
+            </span>
             刷新
-          </M3Button>
+          </M3eButton>
         </div>
       </div>
 
       {/* Clean MD3 Tabs — badge ONLY when actionable count > 0, never a dot on every tab */}
-      <M3Tabs
-        value={activeTab}
-        onChange={value => {
-          const next = (value as KindleTab) || 'devices'
-          setActiveTab(next)
-          if (next === 'cache') {
-            if (!connected) void refresh(['cache'])
-          } else if (!connected) {
-            if (next === 'sync') void refresh(['conflicts'])
-            if (next === 'publish') void refresh(['draft', 'auto'])
-          }
-        }}
-        tabs={[
-          { value: 'devices', label: '设备', icon: <Icon name="device" size={16} /> },
-          { value: 'cache', label: '缓存', icon: <Icon name="cloudDownload" size={16} />, badge: cacheTasks.length },
-          { value: 'sync', label: '冲突', icon: <Icon name="refresh" size={16} />, badge: conflicts.length },
-          { value: 'publish', label: '上架', icon: <Icon name="send" size={16} />, badge: pendingChanges },
-        ]}
-      />
+      <div className="m3-tabs-wrap">
+        <M3eTabs className="m3-tabs" variant="primary" stretch={false}>
+          {(
+            [
+              { value: 'devices', label: '设备', icon: <Icon name="device" size={16} /> },
+              {
+                value: 'cache',
+                label: '缓存',
+                icon: <Icon name="cloudDownload" size={16} />,
+                badge: cacheTasks.length,
+              },
+              {
+                value: 'sync',
+                label: '冲突',
+                icon: <Icon name="refresh" size={16} />,
+                badge: conflicts.length,
+              },
+              {
+                value: 'publish',
+                label: '上架',
+                icon: <Icon name="send" size={16} />,
+                badge: pendingChanges,
+              },
+            ] as ReadonlyArray<{ value: string; label: string; icon?: ReactNode; badge?: number }>
+          ).map(tabItem => (
+            <M3eTab
+              key={tabItem.value}
+              selected={tabItem.value === activeTab}
+              onClick={() => {
+                if (tabItem.value !== activeTab) {
+                  const next = (tabItem.value as KindleTab) || 'devices'
+                  setActiveTab(next)
+                  if (next === 'cache') {
+                    if (!connected) void refresh(['cache'])
+                  } else if (!connected) {
+                    if (next === 'sync') void refresh(['conflicts'])
+                    if (next === 'publish') void refresh(['draft', 'auto'])
+                  }
+                }
+              }}
+            >
+              {tabItem.icon ? (
+                <span slot="icon" className="m3-tab-icon">
+                  {tabItem.icon}
+                </span>
+              ) : null}
+              {tabItem.label}
+              {typeof tabItem.badge === 'number' && tabItem.badge > 0 ? (
+                <span className="m3-tab-badge">{tabItem.badge > 99 ? '99+' : tabItem.badge}</span>
+              ) : null}
+            </M3eTab>
+          ))}
+        </M3eTabs>
+      </div>
 
       {displayError && (
-        <M3Alert tone="error" icon={<Icon name="alert" size={18} />}>
-          {displayError}
-        </M3Alert>
+        <div className="m3-card m3-alert-card m3-alert-error">
+          <div role="alert" className="m3-alert">
+            <span className="m3-alert-icon">{<Icon name="alert" size={18} />}</span>
+            <div className="m3-alert-body">
+              <div className="m3-alert-content">{displayError}</div>
+            </div>
+          </div>
+        </div>
       )}
 
       <div style={{ display: activeTab === 'cache' ? undefined : 'none' }}>
@@ -424,23 +468,37 @@ export function KindleDevicesModal({
           loading={activeLoading}
           isOfflineSnapshot={isCacheOfflineSnapshot}
           onOpenShelf={onOpenShelf}
-          onRequestRefresh={() => { void refresh(['cache']) }}
-          hasLoadError={!loaded.cache && !isCacheOfflineSnapshot && (hasLoadFailure || Boolean(topicErrors.cache) || Boolean(error))}
+          onRequestRefresh={() => {
+            void refresh(['cache'])
+          }}
+          hasLoadError={
+            !loaded.cache &&
+            !isCacheOfflineSnapshot &&
+            (hasLoadFailure || Boolean(topicErrors.cache) || Boolean(error))
+          }
         />
       </div>
 
       {activeTab === 'devices' && (
         <div className="m3-stack m3-gap-3-5">
           <div className="m3-row-wrap">
-            <M3Button
-              size="sm"
+            <M3eButton
               variant="filled"
+              size="small"
+              type="button"
               loading={busy === 'pair'}
-              icon={<Icon name="plus" size={15} />}
-              onClick={() => void createCode()}
+              className="m3-btn m3-btn-sm"
+              onClick={e => {
+                if (e.defaultPrevented || busy === 'pair') return
+                void createCode()
+              }}
             >
+              <M3eLoadingIndicator slot="loading-indicator" />
+              <span slot="icon" className="m3-slot-icon">
+                {<Icon name="plus" size={15} />}
+              </span>
               {busy === 'pair' ? '生成中…' : '生成配对码'}
-            </M3Button>
+            </M3eButton>
           </div>
 
           {pairing && (
@@ -449,35 +507,45 @@ export function KindleDevicesModal({
               style={{
                 padding: 16,
                 borderRadius: 16,
-                backgroundColor: 'var(--mtrl-sys-color-primary-container)',
-                color: 'var(--mtrl-sys-color-on-primary-container)',
+                backgroundColor: 'var(--md-sys-color-primary-container)',
+                color: 'var(--md-sys-color-on-primary-container)',
                 gap: 10,
               }}
             >
               <div className="m3-between">
                 <div className="m3-row">
                   <Icon name="wifi" size={17} />
-                  <span className="m3-title-sm" style={{ color: 'inherit' }}>配对码</span>
+                  <span className="m3-title-sm" style={{ color: 'inherit' }}>
+                    配对码
+                  </span>
                 </div>
-                <M3Button
-                  size="xs"
+                <M3eButton
                   variant="filled"
-                  icon={<Icon name={copiedCode ? 'check' : 'copy'} size={14} />}
-                  onClick={() => {
+                  size="extra-small"
+                  type="button"
+                  className="m3-btn m3-btn-xs"
+                  onClick={e => {
+                    if (e.defaultPrevented) return
                     const gen = sessionGenRef.current
-                    void navigator.clipboard?.writeText(pairing.pairing_code).then(() => {
-                      if (gen !== sessionGenRef.current) return
-                      setCopiedCode(true)
-                      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
-                      copyTimerRef.current = window.setTimeout(() => {
-                        copyTimerRef.current = null
-                        if (gen === sessionGenRef.current) setCopiedCode(false)
-                      }, 1800)
-                    }).catch(() => undefined)
+                    void navigator.clipboard
+                      ?.writeText(pairing.pairing_code)
+                      .then(() => {
+                        if (gen !== sessionGenRef.current) return
+                        setCopiedCode(true)
+                        if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
+                        copyTimerRef.current = window.setTimeout(() => {
+                          copyTimerRef.current = null
+                          if (gen === sessionGenRef.current) setCopiedCode(false)
+                        }, 1800)
+                      })
+                      .catch(() => undefined)
                   }}
                 >
+                  <span slot="icon" className="m3-slot-icon">
+                    {<Icon name={copiedCode ? 'check' : 'copy'} size={14} />}
+                  </span>
                   {copiedCode ? '已复制' : '复制'}
-                </M3Button>
+                </M3eButton>
               </div>
               <div
                 className="m3-mono"
@@ -488,8 +556,8 @@ export function KindleDevicesModal({
                   padding: '8px 14px',
                   borderRadius: 12,
                   width: 'fit-content',
-                  backgroundColor: 'var(--mtrl-sys-color-surface-container-lowest)',
-                  color: 'var(--mtrl-sys-color-on-surface)',
+                  backgroundColor: 'var(--md-sys-color-surface-container-lowest)',
+                  color: 'var(--md-sys-color-on-surface)',
                 }}
               >
                 {pairing.pairing_code}
@@ -502,58 +570,111 @@ export function KindleDevicesModal({
 
           {devicesLoading ? (
             <div className="m3-row" style={{ justifyContent: 'center', padding: '32px 0' }}>
-              <M3Spinner size={24} />
+              <M3eLoadingIndicator
+                variant="uncontained"
+                aria-label="Loading"
+                className="m3-loading-indicator"
+                style={
+                  {
+                    '--m3e-loading-indicator-active-indicator-size': '24px',
+                    '--m3e-loading-indicator-container-size': '24px',
+                    width: '24px',
+                    height: '24px',
+                    flexShrink: 0,
+                  } as CSSProperties
+                }
+              />
             </div>
           ) : devices.length === 0 ? (
-            <M3EmptyState icon={<Icon name="device" size={22} />} title="暂无配对设备" />
+            <M3eCard variant="filled" className="m3-card m3-empty-card">
+              <div className="m3-card-body m3-empty-card-body">
+                <div className="m3-empty">
+                  <div className="m3-empty-icon">{<Icon name="device" size={22} />}</div>
+                  <div className="m3-empty-title">{'暂无配对设备'}</div>
+                </div>
+              </div>
+            </M3eCard>
           ) : (
             <div className="m3-stack m3-gap-2-5">
               {devices.map(device => (
-                <M3Card key={device.device_id} variant="outlined" style={{ padding: 14, opacity: device.revoked_at ? 0.72 : 1 }}>
-                  <div className="m3-between m3-wrap m3-gap-2-5">
-                    <div className="m3-row" style={{ gap: 12, flex: '1 1 200px', minWidth: 0 }}>
-                      <div
-                        style={{
-                          width: 40,
-                          height: 40,
-                          borderRadius: 9999,
-                          display: 'grid',
-                          placeItems: 'center',
-                          flexShrink: 0,
-                          backgroundColor: device.revoked_at
-                            ? 'var(--mtrl-sys-color-surface-container-high)'
-                            : 'var(--mtrl-sys-color-primary-container)',
-                          color: device.revoked_at
-                            ? 'var(--mtrl-sys-color-on-surface-variant)'
-                            : 'var(--mtrl-sys-color-on-primary-container)',
+                <M3eCard
+                  key={device.device_id}
+                  variant="outlined"
+                  className="m3-card m3-card-outlined"
+                  style={
+                    {
+                      '--legado-card-padding': '14px',
+                      opacity: device.revoked_at ? 0.72 : 1,
+                    } as CSSProperties
+                  }
+                >
+                  <div className="m3-card-body">
+                    <div className="m3-between m3-wrap m3-gap-2-5">
+                      <div className="m3-row" style={{ gap: 12, flex: '1 1 200px', minWidth: 0 }}>
+                        <div
+                          style={{
+                            width: 40,
+                            height: 40,
+                            borderRadius: 9999,
+                            display: 'grid',
+                            placeItems: 'center',
+                            flexShrink: 0,
+                            backgroundColor: device.revoked_at
+                              ? 'var(--md-sys-color-surface-container-high)'
+                              : 'var(--md-sys-color-primary-container)',
+                            color: device.revoked_at
+                              ? 'var(--md-sys-color-on-surface-variant)'
+                              : 'var(--md-sys-color-on-primary-container)',
+                          }}
+                        >
+                          <Icon name="device" size={18} />
+                        </div>
+                        <div className="m3-stack" style={{ gap: 4, flex: 1, minWidth: 0 }}>
+                          <div className="m3-row-wrap m3-gap-1-5">
+                            <span className="m3-title-sm" style={{ wordBreak: 'break-word' }}>
+                              {device.device_name}
+                            </span>
+                            <span
+                              className={[
+                                'm3-tag',
+                                'm3-tag-' + 'tonal',
+                                'm3-tag-' + (device.revoked_at ? 'neutral' : 'success'),
+                                'm3-tag-xs',
+                              ]
+                                .filter(Boolean)
+                                .join(' ')}
+                            >
+                              <span className="m3-tag-label">{device.revoked_at ? '已撤销' : '已配对'}</span>
+                            </span>
+                          </div>
+                          <span className="m3-body-xs m3-muted">
+                            {device.revoked_at
+                              ? `撤销于 ${formatSeen(device.revoked_at)}`
+                              : `最后连接 ${formatSeen(device.last_seen_at)}`}
+                          </span>
+                        </div>
+                      </div>
+                      <M3eButton
+                        variant="tonal"
+                        size="extra-small"
+                        type="button"
+                        loading={busy === device.device_id}
+                        data-tone="danger"
+                        className="m3-btn m3-btn-xs"
+                        onClick={e => {
+                          if (e.defaultPrevented || busy === device.device_id) return
+                          void (device.revoked_at ? deleteRevoked(device) : revoke(device))
                         }}
                       >
-                        <Icon name="device" size={18} />
-                      </div>
-                      <div className="m3-stack" style={{ gap: 4, flex: 1, minWidth: 0 }}>
-                        <div className="m3-row-wrap m3-gap-1-5">
-                          <span className="m3-title-sm" style={{ wordBreak: 'break-word' }}>{device.device_name}</span>
-                          <M3Tag tone={device.revoked_at ? 'neutral' : 'success'} size="xs">
-                            {device.revoked_at ? '已撤销' : '已配对'}
-                          </M3Tag>
-                        </div>
-                        <span className="m3-body-xs m3-muted">
-                          {device.revoked_at ? `撤销于 ${formatSeen(device.revoked_at)}` : `最后连接 ${formatSeen(device.last_seen_at)}`}
+                        <M3eLoadingIndicator slot="loading-indicator" />
+                        <span slot="icon" className="m3-slot-icon">
+                          {<Icon name="trash" size={14} />}
                         </span>
-                      </div>
+                        {device.revoked_at ? '删除' : '撤销'}
+                      </M3eButton>
                     </div>
-                    <M3Button
-                      size="xs"
-                      variant="tonal"
-                      tone="danger"
-                      loading={busy === device.device_id}
-                      icon={<Icon name="trash" size={14} />}
-                      onClick={() => void (device.revoked_at ? deleteRevoked(device) : revoke(device))}
-                    >
-                      {device.revoked_at ? '删除' : '撤销'}
-                    </M3Button>
                   </div>
-                </M3Card>
+                </M3eCard>
               ))}
             </div>
           )}
@@ -564,62 +685,111 @@ export function KindleDevicesModal({
         <div className="m3-stack">
           {conflictsLoading ? (
             <div className="m3-row" style={{ justifyContent: 'center', padding: '32px 0' }}>
-              <M3Spinner size={24} />
+              <M3eLoadingIndicator
+                variant="uncontained"
+                aria-label="Loading"
+                className="m3-loading-indicator"
+                style={
+                  {
+                    '--m3e-loading-indicator-active-indicator-size': '24px',
+                    '--m3e-loading-indicator-container-size': '24px',
+                    width: '24px',
+                    height: '24px',
+                    flexShrink: 0,
+                  } as CSSProperties
+                }
+              />
             </div>
           ) : conflicts.length === 0 ? (
-            <M3EmptyState icon={<Icon name="checkCircle" size={22} />} title="无进度冲突" />
+            <M3eCard variant="filled" className="m3-card m3-empty-card">
+              <div className="m3-card-body m3-empty-card-body">
+                <div className="m3-empty">
+                  <div className="m3-empty-icon">{<Icon name="checkCircle" size={22} />}</div>
+                  <div className="m3-empty-title">{'无进度冲突'}</div>
+                </div>
+              </div>
+            </M3eCard>
           ) : (
             <div className="m3-stack m3-gap-2-5" aria-live="polite">
               {conflicts.map(conflict => {
                 const serverBusy = busy === `${conflict.conflict_id}:server`
                 const kindleBusy = busy === `${conflict.conflict_id}:kindle`
                 return (
-                  <M3Card key={conflict.conflict_id} variant="outlined" style={{ padding: 14 }}>
-                    <div className="m3-stack">
-                      <div className="m3-between">
-                        <div className="m3-stack m3-gap-0-5">
-                          <span className="m3-title-sm m3-truncate">{conflict.title}</span>
-                          <span className="m3-body-xs m3-muted">{formatSeen(conflict.created_at)}</span>
+                  <M3eCard
+                    key={conflict.conflict_id}
+                    variant="outlined"
+                    className="m3-card m3-card-outlined"
+                    style={{ '--legado-card-padding': '14px' } as CSSProperties}
+                  >
+                    <div className="m3-card-body">
+                      <div className="m3-stack">
+                        <div className="m3-between">
+                          <div className="m3-stack m3-gap-0-5">
+                            <span className="m3-title-sm m3-truncate">{conflict.title}</span>
+                            <span className="m3-body-xs m3-muted">{formatSeen(conflict.created_at)}</span>
+                          </div>
+                          <span className="m3-tag m3-tag-tonal m3-tag-warning">
+                            <span className="m3-tag-label">待处理</span>
+                          </span>
                         </div>
-                        <M3Tag tone="warning">待处理</M3Tag>
-                      </div>
-                      <div className="m3-grid-2">
-                        <div className="m3-surface-box m3-stack" style={{ gap: 3, padding: 12 }}>
-                          <span className="m3-body-xs m3-muted">服务端</span>
-                          <span className="m3-title-sm">{progressPositionLabel(conflict.current)}</span>
-                          <span className="m3-body-xs m3-muted">{progressPositionMeta(conflict.current)}</span>
+                        <div className="m3-grid-2">
+                          <div className="m3-surface-box m3-stack" style={{ gap: 3, padding: 12 }}>
+                            <span className="m3-body-xs m3-muted">服务端</span>
+                            <span className="m3-title-sm">{progressPositionLabel(conflict.current)}</span>
+                            <span className="m3-body-xs m3-muted">
+                              {progressPositionMeta(conflict.current)}
+                            </span>
+                          </div>
+                          <div className="m3-surface-box m3-stack" style={{ gap: 3, padding: 12 }}>
+                            <span className="m3-body-xs m3-muted">Kindle</span>
+                            <span className="m3-title-sm">{progressPositionLabel(conflict.candidate)}</span>
+                            <span className="m3-body-xs m3-muted">
+                              {progressPositionMeta(conflict.candidate)}
+                            </span>
+                          </div>
                         </div>
-                        <div className="m3-surface-box m3-stack" style={{ gap: 3, padding: 12 }}>
-                          <span className="m3-body-xs m3-muted">Kindle</span>
-                          <span className="m3-title-sm">{progressPositionLabel(conflict.candidate)}</span>
-                          <span className="m3-body-xs m3-muted">{progressPositionMeta(conflict.candidate)}</span>
+                        <div className="m3-row" style={{ justifyContent: 'flex-end' }}>
+                          <M3eButton
+                            variant="outlined"
+                            size="extra-small"
+                            type="button"
+                            loading={serverBusy}
+                            disabled={Boolean(busy)}
+                            data-tone="neutral"
+                            className="m3-btn m3-btn-xs"
+                            onClick={e => {
+                              if (e.defaultPrevented || Boolean(busy) || serverBusy) return
+                              void resolveConflict(conflict, 'server')
+                            }}
+                          >
+                            <M3eLoadingIndicator slot="loading-indicator" />
+                            <span slot="icon" className="m3-slot-icon">
+                              {<Icon name="check" size={14} />}
+                            </span>
+                            保留服务端
+                          </M3eButton>
+                          <M3eButton
+                            variant="filled"
+                            size="extra-small"
+                            type="button"
+                            loading={kindleBusy}
+                            disabled={Boolean(busy)}
+                            className="m3-btn m3-btn-xs"
+                            onClick={e => {
+                              if (e.defaultPrevented || Boolean(busy) || kindleBusy) return
+                              void resolveConflict(conflict, 'kindle')
+                            }}
+                          >
+                            <M3eLoadingIndicator slot="loading-indicator" />
+                            <span slot="icon" className="m3-slot-icon">
+                              {<Icon name="download" size={14} />}
+                            </span>
+                            使用 Kindle
+                          </M3eButton>
                         </div>
-                      </div>
-                      <div className="m3-row" style={{ justifyContent: 'flex-end' }}>
-                        <M3Button
-                          size="xs"
-                          variant="outlined"
-                          tone="neutral"
-                          loading={serverBusy}
-                          disabled={Boolean(busy)}
-                          icon={<Icon name="check" size={14} />}
-                          onClick={() => void resolveConflict(conflict, 'server')}
-                        >
-                          保留服务端
-                        </M3Button>
-                        <M3Button
-                          size="xs"
-                          variant="filled"
-                          loading={kindleBusy}
-                          disabled={Boolean(busy)}
-                          icon={<Icon name="download" size={14} />}
-                          onClick={() => void resolveConflict(conflict, 'kindle')}
-                        >
-                          使用 Kindle
-                        </M3Button>
                       </div>
                     </div>
-                  </M3Card>
+                  </M3eCard>
                 )
               })}
             </div>
@@ -631,133 +801,258 @@ export function KindleDevicesModal({
         <div className="m3-stack">
           {autoStatusLoading && !autoStatus ? (
             <div className="m3-row" style={{ justifyContent: 'center', padding: '24px 0' }}>
-              <M3Spinner size={22} />
+              <M3eLoadingIndicator
+                variant="uncontained"
+                aria-label="Loading"
+                className="m3-loading-indicator"
+                style={
+                  {
+                    '--m3e-loading-indicator-active-indicator-size': '22px',
+                    '--m3e-loading-indicator-container-size': '22px',
+                    width: '22px',
+                    height: '22px',
+                    flexShrink: 0,
+                  } as CSSProperties
+                }
+              />
             </div>
           ) : autoStatus ? (
-            <M3Card variant="outlined" style={{ padding: 14 }} aria-live="polite">
-              <div className="m3-stack m3-gap-2-5">
-                <div className="m3-between">
-                  <div className="m3-row m3-gap-2-5">
-                    <Icon name="activity" size={18} />
-                    <div className="m3-stack m3-gap-0-5">
-                      <span className="m3-title-sm">{autoPublishStateLabel(autoStatus)}</span>
-                      {autoPublishStateHint(autoStatus) && (
-                        <span className="m3-body-xs m3-muted">{autoPublishStateHint(autoStatus)}</span>
-                      )}
-                    </div>
-                  </div>
-                  <M3Tag tone={autoStatus.enabled ? 'success' : 'neutral'}>
-                    {autoStatus.enabled ? '自动' : '关闭'}
-                  </M3Tag>
-                </div>
-
-                {autoStatus.blockers.length > 0 && (
-                  <div className="m3-stack m3-gap-2">
-                    {autoStatus.blockers.map(blocker => (
-                      <div key={blocker.book_id} className="m3-surface-box m3-stack" style={{ gap: 6, padding: 12 }}>
-                        <div className="m3-between">
-                          <span className="m3-body-sm m3-truncate m3-medium">{blocker.title}</span>
-                          <span className="m3-body-xs m3-muted m3-shrink-0">
-                            {autoBlockerStateLabel(blocker.state)}
-                            {blocker.total_chapters > 0 ? ` · ${blocker.cached_chapters}/${blocker.total_chapters}` : ''}
-                          </span>
-                        </div>
-                        {blocker.total_chapters > 0 && <M3Progress value={autoBlockerProgress(blocker)} />}
-                        {blocker.last_error && (
-                          <span className="m3-body-xs" style={{ color: 'var(--mtrl-sys-color-error)' }}>
-                            {blocker.last_error}
-                          </span>
+            <M3eCard
+              variant="outlined"
+              aria-live="polite"
+              className="m3-card m3-card-outlined"
+              style={{ '--legado-card-padding': '14px' } as CSSProperties}
+            >
+              <div className="m3-card-body">
+                <div className="m3-stack m3-gap-2-5">
+                  <div className="m3-between">
+                    <div className="m3-row m3-gap-2-5">
+                      <Icon name="activity" size={18} />
+                      <div className="m3-stack m3-gap-0-5">
+                        <span className="m3-title-sm">{autoPublishStateLabel(autoStatus)}</span>
+                        {autoPublishStateHint(autoStatus) && (
+                          <span className="m3-body-xs m3-muted">{autoPublishStateHint(autoStatus)}</span>
                         )}
                       </div>
-                    ))}
+                    </div>
+                    <span
+                      className={[
+                        'm3-tag',
+                        'm3-tag-' + 'tonal',
+                        'm3-tag-' + (autoStatus.enabled ? 'success' : 'neutral'),
+                      ]
+                        .filter(Boolean)
+                        .join(' ')}
+                    >
+                      <span className="m3-tag-label">{autoStatus.enabled ? '自动' : '关闭'}</span>
+                    </span>
                   </div>
-                )}
 
-                {(autoStatus.last_published_at || autoStatus.last_error) && (
-                  <div className="m3-row-wrap m3-gap-3">
-                    {autoStatus.last_published_at && (
-                      <span className="m3-body-xs m3-muted">上次上架 {formatSeen(autoStatus.last_published_at)}</span>
-                    )}
-                    {autoStatus.last_error && (
-                      <span className="m3-body-xs" style={{ color: 'var(--mtrl-sys-color-error)' }}>
-                        {autoStatus.last_error}
-                      </span>
-                    )}
-                  </div>
-                )}
-
-                {autoStatus.enabled && autoStatus.blockers.length === 0 &&
-                  (autoStatus.state === 'waiting' || autoStatus.state === 'failed') && (
-                    <div className="m3-row" style={{ justifyContent: 'flex-end' }}>
-                      <M3Button
-                        size="xs"
-                        variant="filled"
-                        loading={autoRetrying}
-                        icon={<Icon name="upload" size={14} />}
-                        onClick={() => void retryAutoPublish()}
-                      >
-                        {autoRetrying ? '请求中…' : '立即上架'}
-                      </M3Button>
+                  {autoStatus.blockers.length > 0 && (
+                    <div className="m3-stack m3-gap-2">
+                      {autoStatus.blockers.map(blocker => (
+                        <div
+                          key={blocker.book_id}
+                          className="m3-surface-box m3-stack"
+                          style={{ gap: 6, padding: 12 }}
+                        >
+                          <div className="m3-between">
+                            <span className="m3-body-sm m3-truncate m3-medium">{blocker.title}</span>
+                            <span className="m3-body-xs m3-muted m3-shrink-0">
+                              {autoBlockerStateLabel(blocker.state)}
+                              {blocker.total_chapters > 0
+                                ? ` · ${blocker.cached_chapters}/${blocker.total_chapters}`
+                                : ''}
+                            </span>
+                          </div>
+                          {blocker.total_chapters > 0 && (
+                            <M3eLinearProgressIndicator
+                              variant="wavy"
+                              mode="determinate"
+                              value={autoBlockerProgress(blocker)}
+                              max={100}
+                              style={{ width: '100%' }}
+                            />
+                          )}
+                          {blocker.last_error && (
+                            <span className="m3-body-xs" style={{ color: 'var(--md-sys-color-error)' }}>
+                              {blocker.last_error}
+                            </span>
+                          )}
+                        </div>
+                      ))}
                     </div>
                   )}
+
+                  {(autoStatus.last_published_at || autoStatus.last_error) && (
+                    <div className="m3-row-wrap m3-gap-3">
+                      {autoStatus.last_published_at && (
+                        <span className="m3-body-xs m3-muted">
+                          上次上架 {formatSeen(autoStatus.last_published_at)}
+                        </span>
+                      )}
+                      {autoStatus.last_error && (
+                        <span className="m3-body-xs" style={{ color: 'var(--md-sys-color-error)' }}>
+                          {autoStatus.last_error}
+                        </span>
+                      )}
+                    </div>
+                  )}
+
+                  {autoStatus.enabled &&
+                    autoStatus.blockers.length === 0 &&
+                    (autoStatus.state === 'waiting' || autoStatus.state === 'failed') && (
+                      <div className="m3-row" style={{ justifyContent: 'flex-end' }}>
+                        <M3eButton
+                          variant="filled"
+                          size="extra-small"
+                          type="button"
+                          loading={autoRetrying}
+                          className="m3-btn m3-btn-xs"
+                          onClick={e => {
+                            if (e.defaultPrevented || autoRetrying) return
+                            void retryAutoPublish()
+                          }}
+                        >
+                          <M3eLoadingIndicator slot="loading-indicator" />
+                          <span slot="icon" className="m3-slot-icon">
+                            {<Icon name="upload" size={14} />}
+                          </span>
+                          {autoRetrying ? '请求中…' : '立即上架'}
+                        </M3eButton>
+                      </div>
+                    )}
+                </div>
               </div>
-            </M3Card>
+            </M3eCard>
           ) : null}
 
           {draftLoading ? (
             <div className="m3-row" style={{ justifyContent: 'center', padding: '24px 0' }}>
-              <M3Spinner size={22} />
+              <M3eLoadingIndicator
+                variant="uncontained"
+                aria-label="Loading"
+                className="m3-loading-indicator"
+                style={
+                  {
+                    '--m3e-loading-indicator-active-indicator-size': '22px',
+                    '--m3e-loading-indicator-container-size': '22px',
+                    width: '22px',
+                    height: '22px',
+                    flexShrink: 0,
+                  } as CSSProperties
+                }
+              />
             </div>
           ) : !draft ? (
-            <M3EmptyState icon={<Icon name="alert" size={22} />} title="无法读取待上架改动" />
-          ) : draft.changes.length === 0 ? (
-            <M3EmptyState
-              icon={<Icon name="checkCircle" size={22} />}
-              title={
-                <span>
-                  已上架书架已是最新
-                  {(autoStatus?.last_published_at || lastPublication) && (
-                    <span className="m3-body-xs m3-muted" style={{ display: 'block', marginTop: 4 }}>
-                      {formatSeen(autoStatus?.last_published_at ?? lastPublication?.published_at)}
-                    </span>
-                  )}
-                </span>
-              }
-            />
-          ) : (
-            <M3Card variant="outlined" style={{ padding: 14 }}>
-              <div className="m3-stack">
-                <div className="m3-between">
-                  <span className="m3-title-sm">待上架改动</span>
-                  <M3Tag tone="primary">{draft.changes.length} 项</M3Tag>
+            <M3eCard variant="filled" className="m3-card m3-empty-card">
+              <div className="m3-card-body m3-empty-card-body">
+                <div className="m3-empty">
+                  <div className="m3-empty-icon">{<Icon name="alert" size={22} />}</div>
+                  <div className="m3-empty-title">{'无法读取待上架改动'}</div>
                 </div>
-
-                <div className="m3-stack m3-gap-1-5">
-                  {draft.changes.map(change => (
-                    <div key={`${change.operation}:${change.book_id}`} className="m3-surface-box m3-row" style={{ padding: '8px 12px' }}>
-                      <M3Tag tone={draftOperationTone(change.operation)} size="xs">
-                        {draftOperationLabel(change.operation)}
-                      </M3Tag>
-                      <span className="m3-body-sm m3-truncate m3-medium">{change.title}</span>
-                    </div>
-                  ))}
-                </div>
-
-                <M3Collapse summary="手动上架">
-                  <M3Button
-                    size="xs"
-                    variant="outlined"
-                    tone="neutral"
-                    loading={publishing}
-                    disabled={publishing || autoStatus?.state === 'publishing'}
-                    icon={<Icon name="upload" size={14} />}
-                    onClick={() => void publishDraft()}
-                  >
-                    {publishing ? '上架中…' : '立即上架当前改动'}
-                  </M3Button>
-                </M3Collapse>
               </div>
-            </M3Card>
+            </M3eCard>
+          ) : draft.changes.length === 0 ? (
+            <M3eCard variant="filled" className="m3-card m3-empty-card">
+              <div className="m3-card-body m3-empty-card-body">
+                <div className="m3-empty">
+                  <div className="m3-empty-icon">{<Icon name="checkCircle" size={22} />}</div>
+                  <div className="m3-empty-title">
+                    {
+                      <span>
+                        已上架书架已是最新
+                        {(autoStatus?.last_published_at || lastPublication) && (
+                          <span className="m3-body-xs m3-muted" style={{ display: 'block', marginTop: 4 }}>
+                            {formatSeen(autoStatus?.last_published_at ?? lastPublication?.published_at)}
+                          </span>
+                        )}
+                      </span>
+                    }
+                  </div>
+                </div>
+              </div>
+            </M3eCard>
+          ) : (
+            <M3eCard
+              variant="outlined"
+              className="m3-card m3-card-outlined"
+              style={{ '--legado-card-padding': '14px' } as CSSProperties}
+            >
+              <div className="m3-card-body">
+                <div className="m3-stack">
+                  <div className="m3-between">
+                    <span className="m3-title-sm">待上架改动</span>
+                    <span className="m3-tag m3-tag-tonal m3-tag-primary">
+                      <span className="m3-tag-label">{draft.changes.length} 项</span>
+                    </span>
+                  </div>
+
+                  <div className="m3-stack m3-gap-1-5">
+                    {draft.changes.map(change => (
+                      <div
+                        key={`${change.operation}:${change.book_id}`}
+                        className="m3-surface-box m3-row"
+                        style={{ padding: '8px 12px' }}
+                      >
+                        <span
+                          className={[
+                            'm3-tag',
+                            'm3-tag-' + 'tonal',
+                            'm3-tag-' + draftOperationTone(change.operation),
+                            'm3-tag-xs',
+                          ]
+                            .filter(Boolean)
+                            .join(' ')}
+                        >
+                          <span className="m3-tag-label">{draftOperationLabel(change.operation)}</span>
+                        </span>
+                        <span className="m3-body-sm m3-truncate m3-medium">{change.title}</span>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="m3-card m3-collapse-card">
+                    <details className="m3-collapse">
+                      <summary className="m3-collapse-summary">
+                        <span className="m3-collapse-label">{'手动上架'}</span>
+                        <span className="m3-collapse-chevron" aria-hidden="true">
+                          <Icon name="chevronDown" size={18} />
+                        </span>
+                      </summary>
+                      <hr className="m3-divider-hr" />
+                      <div className="m3-collapse-body">
+                        <M3eButton
+                          variant="outlined"
+                          size="extra-small"
+                          type="button"
+                          loading={publishing}
+                          disabled={publishing || autoStatus?.state === 'publishing'}
+                          data-tone="neutral"
+                          className="m3-btn m3-btn-xs"
+                          onClick={e => {
+                            if (
+                              e.defaultPrevented ||
+                              publishing ||
+                              autoStatus?.state === 'publishing' ||
+                              publishing
+                            )
+                              return
+                            void publishDraft()
+                          }}
+                        >
+                          <M3eLoadingIndicator slot="loading-indicator" />
+                          <span slot="icon" className="m3-slot-icon">
+                            {<Icon name="upload" size={14} />}
+                          </span>
+                          {publishing ? '上架中…' : '立即上架当前改动'}
+                        </M3eButton>
+                      </div>
+                    </details>
+                  </div>
+                </div>
+              </div>
+            </M3eCard>
           )}
         </div>
       )}
@@ -766,3 +1061,5 @@ export function KindleDevicesModal({
 
   return content
 }
+
+type M3TagTone = 'primary' | 'secondary' | 'tertiary' | 'success' | 'warning' | 'error' | 'neutral' | 'comic' | 'audio'

@@ -1,11 +1,9 @@
 import { appendFileSync, existsSync, readFileSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import react from '@astrojs/react'
 import { AstroPWAIntegration } from '@vite-pwa/astro'
 import { defineConfig } from 'astro/config'
-
-const materialStylesDir = dirname(fileURLToPath(import.meta.resolve('material/styles/base-elements')))
 
 const PWA_ACTIVATE_RELOAD = `
 /* legado-activate-reload */
@@ -156,11 +154,10 @@ export default defineConfig({
     pwaActivateReloadIntegration(),
   ],
   vite: {
+    // Bundle the color utilities in both dev SSR and Astro's prerender environment.
+    // Version 0.4.0 has extensionless ESM imports that Node cannot resolve directly.
     resolve: {
-      alias: {
-        '@material-base-elements-css': resolve(materialStylesDir, 'base-elements.css'),
-        '@material-typography-css': resolve(materialStylesDir, 'typography.css'),
-      },
+      noExternal: ['@material/material-color-utilities'],
     },
     build: {
       assetsInlineLimit: (filePath) => (filePath.endsWith('.woff2') ? false : undefined),
@@ -169,42 +166,14 @@ export default defineConfig({
           codeSplitting: {
             groups: [
               {
-                name: 'material-css',
-                test: /node_modules\/material\/dist\/elements\/css\//,
-                priority: 30,
-              },
-              {
-                name: 'material-overlays',
-                test: /node_modules\/material\/dist\/(?:components|elements)\/(?:dialog|side-sheet|menu|sheet|popover)/,
-                priority: 25,
-              },
-              {
-                name: 'material-inputs',
-                test: /node_modules\/material\/dist\/(?:components|elements)\/(?:text-field|select|slider|switch|checkbox|search)/,
-                priority: 25,
-              },
-              {
-                name: 'material-nav',
-                test: /node_modules\/material\/dist\/(?:components|elements)\/(?:navigation-rail|navigation-bar|app-bar|tabs|list)/,
-                priority: 25,
-              },
-              {
-                name: 'material-actions',
-                test: /node_modules\/material\/dist\/(?:components|elements)\/(?:button|button-group|icon-button|fab|extended-fab|split-button|toolbar|chips|card|progress|loading-indicator|divider)/,
-                priority: 25,
-              },
-              {
-                name: 'material-core',
-                test: /node_modules\/material\/dist\//,
-                priority: 15,
+                name: 'm3e-lit',
+                test: /node_modules\/(?:lit|@lit)\//,
+                priority: 40,
               },
             ],
           },
         },
       },
-    },
-    ssr: {
-      noExternal: ['material'],
     },
     server: {
       proxy: {

@@ -1,4 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
+import type { CSSProperties } from 'react'
+import { M3eButton } from '@m3e/react/button'
+import { M3eCard } from '@m3e/react/card'
+import { M3eDialog } from '@m3e/react/dialog'
+import { M3eDivider } from '@m3e/react/divider'
+import { M3eDropdown, type M3eDropdownElement } from '@m3e/react/dropdown'
+import { M3eIconButton } from '@m3e/react/icon-button'
+import { M3eLoadingIndicator } from '@m3e/react/loading-indicator'
+import { M3eOption } from '@m3e/react/option'
+import { M3eLinearProgressIndicator } from '@m3e/react/progress-indicator'
 import { useTranslation } from 'react-i18next'
 import { api, type LocalBookImportItem, type LocalBookImportJobStatus } from '../../api'
 import { Icon } from '../../icons'
@@ -13,17 +23,6 @@ import {
   RAW_DELIVERY_FORMATS_LABEL,
 } from '../../localBook'
 import { toast } from '../../Toast'
-import {
-  M3Alert,
-  M3Button,
-  M3Card,
-  M3Dialog,
-  M3Divider,
-  M3IconButton,
-  M3Progress,
-  M3Select,
-  M3Tag,
-} from '../../ui/m3'
 
 type Props = {
   open: boolean
@@ -276,280 +275,442 @@ export function LocalBookUploadModal({ open, initialFiles, onClose, onImported }
   const totalSize = files.reduce((sum, f) => sum + f.size, 0)
 
   return (
-    <M3Dialog
+    <M3eDialog
       open={open}
-      onClose={() => { if (!busy) onClose() }}
-      size="lg"
-      zIndex={2650}
-      headline={
-        <div className="m3-between">
-          <div className="m3-row m3-gap-2">
-            <Icon name="upload" size={18} />
-            <span>{t('shelf.importLocalTitle', '导入本地电子书')}</span>
-          </div>
-          <M3IconButton size="sm" onClick={onClose} disabled={busy} aria-label={t('common.close', '关闭')}>
-            <Icon name="close" size={18} />
-          </M3IconButton>
-        </div>
-      }
-      actions={
-        <>
-          <M3Button variant="outlined" tone="neutral" onClick={onClose} disabled={busy}>
-            {phase === 'done' ? t('common.close', '关闭') : t('common.cancel', '取消')}
-          </M3Button>
-          {phase === 'processing' && pollPaused && activeJobId ? (
-            <M3Button
-              variant="filled"
-              icon={<Icon name="refresh" size={15} />}
-              onClick={handleResumePoll}
-            >
-              重新查询任务状态
-            </M3Button>
-          ) : phase !== 'done' ? (
-            <M3Button
-              variant="filled"
-              loading={busy}
-              disabled={files.length === 0 || busy || phase === 'processing'}
-              icon={<Icon name="upload" size={15} />}
-              onClick={() => void handleStartUpload()}
-            >
-              {phase === 'uploading'
-                ? `上传中 ${uploadPercent}%`
-                : phase === 'processing'
-                  ? `解析中 ${jobStatus?.processed ?? 0}/${jobStatus?.total ?? files.length}`
-                  : `开始导入${files.length > 0 ? ` (${files.length})` : ''}`}
-            </M3Button>
-          ) : (
-            <M3Button
-              variant="tonal"
-              disabled={replacingIndex !== null}
-              onClick={() => {
-                generationRef.current += 1
-                clearPoll()
-                pollFailuresRef.current = 0
-                setPollPaused(false)
-                setActiveJobId(null)
-                setFiles([])
-                uploadedFilesRef.current = []
-                setJobStatus(null)
-                setPhase('idle')
-                setUploadPercent(0)
-                setError('')
+      className="m3-dialog m3-dialog-lg  "
+      disableClose={busy}
+      onClosed={() => {
+        if (open) onClose()
+      }}
+    >
+      <div slot="header" className="m3-dialog-header-slot">
+        {
+          <div className="m3-between">
+            <div className="m3-row m3-gap-2">
+              <Icon name="upload" size={18} />
+              <span>{t('shelf.importLocalTitle', '导入本地电子书')}</span>
+            </div>
+            <M3eIconButton
+              variant="standard"
+              size="extra-small"
+              disabled={busy}
+              aria-label={t('common.close', '关闭')}
+              className="m3-icon-btn m3-icon-btn-sm"
+              onClick={e => {
+                if (e.defaultPrevented || busy) return
+                onClose?.()
               }}
             >
-              继续导入其他文件
-            </M3Button>
-          )}
-        </>
-      }
-    >
-      <div className="m3-stack" style={{ gap: 14 }}>
-        <input
-          ref={inputRef}
-          type="file"
-          multiple
-          accept={LOCAL_BOOK_ACCEPT}
-          style={{ display: 'none' }}
-          onChange={e => {
-            if (e.target.files && e.target.files.length > 0) {
-              appendFiles(e.target.files)
-              e.target.value = ''
-            }
-          }}
-        />
-
-        {phase !== 'done' && (
-          <div
-            onDragOver={e => {
-              e.preventDefault()
-              e.stopPropagation()
-              if (!inputsLocked) setDragOver(true)
-            }}
-            onDragLeave={e => {
-              e.stopPropagation()
-              if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragOver(false)
-            }}
-            onDrop={e => {
-              e.preventDefault()
-              e.stopPropagation()
-              setDragOver(false)
-              if (!inputsLocked && e.dataTransfer.files?.length) appendFiles(e.dataTransfer.files)
-            }}
-            onClick={() => { if (!inputsLocked) inputRef.current?.click() }}
-            style={{
-              border: `1.5px dashed ${dragOver ? 'var(--mtrl-sys-color-primary)' : 'var(--mtrl-sys-color-outline-variant)'}`,
-              background: dragOver ? 'var(--mtrl-sys-color-primary-container)' : 'var(--mtrl-sys-color-surface-container-low)',
-              borderRadius: 12,
-              padding: '20px 16px',
-              textAlign: 'center',
-              cursor: inputsLocked ? 'default' : 'pointer',
-              transition: 'border-color 120ms ease, background-color 120ms ease',
-            }}
-          >
-            <div className="m3-stack" style={{ gap: 6, alignItems: 'center' }}>
-              <Icon name="importFile" size={26} />
-              <div className="m3-title-sm">点击选择或拖拽电子书文件到这里</div>
-              <div className="m3-body-xs m3-muted">
-                支持 {LOCAL_BOOK_FORMATS_LABEL}（单文件最大支持 250 MB，自动 SHA-256 去重与安全校验）
-              </div>
-            </div>
+              <Icon name="close" size={18} />
+            </M3eIconButton>
           </div>
-        )}
-
-        <div className="m3-grid-2">
-          <M3Select
-            label="Kindle 同步方式"
-            value={deliveryMode}
-            disabled={inputsLocked}
-            onChange={val => setDeliveryMode(val as LocalDeliveryMode)}
-            options={[
-              { value: 'raw_file', label: '原文件直传（默认，保留原排版与插图）' },
-              { value: 'parsed_epub', label: '重新打包为纯文本 EPUB（可选）' },
-            ]}
+        }
+      </div>
+      <div className="m3-dialog-body">
+        <div className="m3-stack" style={{ gap: 14 }}>
+          <input
+            ref={inputRef}
+            type="file"
+            multiple
+            accept={LOCAL_BOOK_ACCEPT}
+            style={{ display: 'none' }}
+            onChange={e => {
+              if (e.target.files && e.target.files.length > 0) {
+                appendFiles(e.target.files)
+                e.target.value = ''
+              }
+            }}
           />
-          <M3Select
-            label="重复文件处理"
-            value={duplicateAction}
-            disabled={inputsLocked}
-            onChange={val => setDuplicateAction(val as LocalDuplicateAction)}
-            options={[
-              { value: 'skip', label: '跳过重复文件（默认）' },
-              { value: 'replace', label: '替换同 SHA 原文件并保留阅读进度' },
-              { value: 'keep_both', label: '作为新书同时保留' },
-            ]}
-          />
-        </div>
 
-        <div className="m3-body-xs m3-muted">
-          说明：{RAW_DELIVERY_FORMATS_LABEL} 默认将源文件原样推送给 Kindle KOReader；TXT / UMD 自动生成精简 EPUB。PDF 与漫画归档不支持重打包。
-        </div>
-
-        {files.length > 0 && phase !== 'done' && (
-          <M3Card variant="outlined" style={{ padding: 12 }}>
-            <div className="m3-between" style={{ marginBottom: 8 }}>
-              <span className="m3-label-md">待导入文件 ({files.length})</span>
-              <span className="m3-body-xs m3-muted">合计 {formatFileSize(totalSize)}</span>
-            </div>
-            <div className="m3-stack" style={{ gap: 6, maxHeight: 200, overflowY: 'auto' }}>
-              {files.map((file, idx) => {
-                const ext = normalizeLocalExt(file.name)?.toUpperCase() || 'FILE'
-                return (
-                  <div key={`${file.name}:${file.size}:${idx}`} className="m3-between" style={{ gap: 8 }}>
-                    <div className="m3-row m3-gap-2" style={{ minWidth: 0, flex: 1 }}>
-                      <M3Tag tone="secondary">{ext}</M3Tag>
-                      <span className="m3-body-sm m3-truncate">{file.name}</span>
-                      <span className="m3-body-xs m3-muted" style={{ flexShrink: 0 }}>
-                        {formatFileSize(file.size)}
-                      </span>
-                    </div>
-                    <M3IconButton
-                      size="sm"
-                      disabled={inputsLocked}
-                      onClick={() => removeFileAt(idx)}
-                      aria-label="移除文件"
-                    >
-                      <Icon name="close" size={14} />
-                    </M3IconButton>
-                  </div>
-                )
-              })}
-            </div>
-          </M3Card>
-        )}
-
-        {(phase === 'uploading' || phase === 'processing') && (
-          <M3Card variant="filled" style={{ padding: 12 }}>
-            <div className="m3-stack" style={{ gap: 8 }}>
-              <div className="m3-between">
-                <span className="m3-body-sm m3-strong">
-                  {phase === 'uploading'
-                    ? `正在上传文件… (${uploadPercent}%)`
-                    : `服务端解析入库中… (${jobStatus?.processed ?? 0}/${jobStatus?.total ?? files.length})`}
-                </span>
-              </div>
-              <M3Progress
-                value={
-                  phase === 'uploading'
-                    ? uploadPercent
-                    : jobStatus && jobStatus.total > 0
-                      ? Math.round((jobStatus.processed / jobStatus.total) * 100)
-                      : undefined
-                }
-              />
-            </div>
-          </M3Card>
-        )}
-
-        {jobStatus && jobStatus.results.length > 0 && (
-          <>
-            <M3Divider />
-            <div className="m3-stack" style={{ gap: 8 }}>
-              <div className="m3-between">
-                <span className="m3-label-md">导入结果</span>
-                <div className="m3-row m3-gap-1-5">
-                  {jobStatus.imported > 0 && <M3Tag tone="success">新增 {jobStatus.imported}</M3Tag>}
-                  {jobStatus.replaced > 0 && <M3Tag tone="primary">替换 {jobStatus.replaced}</M3Tag>}
-                  {jobStatus.duplicated > 0 && <M3Tag tone="warning">重复 {jobStatus.duplicated}</M3Tag>}
-                  {jobStatus.failed > 0 && <M3Tag tone="error">失败 {jobStatus.failed}</M3Tag>}
+          {phase !== 'done' && (
+            <div
+              onDragOver={e => {
+                e.preventDefault()
+                e.stopPropagation()
+                if (!inputsLocked) setDragOver(true)
+              }}
+              onDragLeave={e => {
+                e.stopPropagation()
+                if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragOver(false)
+              }}
+              onDrop={e => {
+                e.preventDefault()
+                e.stopPropagation()
+                setDragOver(false)
+                if (!inputsLocked && e.dataTransfer.files?.length) appendFiles(e.dataTransfer.files)
+              }}
+              onClick={() => {
+                if (!inputsLocked) inputRef.current?.click()
+              }}
+              style={{
+                border: `1.5px dashed ${dragOver ? 'var(--md-sys-color-primary)' : 'var(--md-sys-color-outline-variant)'}`,
+                background: dragOver
+                  ? 'var(--md-sys-color-primary-container)'
+                  : 'var(--md-sys-color-surface-container-low)',
+                borderRadius: 12,
+                padding: '20px 16px',
+                textAlign: 'center',
+                cursor: inputsLocked ? 'default' : 'pointer',
+                transition: 'border-color 120ms ease, background-color 120ms ease',
+              }}
+            >
+              <div className="m3-stack" style={{ gap: 6, alignItems: 'center' }}>
+                <Icon name="importFile" size={26} />
+                <div className="m3-title-sm">点击选择或拖拽电子书文件到这里</div>
+                <div className="m3-body-xs m3-muted">
+                  支持 {LOCAL_BOOK_FORMATS_LABEL}（单文件最大支持 250 MB，自动 SHA-256 去重与安全校验）
                 </div>
               </div>
-              <div className="m3-stack" style={{ gap: 6, maxHeight: 240, overflowY: 'auto' }}>
-                {jobStatus.results.map((item, idx) => {
-                  const status = item.status || (item.success ? 'imported' : 'failed')
-                  const tone = status === 'imported'
-                    ? 'success'
-                    : status === 'replaced'
-                      ? 'primary'
-                      : status === 'duplicate'
-                        ? 'warning'
-                        : 'error'
-                  const label = status === 'imported'
-                    ? '已导入'
-                    : status === 'replaced'
-                      ? '已替换'
-                      : status === 'duplicate'
-                        ? '重复'
-                        : '失败'
-                  const canReplace = phase === 'done' && status === 'duplicate' && Boolean(uploadedFilesRef.current[idx])
-                  return (
-                    <M3Card key={`${item.filename}:${idx}`} variant="outlined" style={{ padding: '8px 10px' }}>
-                      <div className="m3-between" style={{ gap: 8 }}>
-                        <div className="m3-stack" style={{ gap: 2, minWidth: 0, flex: 1 }}>
-                          <div className="m3-row m3-gap-2" style={{ minWidth: 0 }}>
-                            <M3Tag tone={tone}>{label}</M3Tag>
-                            {item.fileExt && <M3Tag tone="neutral">{item.fileExt.toUpperCase()}</M3Tag>}
-                            <span className="m3-body-sm m3-strong m3-truncate">
-                              {item.name || item.filename}
-                            </span>
-                          </div>
-                          <div className="m3-body-xs m3-muted">
-                            {item.success
-                              ? `${item.filename}${item.fileSize ? ` · ${formatFileSize(item.fileSize)}` : ''} · ${item.deliveryMode === 'raw_file' ? '原文件直传' : '重打包 EPUB'}`
-                              : item.error || '导入失败'}
+            </div>
+          )}
+
+          <div className="m3-grid-2">
+            <M3eDropdown
+              label="Kindle 同步方式"
+              value={deliveryMode}
+              disabled={inputsLocked}
+              aria-label="Kindle 同步方式"
+              className="m3-select-inner"
+              style={{ width: '100%', '--md-sys-density-scale': '0' } as CSSProperties}
+              onChange={e => {
+                const value = (e.currentTarget as M3eDropdownElement).value
+                const nextValue = typeof value === 'string' ? value : ''
+                if (nextValue !== deliveryMode) {
+                  setDeliveryMode(nextValue as LocalDeliveryMode)
+                }
+              }}
+            >
+              {(
+                [
+                  { value: 'raw_file', label: '原文件直传（默认，保留原排版与插图）' },
+                  { value: 'parsed_epub', label: '重新打包为纯文本 EPUB（可选）' },
+                ] as Array<{ value: string; label: string; disabled?: boolean }>
+              ).map(opt => (
+                <M3eOption key={opt.value} value={opt.value} disabled={opt.disabled}>
+                  {opt.label}
+                </M3eOption>
+              ))}
+            </M3eDropdown>
+            <M3eDropdown
+              label="重复文件处理"
+              value={duplicateAction}
+              disabled={inputsLocked}
+              aria-label="重复文件处理"
+              className="m3-select-inner"
+              style={{ width: '100%', '--md-sys-density-scale': '0' } as CSSProperties}
+              onChange={e => {
+                const value = (e.currentTarget as M3eDropdownElement).value
+                const nextValue = typeof value === 'string' ? value : ''
+                if (nextValue !== duplicateAction) {
+                  setDuplicateAction(nextValue as LocalDuplicateAction)
+                }
+              }}
+            >
+              {(
+                [
+                  { value: 'skip', label: '跳过重复文件（默认）' },
+                  { value: 'replace', label: '替换同 SHA 原文件并保留阅读进度' },
+                  { value: 'keep_both', label: '作为新书同时保留' },
+                ] as Array<{ value: string; label: string; disabled?: boolean }>
+              ).map(opt => (
+                <M3eOption key={opt.value} value={opt.value} disabled={opt.disabled}>
+                  {opt.label}
+                </M3eOption>
+              ))}
+            </M3eDropdown>
+          </div>
+
+          <div className="m3-body-xs m3-muted">
+            说明：{RAW_DELIVERY_FORMATS_LABEL} 默认将源文件原样推送给 Kindle KOReader；TXT / UMD 自动生成精简
+            EPUB。PDF 与漫画归档不支持重打包。
+          </div>
+
+          {files.length > 0 && phase !== 'done' && (
+            <M3eCard
+              variant="outlined"
+              className="m3-card m3-card-outlined"
+              style={{ '--legado-card-padding': '12px' } as CSSProperties}
+            >
+              <div className="m3-card-body">
+                <div className="m3-between" style={{ marginBottom: 8 }}>
+                  <span className="m3-label-md">待导入文件 ({files.length})</span>
+                  <span className="m3-body-xs m3-muted">合计 {formatFileSize(totalSize)}</span>
+                </div>
+                <div className="m3-stack" style={{ gap: 6, maxHeight: 200, overflowY: 'auto' }}>
+                  {files.map((file, idx) => {
+                    const ext = normalizeLocalExt(file.name)?.toUpperCase() || 'FILE'
+                    return (
+                      <div key={`${file.name}:${file.size}:${idx}`} className="m3-between" style={{ gap: 8 }}>
+                        <div className="m3-row m3-gap-2" style={{ minWidth: 0, flex: 1 }}>
+                          <span className="m3-tag m3-tag-tonal m3-tag-secondary">
+                            <span className="m3-tag-label">{ext}</span>
+                          </span>
+                          <span className="m3-body-sm m3-truncate">{file.name}</span>
+                          <span className="m3-body-xs m3-muted" style={{ flexShrink: 0 }}>
+                            {formatFileSize(file.size)}
+                          </span>
+                        </div>
+                        <M3eIconButton
+                          variant="standard"
+                          size="extra-small"
+                          disabled={inputsLocked}
+                          aria-label="移除文件"
+                          className="m3-icon-btn m3-icon-btn-sm"
+                          onClick={e => {
+                            if (e.defaultPrevented || inputsLocked) return
+                            removeFileAt(idx)
+                          }}
+                        >
+                          <Icon name="close" size={14} />
+                        </M3eIconButton>
+                      </div>
+                    )
+                  })}
+                </div>
+              </div>
+            </M3eCard>
+          )}
+
+          {(phase === 'uploading' || phase === 'processing') && (
+            <M3eCard
+              variant="filled"
+              className="m3-card m3-card-filled"
+              style={{ '--legado-card-padding': '12px' } as CSSProperties}
+            >
+              <div className="m3-card-body">
+                <div className="m3-stack" style={{ gap: 8 }}>
+                  <div className="m3-between">
+                    <span className="m3-body-sm m3-strong">
+                      {phase === 'uploading'
+                        ? `正在上传文件… (${uploadPercent}%)`
+                        : `服务端解析入库中… (${jobStatus?.processed ?? 0}/${jobStatus?.total ?? files.length})`}
+                    </span>
+                  </div>
+                  <M3eLinearProgressIndicator
+                    variant="wavy"
+                    mode="determinate"
+                    value={
+                      phase === 'uploading'
+                        ? uploadPercent
+                        : jobStatus && jobStatus.total > 0
+                          ? Math.round((jobStatus.processed / jobStatus.total) * 100)
+                          : undefined
+                    }
+                    max={100}
+                    style={{ width: '100%' }}
+                  />
+                </div>
+              </div>
+            </M3eCard>
+          )}
+
+          {jobStatus && jobStatus.results.length > 0 && (
+            <>
+              <M3eDivider vertical={false} />
+              <div className="m3-stack" style={{ gap: 8 }}>
+                <div className="m3-between">
+                  <span className="m3-label-md">导入结果</span>
+                  <div className="m3-row m3-gap-1-5">
+                    {jobStatus.imported > 0 && (
+                      <span className="m3-tag m3-tag-tonal m3-tag-success">
+                        <span className="m3-tag-label">新增 {jobStatus.imported}</span>
+                      </span>
+                    )}
+                    {jobStatus.replaced > 0 && (
+                      <span className="m3-tag m3-tag-tonal m3-tag-primary">
+                        <span className="m3-tag-label">替换 {jobStatus.replaced}</span>
+                      </span>
+                    )}
+                    {jobStatus.duplicated > 0 && (
+                      <span className="m3-tag m3-tag-tonal m3-tag-warning">
+                        <span className="m3-tag-label">重复 {jobStatus.duplicated}</span>
+                      </span>
+                    )}
+                    {jobStatus.failed > 0 && (
+                      <span className="m3-tag m3-tag-tonal m3-tag-error">
+                        <span className="m3-tag-label">失败 {jobStatus.failed}</span>
+                      </span>
+                    )}
+                  </div>
+                </div>
+                <div className="m3-stack" style={{ gap: 6, maxHeight: 240, overflowY: 'auto' }}>
+                  {jobStatus.results.map((item, idx) => {
+                    const status = item.status || (item.success ? 'imported' : 'failed')
+                    const tone =
+                      status === 'imported'
+                        ? 'success'
+                        : status === 'replaced'
+                          ? 'primary'
+                          : status === 'duplicate'
+                            ? 'warning'
+                            : 'error'
+                    const label =
+                      status === 'imported'
+                        ? '已导入'
+                        : status === 'replaced'
+                          ? '已替换'
+                          : status === 'duplicate'
+                            ? '重复'
+                            : '失败'
+                    const canReplace =
+                      phase === 'done' && status === 'duplicate' && Boolean(uploadedFilesRef.current[idx])
+                    return (
+                      <M3eCard
+                        key={`${item.filename}:${idx}`}
+                        variant="outlined"
+                        className="m3-card m3-card-outlined"
+                        style={{ '--legado-card-padding': '8px 10px' } as CSSProperties}
+                      >
+                        <div className="m3-card-body">
+                          <div className="m3-between" style={{ gap: 8 }}>
+                            <div className="m3-stack" style={{ gap: 2, minWidth: 0, flex: 1 }}>
+                              <div className="m3-row m3-gap-2" style={{ minWidth: 0 }}>
+                                <span
+                                  className={['m3-tag', 'm3-tag-' + 'tonal', 'm3-tag-' + tone]
+                                    .filter(Boolean)
+                                    .join(' ')}
+                                >
+                                  <span className="m3-tag-label">{label}</span>
+                                </span>
+                                {item.fileExt && (
+                                  <span className="m3-tag m3-tag-tonal m3-tag-neutral">
+                                    <span className="m3-tag-label">{item.fileExt.toUpperCase()}</span>
+                                  </span>
+                                )}
+                                <span className="m3-body-sm m3-strong m3-truncate">
+                                  {item.name || item.filename}
+                                </span>
+                              </div>
+                              <div className="m3-body-xs m3-muted">
+                                {item.success
+                                  ? `${item.filename}${item.fileSize ? ` · ${formatFileSize(item.fileSize)}` : ''} · ${item.deliveryMode === 'raw_file' ? '原文件直传' : '重打包 EPUB'}`
+                                  : item.error || '导入失败'}
+                              </div>
+                            </div>
+                            {canReplace && (
+                              <M3eButton
+                                variant="tonal"
+                                size="extra-small"
+                                type="button"
+                                loading={replacingIndex === idx}
+                                disabled={replacingIndex !== null}
+                                className="m3-btn m3-btn-xs"
+                                onClick={e => {
+                                  if (e.defaultPrevented || replacingIndex !== null || replacingIndex === idx)
+                                    return
+                                  void handleReplaceDuplicate(idx, item)
+                                }}
+                              >
+                                <M3eLoadingIndicator slot="loading-indicator" />
+                                替换并保留进度
+                              </M3eButton>
+                            )}
                           </div>
                         </div>
-                        {canReplace && (
-                          <M3Button
-                            size="xs"
-                            variant="tonal"
-                            loading={replacingIndex === idx}
-                            disabled={replacingIndex !== null}
-                            onClick={() => void handleReplaceDuplicate(idx, item)}
-                          >
-                            替换并保留进度
-                          </M3Button>
-                        )}
-                      </div>
-                    </M3Card>
-                  )
-                })}
+                      </M3eCard>
+                    )
+                  })}
+                </div>
+              </div>
+            </>
+          )}
+
+          {error && (
+            <div className="m3-card m3-alert-card m3-alert-error">
+              <div role="alert" className="m3-alert">
+                <div className="m3-alert-body">
+                  <div className="m3-alert-content">{error}</div>
+                </div>
               </div>
             </div>
-          </>
-        )}
-
-        {error && <M3Alert tone="error">{error}</M3Alert>}
+          )}
+        </div>
       </div>
-    </M3Dialog>
+      <div slot="actions" className="m3-dialog-actions m3-dialog-actions-end">
+        {
+          <>
+            <M3eButton
+              variant="outlined"
+              size="small"
+              type="button"
+              disabled={busy}
+              data-tone="neutral"
+              className="m3-btn"
+              onClick={e => {
+                if (e.defaultPrevented || busy) return
+                onClose?.()
+              }}
+            >
+              {phase === 'done' ? t('common.close', '关闭') : t('common.cancel', '取消')}
+            </M3eButton>
+            {phase === 'processing' && pollPaused && activeJobId ? (
+              <M3eButton
+                variant="filled"
+                size="small"
+                type="button"
+                className="m3-btn"
+                onClick={e => {
+                  if (e.defaultPrevented) return
+                  handleResumePoll?.()
+                }}
+              >
+                <span slot="icon" className="m3-slot-icon">
+                  {<Icon name="refresh" size={15} />}
+                </span>
+                重新查询任务状态
+              </M3eButton>
+            ) : phase !== 'done' ? (
+              <M3eButton
+                variant="filled"
+                size="small"
+                type="button"
+                loading={busy}
+                disabled={files.length === 0 || busy || phase === 'processing'}
+                className="m3-btn"
+                onClick={e => {
+                  if (e.defaultPrevented || files.length === 0 || busy || phase === 'processing' || busy)
+                    return
+                  void handleStartUpload()
+                }}
+              >
+                <M3eLoadingIndicator slot="loading-indicator" />
+                <span slot="icon" className="m3-slot-icon">
+                  {<Icon name="upload" size={15} />}
+                </span>
+                {phase === 'uploading'
+                  ? `上传中 ${uploadPercent}%`
+                  : phase === 'processing'
+                    ? `解析中 ${jobStatus?.processed ?? 0}/${jobStatus?.total ?? files.length}`
+                    : `开始导入${files.length > 0 ? ` (${files.length})` : ''}`}
+              </M3eButton>
+            ) : (
+              <M3eButton
+                variant="tonal"
+                size="small"
+                type="button"
+                disabled={replacingIndex !== null}
+                className="m3-btn"
+                onClick={e => {
+                  if (e.defaultPrevented || replacingIndex !== null) return
+                  generationRef.current += 1
+                  clearPoll()
+                  pollFailuresRef.current = 0
+                  setPollPaused(false)
+                  setActiveJobId(null)
+                  setFiles([])
+                  uploadedFilesRef.current = []
+                  setJobStatus(null)
+                  setPhase('idle')
+                  setUploadPercent(0)
+                  setError('')
+                }}
+              >
+                继续导入其他文件
+              </M3eButton>
+            )}
+          </>
+        }
+      </div>
+    </M3eDialog>
   )
 }

@@ -1,4 +1,5 @@
 import { useMemo } from 'react'
+import { M3eButton } from '@m3e/react/button'
 import {
   type BookshelfItem,
   type BookshelfRefreshStatus,
@@ -7,7 +8,6 @@ import {
 import type { DeviceTaskTab } from './appRoutes'
 import { Icon } from './icons'
 import { useKindleAutoStatus } from './kindleRealtimeStore'
-import { M3Button, M3Tag, type M3TagTone } from './ui/m3'
 
 type AutomationCenterProps = {
   items: BookshelfItem[]
@@ -67,67 +67,97 @@ export function AutomationCenter({
       <div className="m3-between m3-wrap m3-gap-2">
         <div className="m3-row-wrap">
           {cacheTasks.length > 0 && (
-            <M3Button
-              size="xs"
+            <M3eButton
               variant="tonal"
-              className="m3-cache-task-button"
-              icon={<Icon name="cloudDownload" size={14} />}
+              size="extra-small"
+              type="button"
               title={`缓存中 ${cacheTasks.length} 本 · ${cacheTasks[0].name} (${cacheTasks[0].cachedChapters}/${cacheTasks[0].totalChapters || '?'})`}
-              onClick={() => onOpenTasks('cache')}
+              className="m3-btn m3-btn-xs m3-cache-task-button"
+              onClick={e => {
+                if (e.defaultPrevented) return
+                onOpenTasks('cache')
+              }}
             >
-              <span className="m3-cache-task-label">
-                <span className="m3-cache-task-name">缓存中 {cacheTasks.length} 本 · {cacheTasks[0].name}</span>
-                <span className="m3-cache-task-progress">({cacheTasks[0].cachedChapters}/{cacheTasks[0].totalChapters || '?'})</span>
+              <span slot="icon" className="m3-slot-icon">
+                {<Icon name="cloudDownload" size={14} />}
               </span>
-            </M3Button>
+              <span className="m3-cache-task-label">
+                <span className="m3-cache-task-name">
+                  缓存中 {cacheTasks.length} 本 · {cacheTasks[0].name}
+                </span>
+                <span className="m3-cache-task-progress">
+                  ({cacheTasks[0].cachedChapters}/{cacheTasks[0].totalChapters || '?'})
+                </span>
+              </span>
+            </M3eButton>
           )}
           {refreshActive && (
-            <M3Tag tone="primary" icon={<Icon name="refresh" size={12} className="spin" />}>
-              目录刷新 {refreshStatus?.completed ?? 0}/{refreshStatus?.total ?? 0}
-            </M3Tag>
+            <span className="m3-tag m3-tag-tonal m3-tag-primary">
+              <span className="m3-tag-icon">{<Icon name="refresh" size={12} className="spin" />}</span>
+              <span className="m3-tag-label">
+                目录刷新 {refreshStatus?.completed ?? 0}/{refreshStatus?.total ?? 0}
+              </span>
+            </span>
           )}
           {kindleBadge && (
-            <M3Tag tone={kindleBadge.tone} className="m3-automation-tag" title={kindleBadge.text}>
-              {kindleBadge.text}
-            </M3Tag>
+            <span
+              className={['m3-tag', 'm3-tag-' + 'tonal', 'm3-tag-' + kindleBadge.tone, 'm3-automation-tag']
+                .filter(Boolean)
+                .join(' ')}
+              title={kindleBadge.text}
+            >
+              <span className="m3-tag-label">{kindleBadge.text}</span>
+            </span>
           )}
         </div>
 
         {(hasCacheListItems || kindleBadge) && (
-          <M3Button
-            size="xs"
+          <M3eButton
             variant="text"
-            endIcon={<Icon name="arrowRight" size={14} />}
-            onClick={() => onOpenTasks(hasCacheListItems ? 'cache' : 'publish')}
+            size="extra-small"
+            type="button"
+            className="m3-btn m3-btn-xs"
+            onClick={e => {
+              if (e.defaultPrevented) return
+              onOpenTasks(hasCacheListItems ? 'cache' : 'publish')
+            }}
           >
             {hasCacheListItems ? '任务列表' : '设备与任务'}
-          </M3Button>
+            <span slot="trailing-icon" className="m3-slot-icon m3-btn-end-icon">
+              {<Icon name="arrowRight" size={14} />}
+            </span>
+          </M3eButton>
         )}
       </div>
 
       {problemItems.length > 0 && (
         <div className="m3-row-wrap" style={{ rowGap: 18, columnGap: 6 }}>
-          <M3Tag tone="error" icon={<Icon name="alert" size={12} />}>
-            {problemItems.length} 本异常
-          </M3Tag>
+          <span className="m3-tag m3-tag-tonal m3-tag-error">
+            <span className="m3-tag-icon">{<Icon name="alert" size={12} />}</span>
+            <span className="m3-tag-label">{problemItems.length} 本异常</span>
+          </span>
           {problemItems.slice(0, 4).map(item => (
-            <M3Button
+            <M3eButton
               key={`${item.sourceId}\u0000${item.bookUrl}`}
-              size="xs"
               variant="outlined"
-              tone="neutral"
-              className="m3-automation-problem-btn"
+              size="extra-small"
+              type="button"
               title={item.name}
-              onClick={() => onOpenBook(item)}
+              data-tone="neutral"
+              className="m3-btn m3-btn-xs m3-automation-problem-btn"
+              onClick={e => {
+                if (e.defaultPrevented) return
+                onOpenBook(item)
+              }}
             >
               <span className="m3-truncate">{item.name}</span>
-            </M3Button>
+            </M3eButton>
           ))}
-          {problemItems.length > 4 && (
-            <span className="m3-body-xs m3-muted">+{problemItems.length - 4}</span>
-          )}
+          {problemItems.length > 4 && <span className="m3-body-xs m3-muted">+{problemItems.length - 4}</span>}
         </div>
       )}
     </div>
   )
 }
+
+type M3TagTone = 'primary' | 'secondary' | 'tertiary' | 'success' | 'warning' | 'error' | 'neutral' | 'comic' | 'audio'
