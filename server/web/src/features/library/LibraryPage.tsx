@@ -939,24 +939,20 @@ export default function LibraryPage({
                   const value = (event.currentTarget as M3eTextFieldElement).value
                   search.setFilters(current => ({ ...current, query: value }))
                 }}
-                className="m3-text-field"
-                style={Object.assign({ width: '100%' } as CSSProperties, {
-                  flex: '1 1 180px',
-                  minWidth: 160,
-                })}
+                className="m3-filter-field"
+                style={{ flex: '1 1 180px', minWidth: 160 }}
               >
                 <span slot="prefix" className="m3-field-prefix-icon">
                   {<Icon name="search" size={16} />}
                 </span>
               </M3eTextField>
               <M3eDropdown
+                label={t('library.sortLabel', '排序')}
                 value={search.filters.sortMode}
                 aria-label={t('library.sortLabel', '排序')}
                 hideSubscript="always"
-                className="m3-select-inner"
-                style={Object.assign({ width: '100%', '--md-sys-density-scale': '0' } as CSSProperties, {
-                  width: 140,
-                })}
+                className="m3-filter-field"
+                style={{ width: 140 }}
                 onChange={e => {
                   const value = (e.currentTarget as M3eDropdownElement).value
                   const nextValue = typeof value === 'string' ? value : ''
@@ -982,13 +978,12 @@ export default function LibraryPage({
                 ))}
               </M3eDropdown>
               <M3eDropdown
+                label={t('library.minSourcesLabel', '最少书源')}
                 value={String(search.filters.minimumSources)}
                 aria-label={t('header.sources', '书源')}
                 hideSubscript="always"
-                className="m3-select-inner"
-                style={Object.assign({ width: '100%', '--md-sys-density-scale': '0' } as CSSProperties, {
-                  width: 132,
-                })}
+                className="m3-filter-field"
+                style={{ width: 132 }}
                 onChange={e => {
                   const value = (e.currentTarget as M3eDropdownElement).value
                   const nextValue = typeof value === 'string' ? value : ''

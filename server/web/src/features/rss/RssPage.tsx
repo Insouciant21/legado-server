@@ -407,6 +407,7 @@ export default function RssPage({ onManageRssSources }: Props) {
           </M3eTextField>
 
           <M3eDropdown
+            label="分组"
             value={encodeDropdownValue(groupFilter)}
             aria-label="筛选订阅分组"
             hideSubscript="always"
@@ -667,6 +668,7 @@ export default function RssPage({ onManageRssSources }: Props) {
                       <div className="m3-row m3-wrap m3-gap-1-5">
                         {!sortsResp?.singleUrl && (
                           <M3eDropdown
+                            label="排版"
                             value={String(articleStyle)}
                             aria-label="文章排版样式"
                             hideSubscript="always"

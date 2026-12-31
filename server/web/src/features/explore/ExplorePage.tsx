@@ -839,6 +839,7 @@ export default function ExplorePage({
 
           {allGroups.length > 0 && (
             <M3eDropdown
+              label="分组"
               value={encodeDropdownValue(groupFilter)}
               aria-label="按分组筛选发现源"
               hideSubscript="always"
