@@ -192,7 +192,10 @@ export function AppHeader({
                 href={railExpanded ? pathForPage(item.id) : undefined}
                 onClick={event => {
                   if (railExpanded) {
-                    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+                    if (
+                      event instanceof MouseEvent &&
+                      (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
+                    ) return
                     event.preventDefault()
                   }
                   if (page !== item.id) onNavigate(item.id)
