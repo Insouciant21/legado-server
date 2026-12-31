@@ -768,6 +768,18 @@ m3e-nav-bar.m3-mobile-nav-bar {
 }
 
 @media (min-width: 840px) {
+  :root {
+    --m3-workspace-header-padding-block: 14px;
+    --m3-workspace-title-line-height: 2rem;
+  }
+
+  :root:has(.m3-workspace-header) {
+    /* Leave room for the sticky header, its 1px border and the focus ring. */
+    scroll-padding-block-start: calc(
+      var(--m3-workspace-title-line-height) + 2 * var(--m3-workspace-header-padding-block) + 1px + 8px
+    );
+  }
+
   .m3-mobile-bottom-bar,
   .m3-workspace-brand,
   .m3-workspace-menu {
@@ -803,13 +815,13 @@ m3e-nav-bar.m3-mobile-nav-bar {
 
   .m3-workspace-header {
     gap: 16px;
-    padding: 14px 24px;
+    padding: var(--m3-workspace-header-padding-block) 24px;
     border-radius: calc(var(--m3-radius-surface) - 1px) calc(var(--m3-radius-surface) - 1px) 0 0;
   }
 
   .m3-workspace-title m3e-heading {
     --md-sys-typescale-emphasized-headline-small-font-size: 1.5rem;
-    --md-sys-typescale-emphasized-headline-small-line-height: 2rem;
+    --md-sys-typescale-emphasized-headline-small-line-height: var(--m3-workspace-title-line-height);
   }
 
   .m3-workspace-content {
