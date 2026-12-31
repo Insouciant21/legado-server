@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import type { MouseEvent as ReactMouseEvent, ReactNode } from 'react'
 import { useEffect, useRef, useState } from 'react'
 import { M3eAppBar } from '@m3e/react/app-bar'
 import { M3eIconButton } from '@m3e/react/icon-button'
@@ -190,14 +190,17 @@ export function AppHeader({
                 selected={page === item.id}
                 aria-label={badge ? `${label} ${badge}` : label}
                 href={railExpanded ? pathForPage(item.id) : undefined}
-                onClick={event => {
-                  if (railExpanded) {
-                    if (
-                      event instanceof MouseEvent &&
-                      (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
-                    ) return
-                    event.preventDefault()
+                onClickCapture={(event: ReactMouseEvent) => {
+                  if (
+                    railExpanded &&
+                    (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
+                  ) {
+                    // Stop the menu's selection handler and preserve the anchor's default action.
+                    event.stopPropagation()
                   }
+                }}
+                onClick={event => {
+                  if (railExpanded) event.preventDefault()
                   if (page !== item.id) onNavigate(item.id)
                 }}
               >
