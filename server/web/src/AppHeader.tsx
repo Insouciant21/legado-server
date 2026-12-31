@@ -1,13 +1,13 @@
-import type { ReactNode } from 'react'
+import type { MouseEvent as ReactMouseEvent, ReactNode } from 'react'
 import { useEffect, useRef, useState } from 'react'
 import { M3eAppBar } from '@m3e/react/app-bar'
-import { M3eButton } from '@m3e/react/button'
 import { M3eIconButton } from '@m3e/react/icon-button'
 import { M3eMenu, M3eMenuGap, M3eMenuItem, type M3eMenuElement } from '@m3e/react/menu'
 import { M3eNavBar, M3eNavItem } from '@m3e/react/nav-bar'
+import { M3eNavMenu, M3eNavMenuItem } from '@m3e/react/nav-menu'
 import { M3eNavRail } from '@m3e/react/nav-rail'
 import { useTranslation } from 'react-i18next'
-import type { AppPage } from './appRoutes'
+import { pathForPage, type AppPage } from './appRoutes'
 import { confirmDialog } from './ConfirmDialog'
 import { Icon } from './icons'
 import { useKindleAutoStatus } from './kindleRealtimeStore'
@@ -123,6 +123,10 @@ export function AppHeader({
     setOverflowOpen(false)
   }
 
+  // In an initially expanded M3E rail, the label's collapsible can stay at zero width.
+  const DesktopNav = railExpanded ? M3eNavMenu : M3eNavRail
+  const DesktopNavItem = railExpanded ? M3eNavMenuItem : M3eNavItem
+
   const currentNav = APP_NAVIGATION.find(item => item.id === page) ?? APP_NAVIGATION[0]
   const currentThemeMeta = APP_THEMES.find(item => item.id === settings.theme) ?? APP_THEMES[0]
 
@@ -151,7 +155,7 @@ export function AppHeader({
                 aria-label={t('login.brand')}
                 onClick={() => onNavigate('library')}
               >
-                <Logo size={26} />
+                <Logo size={24} />
                 <span className="m3-title-md m3-truncate">{t('login.brand', '阅读')}</span>
               </button>
               <M3eIconButton
@@ -176,21 +180,32 @@ export function AppHeader({
           )}
         </div>
 
-        <M3eNavRail className="m3-nav-rail" mode={railExpanded ? 'expanded' : 'compact'}>
+        <DesktopNav className="m3-nav-rail" aria-label={t('header.mainNav')}>
           {APP_NAVIGATION.map(item => {
             const badge = resolveBadge(item.id)
             const label = t(item.labelKey, item.fallback)
             return (
-              <M3eNavItem
+              <DesktopNavItem
                 key={item.id}
                 selected={page === item.id}
                 aria-label={badge ? `${label} ${badge}` : label}
-                onClick={() => {
+                href={railExpanded ? pathForPage(item.id) : undefined}
+                onClickCapture={(event: ReactMouseEvent) => {
+                  if (
+                    railExpanded &&
+                    (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
+                  ) {
+                    // Stop the menu's selection handler and preserve the anchor's default action.
+                    event.stopPropagation()
+                  }
+                }}
+                onClick={event => {
+                  if (railExpanded) event.preventDefault()
                   if (page !== item.id) onNavigate(item.id)
                 }}
               >
                 <Icon slot="icon" name={item.icon} size={22} />
-                <span className="m3-nav-item-label">
+                <span slot={railExpanded ? 'label' : undefined} className="m3-nav-item-label">
                   <span className="m3-nav-item-text">{label}</span>
                   {badge !== undefined &&
                     (badge === '' ? (
@@ -199,47 +214,42 @@ export function AppHeader({
                       <span className="m3-count-badge">{badge}</span>
                     ))}
                 </span>
-              </M3eNavItem>
+              </DesktopNavItem>
             )
           })}
-        </M3eNavRail>
+        </DesktopNav>
 
         <div className="m3-rail-footer">
           {railExpanded ? (
             <>
-              <M3eButton
-                variant="text"
-                size="small"
-                data-tone="neutral"
-                className="m3-btn m3-btn-sm m3-rail-footer-btn"
+              <button
+                type="button"
+                className="m3-rail-footer-btn"
                 title={`切换主题（当前：${t(currentThemeMeta.key, currentThemeMeta.name)}）`}
                 onClick={cycleTheme}
               >
-                <Icon slot="icon" name={currentThemeMeta.icon} size={18} />
-                {t(currentThemeMeta.key, currentThemeMeta.name)}
-              </M3eButton>
-              <M3eButton
-                variant="text"
-                size="small"
-                data-tone="neutral"
-                className="m3-btn m3-btn-sm m3-rail-footer-btn"
+                <Icon name={currentThemeMeta.icon} size={24} />
+                <span className="m3-truncate">{t(currentThemeMeta.key, currentThemeMeta.name)}</span>
+              </button>
+              <button
+                type="button"
+                className="m3-rail-footer-btn"
                 onClick={() => onOpenConfigImport()}
               >
-                <Icon slot="icon" name="importFile" size={18} />
-                {t('header.webdav', '备份导入')}
-              </M3eButton>
-              <M3eButton
-                variant="text"
-                size="small"
+                <Icon name="importFile" size={24} />
+                <span className="m3-truncate">{t('header.webdav', '备份导入')}</span>
+              </button>
+              <button
+                type="button"
                 data-tone="danger"
-                className="m3-btn m3-btn-sm m3-rail-footer-btn"
+                className="m3-rail-footer-btn"
                 onClick={() => {
                   void handleLogout()
                 }}
               >
-                <Icon slot="icon" name="logOut" size={18} />
-                {t('header.logout', '退出登录')}
-              </M3eButton>
+                <Icon name="logOut" size={24} />
+                <span className="m3-truncate">{t('header.logout', '退出登录')}</span>
+              </button>
             </>
           ) : (
             <>

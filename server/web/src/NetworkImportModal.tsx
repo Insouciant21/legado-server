@@ -5,13 +5,13 @@ import { M3eButton } from '@m3e/react/button'
 import { M3eCard } from '@m3e/react/card'
 import { M3eCheckbox } from '@m3e/react/checkbox'
 import { M3eDialog } from '@m3e/react/dialog'
-import { M3eDropdown, type M3eDropdownElement } from '@m3e/react/dropdown'
 import { M3eIconButton } from '@m3e/react/icon-button'
 import { M3eLoadingIndicator } from '@m3e/react/loading-indicator'
 import { M3eMenu, M3eMenuGap, M3eMenuItem } from '@m3e/react/menu'
 import { M3eOption } from '@m3e/react/option'
 import { M3eTextField, type M3eTextFieldElement } from '@m3e/react/text-field'
 import { useTranslation } from 'react-i18next'
+import { M3eDropdown, type M3eDropdownElement } from './Dropdown'
 import { api, type ImportResponse, type NetworkImportPreview } from './api'
 import { Icon } from './icons'
 
@@ -322,6 +322,7 @@ export const NetworkImportModal: React.FC<NetworkImportModalProps> = ({
                 type="text"
                 value={url}
                 placeholder="https://example.com/book-sources.json"
+                hideSubscript="always"
                 onInput={event => {
                   const val = (event.currentTarget as M3eTextFieldElement).value
                   setUrl(val)

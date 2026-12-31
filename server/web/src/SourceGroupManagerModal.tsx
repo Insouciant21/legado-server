@@ -5,11 +5,11 @@ import { M3eCard } from '@m3e/react/card'
 import { M3eCheckbox } from '@m3e/react/checkbox'
 import { M3eDialog } from '@m3e/react/dialog'
 import { M3eDivider } from '@m3e/react/divider'
-import { M3eDropdown, type M3eDropdownElement } from '@m3e/react/dropdown'
 import { M3eIconButton } from '@m3e/react/icon-button'
 import { M3eOption } from '@m3e/react/option'
 import { M3eTextField, type M3eTextFieldElement } from '@m3e/react/text-field'
 import { useTranslation } from 'react-i18next'
+import { M3eDropdown, type M3eDropdownElement } from './Dropdown'
 import { api, SourceGroupSummary, UNGROUPED_SOURCE_GROUP } from './api'
 import { confirmDialog } from './ConfirmDialog'
 import { i18n } from './i18n'
@@ -271,6 +271,7 @@ export function SourceGroupManagerModal({ mode = 'book', groups, onChanged, onCl
                           <M3eTextField
                             type="text"
                             value={editingName}
+                            hideSubscript="always"
                             onInput={event =>
                               setEditingName?.((event.currentTarget as M3eTextFieldElement).value)
                             }
@@ -391,11 +392,12 @@ export function SourceGroupManagerModal({ mode = 'book', groups, onChanged, onCl
               <span className="m3-title-sm">归类书源</span>
             </div>
 
-            <div className="m3-row-wrap" style={{ alignItems: 'flex-end', gap: 10 }}>
+            <div className="m3-row-wrap m3-gap-2-5">
               <M3eDropdown
                 label="目标分组"
                 value={target}
                 aria-label="目标分组"
+                hideSubscript="always"
                 className="m3-select-inner"
                 style={Object.assign({ width: '100%', '--md-sys-density-scale': '0' } as CSSProperties, {
                   minWidth: 180,
@@ -426,6 +428,7 @@ export function SourceGroupManagerModal({ mode = 'book', groups, onChanged, onCl
                   value={newGroupName}
                   label="新分组名称"
                   placeholder="新分组名称"
+                  hideSubscript="always"
                   onInput={event => setNewGroupName?.((event.currentTarget as M3eTextFieldElement).value)}
                   className="m3-text-field"
                   style={Object.assign({ width: '100%' } as CSSProperties, { minWidth: 160, flex: 1 })}
@@ -467,6 +470,7 @@ export function SourceGroupManagerModal({ mode = 'book', groups, onChanged, onCl
                 type="text"
                 value={query}
                 placeholder="筛选书源（名称 / 地址 / 分组）"
+                hideSubscript="always"
                 clearable
                 onInput={event => setQuery?.((event.currentTarget as M3eTextFieldElement).value)}
                 className="m3-text-field"

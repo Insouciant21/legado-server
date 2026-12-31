@@ -3,7 +3,6 @@ import type { ReactNode, CSSProperties } from 'react'
 import { M3eButton } from '@m3e/react/button'
 import { M3eCard } from '@m3e/react/card'
 import { M3eCheckbox } from '@m3e/react/checkbox'
-import { M3eDropdown, type M3eDropdownElement } from '@m3e/react/dropdown'
 import { M3eLoadingIndicator } from '@m3e/react/loading-indicator'
 import { M3eMenu, M3eMenuGap, M3eMenuItem } from '@m3e/react/menu'
 import { M3eOption } from '@m3e/react/option'
@@ -19,6 +18,7 @@ import {
   splitSourceGroups,
   UNGROUPED_SOURCE_GROUP,
 } from '../../api'
+import { M3eDropdown, type M3eDropdownElement } from '../../Dropdown'
 import { confirmDialog, promptDialog } from '../../ConfirmDialog'
 import { decodeDropdownValue, encodeDropdownValue } from '../../dropdownValue'
 import { Icon } from '../../icons'

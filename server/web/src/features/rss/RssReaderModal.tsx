@@ -2,11 +2,11 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
 import { M3eButton } from '@m3e/react/button'
 import { M3eDialog } from '@m3e/react/dialog'
-import { M3eDropdown, type M3eDropdownElement } from '@m3e/react/dropdown'
 import { M3eIconButton } from '@m3e/react/icon-button'
 import { M3eLoadingIndicator } from '@m3e/react/loading-indicator'
 import { M3eOption } from '@m3e/react/option'
 import { M3eTextField, type M3eTextFieldElement } from '@m3e/react/text-field'
+import { M3eDropdown, type M3eDropdownElement } from '../../Dropdown'
 import { api, type RssArticleContentResponse } from '../../api'
 import { Icon } from '../../icons'
 import { toast } from '../../Toast'
@@ -271,6 +271,7 @@ export function RssReaderModal({
                       : DEFAULT_STAR_GROUP
                   }
                   aria-label="收藏分组"
+                  hideSubscript="always"
                   className="m3-select-inner"
                   style={Object.assign({ width: '100%', '--md-sys-density-scale': '0' } as CSSProperties, {
                     minWidth: 170,
@@ -305,6 +306,7 @@ export function RssReaderModal({
                       type="text"
                       value={customGroup}
                       placeholder="输入分组名"
+                      hideSubscript="always"
                       onInput={event => setCustomGroup?.((event.currentTarget as M3eTextFieldElement).value)}
                       className="m3-text-field"
                       style={Object.assign({ width: '100%' } as CSSProperties, { width: 140 })}
