@@ -42,8 +42,10 @@ import '@m3e/icons/rounded/light_mode'
 import '@m3e/icons/rounded/logout'
 import '@m3e/icons/rounded/menu'
 import '@m3e/icons/rounded/menu_book'
+import '@m3e/icons/rounded/menu_open'
 import '@m3e/icons/rounded/monitor_heart'
 import '@m3e/icons/rounded/more_horiz'
+import '@m3e/icons/rounded/more_vert'
 import '@m3e/icons/rounded/open_in_new'
 import '@m3e/icons/rounded/pause'
 import '@m3e/icons/rounded/pin_drop'
@@ -109,7 +111,9 @@ export type IconName =
   | 'logOut'
   | 'maximize'
   | 'menu'
+  | 'menuOpen'
   | 'more'
+  | 'moreVertical'
   | 'moon'
   | 'panelLeft'
   | 'pin'
@@ -176,7 +180,9 @@ const ICON_SYMBOLS: Record<IconName, string> = {
   logOut: 'logout',
   maximize: 'fullscreen',
   menu: 'menu',
+  menuOpen: 'menu_open',
   more: 'more_horiz',
+  moreVertical: 'more_vert',
   moon: 'dark_mode',
   panelLeft: 'view_sidebar',
   pin: 'pin_drop',
@@ -209,6 +215,7 @@ export function Icon({
   title,
   onClick,
   slot,
+  filled,
   'aria-label': ariaLabel,
 }: {
   name: IconName
@@ -218,6 +225,7 @@ export function Icon({
   title?: string
   onClick?: MouseEventHandler<HTMLElement>
   slot?: string
+  filled?: boolean
   'aria-label'?: string
 }) {
   const pxSize = typeof size === 'number' ? `${size}px` : size
@@ -226,6 +234,7 @@ export function Icon({
       slot={slot}
       variant="rounded"
       name={ICON_SYMBOLS[name]}
+      filled={filled}
       className={className}
       style={{ '--m3e-icon-size': pxSize, flexShrink: 0, ...style } as CSSProperties}
       title={title}

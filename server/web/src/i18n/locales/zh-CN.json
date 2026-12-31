@@ -170,6 +170,7 @@
     "clearCacheBrowser": "清除浏览器缓存",
     "clearCacheBoth": "清理服务器和浏览器缓存",
     "groupManageTitle": "书架分组管理",
+    "groupNameLabel": "分组名称",
     "groupNamePlaceholder": "输入新分组名称...",
     "createGroup": "新建分组",
     "groupEmptyTip": "暂无自定义分组，创建后可自由归类书籍",

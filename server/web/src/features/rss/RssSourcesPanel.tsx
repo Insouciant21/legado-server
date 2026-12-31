@@ -7,7 +7,6 @@ import { M3eLoadingIndicator } from '@m3e/react/loading-indicator'
 import { M3eMenu, M3eMenuGap, M3eMenuItem } from '@m3e/react/menu'
 import { M3eOption } from '@m3e/react/option'
 import { M3eSwitch } from '@m3e/react/switch'
-import { M3eTextField, type M3eTextFieldElement } from '@m3e/react/text-field'
 import {
   api,
   type NetworkImportPreview,
@@ -22,6 +21,7 @@ import { M3eDropdown, type M3eDropdownElement } from '../../Dropdown'
 import { confirmDialog, promptDialog } from '../../ConfirmDialog'
 import { decodeDropdownValue, encodeDropdownValue } from '../../dropdownValue'
 import { Icon } from '../../icons'
+import { FilterSearch } from '../../SearchBox'
 import { NetworkImportModal } from '../../NetworkImportModal'
 import { SourceGroupManagerModal } from '../../SourceGroupManagerModal'
 import { SourceLoginModal } from '../../SourceLoginModal'
@@ -286,7 +286,7 @@ export default function RssSourcesPanel({ selectedId, onSelectId }: Props) {
         onChange={e => void handleLocalImport(e.target.files?.[0])}
       />
 
-      <section className="m3-sources-list-pane m3-stack">
+      <section className="m3-sources-list-pane m3-surface-box m3-stack">
         <div className="m3-between m3-wrap m3-gap-2">
           <div className="m3-row">
             <span className="m3-title-md">订阅源</span>
@@ -437,20 +437,12 @@ export default function RssSourcesPanel({ selectedId, onSelectId }: Props) {
           </div>
         </div>
 
-        <M3eTextField
-          type="text"
+        <FilterSearch
           value={query}
           placeholder="搜索订阅源"
-          aria-label="搜索订阅源名称、URL 或分组"
-          clearable
-          hideSubscript="always"
-          onInput={event => setQuery?.((event.currentTarget as M3eTextFieldElement).value)}
-          className="m3-filter-field"
-        >
-          <span slot="prefix" className="m3-field-prefix-icon">
-            {<Icon name="search" size={16} />}
-          </span>
-        </M3eTextField>
+          label="搜索订阅源名称、URL 或分组"
+          onChange={setQuery}
+        />
 
         <div className="m3-rss-source-filters">
           <M3eDropdown

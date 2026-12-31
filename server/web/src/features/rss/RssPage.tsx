@@ -20,6 +20,7 @@ import { M3eDropdown, type M3eDropdownElement } from '../../Dropdown'
 import { replaceHistoryUrl } from '../../appHistory'
 import { decodeDropdownValue, encodeDropdownValue } from '../../dropdownValue'
 import { Icon } from '../../icons'
+import { FilterSearch } from '../../SearchBox'
 import { SourceLoginModal } from '../../SourceLoginModal'
 import { toast } from '../../Toast'
 
@@ -339,11 +340,11 @@ export default function RssPage({ onManageRssSources }: Props) {
         data-list-collapsed={listCollapsed ? 'true' : 'false'}
       >
         {/* 左侧已启用订阅源栏 */}
-        <aside className="m3-explore-sources-pane m3-stack m3-gap-2-5">
+        <aside className="m3-explore-sources-pane m3-surface-box m3-stack m3-gap-2-5">
           <div className="m3-between m3-wrap m3-gap-2">
             <div className="m3-row">
               <Icon name="rss" size={18} />
-              <span className="m3-title-md m3-desktop-title">订阅</span>
+              <span className="m3-title-sm">订阅源</span>
               <span className="m3-tag m3-tag-tonal m3-tag-primary">
                 <span className="m3-tag-label">{sources.length}</span>
               </span>
@@ -391,20 +392,12 @@ export default function RssPage({ onManageRssSources }: Props) {
             </div>
           </div>
 
-          <M3eTextField
-            type="text"
+          <FilterSearch
             value={query}
             placeholder="搜索已启用订阅源…"
-            aria-label="搜索已启用订阅源"
-            clearable
-            hideSubscript="always"
-            onInput={event => setQuery?.((event.currentTarget as M3eTextFieldElement).value)}
-            className="m3-filter-field"
-          >
-            <span slot="prefix" className="m3-field-prefix-icon">
-              {<Icon name="search" size={16} />}
-            </span>
-          </M3eTextField>
+            label="搜索已启用订阅源"
+            onChange={setQuery}
+          />
 
           <M3eDropdown
             label="分组"

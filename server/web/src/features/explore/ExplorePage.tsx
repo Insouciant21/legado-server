@@ -22,6 +22,7 @@ import { pushHistoryUrl, replaceHistoryUrl } from '../../appHistory'
 import { confirmDialog } from '../../ConfirmDialog'
 import { decodeDropdownValue, encodeDropdownValue } from '../../dropdownValue'
 import { Icon } from '../../icons'
+import { FilterSearch } from '../../SearchBox'
 import type { OpenBook } from '../../openBook'
 import { cleanAuthor, cleanTitle } from '../../searchFilters'
 import { ShelfKindTag } from '../../ShelfKindTag'
@@ -785,9 +786,8 @@ export default function ExplorePage({
 
   return (
     <div className="m3-stack m3-gap-4">
-      <div className="m3-between m3-wrap m3-gap-2-5">
+      <div className="m3-page-toolbar">
         <div className="m3-row-wrap">
-          <h1 className="m3-title-lg m3-desktop-title">发现</h1>
           <span className="m3-tag m3-tag-tonal m3-tag-primary">
             <span className="m3-tag-label">{exploreSources.length} 源</span>
           </span>
@@ -822,20 +822,11 @@ export default function ExplorePage({
       >
         {/* 左侧：支持发现的书源列表 */}
         <div className="m3-explore-sources-pane m3-surface-box m3-stack m3-gap-2-5">
-          <M3eTextField
-            type="text"
+          <FilterSearch
             value={query}
             placeholder="筛选发现源"
-            aria-label="筛选发现源"
-            clearable
-            hideSubscript="always"
-            onInput={event => setQuery?.((event.currentTarget as M3eTextFieldElement).value)}
-            className="m3-filter-field"
-          >
-            <span slot="prefix" className="m3-field-prefix-icon">
-              {<Icon name="search" size={16} />}
-            </span>
-          </M3eTextField>
+            onChange={setQuery}
+          />
 
           {allGroups.length > 0 && (
             <M3eDropdown

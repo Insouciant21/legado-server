@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, Fragment } from 'react'
-import type { ReactNode, CSSProperties } from 'react'
+import type { ReactNode } from 'react'
 import { M3eButton } from '@m3e/react/button'
 import { M3eCheckbox } from '@m3e/react/checkbox'
 import { M3eFilterChip } from '@m3e/react/chips'
@@ -7,13 +7,12 @@ import { M3eLoadingIndicator } from '@m3e/react/loading-indicator'
 import { M3eMenu, M3eMenuGap, M3eMenuItem } from '@m3e/react/menu'
 import { M3eOption } from '@m3e/react/option'
 import { M3eSwitch } from '@m3e/react/switch'
-import { M3eTextField, type M3eTextFieldElement } from '@m3e/react/text-field'
-import { useTranslation } from 'react-i18next'
 import { M3eDropdown, type M3eDropdownElement } from '../../Dropdown'
 import { api, NetworkImportPreview, SourceGroupSummary, SourceRecord, SourceSummary, UNGROUPED_SOURCE_GROUP } from '../../api'
 import { confirmDialog } from '../../ConfirmDialog'
 import { decodeDropdownValue, encodeDropdownValue } from '../../dropdownValue'
 import { Icon } from '../../icons'
+import { FilterSearch } from '../../SearchBox'
 import { NetworkImportModal } from '../../NetworkImportModal'
 import { SourceGroupManagerModal } from '../../SourceGroupManagerModal'
 import { SourceHealthModal } from '../../SourceHealthModal'
@@ -33,7 +32,6 @@ export default function SourcesPage({
   onSelect: (source: SourceSummary | null) => void
   onSourcesChange: (sources: SourceSummary[]) => void
 }) {
-  const { t } = useTranslation()
   const [sources, setSources] = useState<SourceSummary[]>([])
   const [groupSummaries, setGroupSummaries] = useState<SourceGroupSummary[]>([])
   const [query, setQuery] = useState('')
@@ -304,9 +302,8 @@ export default function SourcesPage({
 
   return (
     <div className="m3-stack" style={{ gap: 16, paddingBottom: isBatchMode ? 88 : 0 }}>
-      <div className="m3-between m3-wrap m3-gap-2-5">
+      <div className="m3-page-toolbar">
         <div className="m3-row-wrap">
-          <h1 className="m3-title-lg m3-desktop-title">{t('header.sourceCenter', '书源')}</h1>
           <span className="m3-tag m3-tag-tonal m3-tag-primary">
             <span className="m3-tag-label">
               {counts.enabled}/{counts.all} 启用
@@ -494,20 +491,12 @@ export default function SourcesPage({
         data-list-collapsed={listCollapsed ? 'true' : undefined}
       >
         <div className="m3-sources-list-pane m3-surface-box m3-stack m3-gap-2-5">
-          <M3eTextField
-            type="text"
+          <FilterSearch
             value={query}
             placeholder="搜索书源"
-            aria-label="搜索书源名称、域名或分组"
-            clearable
-            hideSubscript="always"
-            onInput={event => setQuery?.((event.currentTarget as M3eTextFieldElement).value)}
-            className="m3-filter-field"
-          >
-            <span slot="prefix" className="m3-field-prefix-icon">
-              {<Icon name="search" size={16} />}
-            </span>
-          </M3eTextField>
+            label="搜索书源名称、域名或分组"
+            onChange={setQuery}
+          />
 
           <div role="group" className="m3-chip-set-inline" aria-label="按状态筛选书源">
             {[

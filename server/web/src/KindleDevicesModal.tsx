@@ -368,31 +368,28 @@ export function KindleDevicesModal({
 
   const content = (
     <div className="m3-stack m3-gap-4">
-      <div className="m3-between m3-wrap m3-gap-2-5">
-        <h1 className="m3-title-lg m3-desktop-title">设备与任务</h1>
-        <div className="m3-row" style={{ gap: 8, marginLeft: 'auto' }}>
-          <span className="m3-tag m3-tag-tonal m3-tag-primary">
-            <span className="m3-tag-label">在线配对 {activeDevices.length} 台</span>
+      <div className="m3-page-toolbar">
+        <span className="m3-tag m3-tag-tonal m3-tag-primary">
+          <span className="m3-tag-label">在线配对 {activeDevices.length} 台</span>
+        </span>
+        <M3eButton
+          variant="outlined"
+          size="small"
+          type="button"
+          loading={activeLoading}
+          data-tone="neutral"
+          className="m3-btn m3-btn-sm"
+          onClick={e => {
+            if (e.defaultPrevented || activeLoading) return
+            refreshActiveTab?.()
+          }}
+        >
+          <M3eLoadingIndicator slot="loading-indicator" />
+          <span slot="icon" className="m3-slot-icon">
+            <Icon name="refresh" size={16} />
           </span>
-          <M3eButton
-            variant="outlined"
-            size="small"
-            type="button"
-            loading={activeLoading}
-            data-tone="neutral"
-            className="m3-btn m3-btn-sm"
-            onClick={e => {
-              if (e.defaultPrevented || activeLoading) return
-              refreshActiveTab?.()
-            }}
-          >
-            <M3eLoadingIndicator slot="loading-indicator" />
-            <span slot="icon" className="m3-slot-icon">
-              {<Icon name="refresh" size={15} />}
-            </span>
-            刷新
-          </M3eButton>
-        </div>
+          刷新
+        </M3eButton>
       </div>
 
       {/* Clean MD3 Tabs — badge ONLY when actionable count > 0, never a dot on every tab */}

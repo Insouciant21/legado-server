@@ -1563,6 +1563,8 @@ export function GroupManageModal({
             <M3eTextField
               type="text"
               value={newGroupName}
+              label={t('shelf.groupNameLabel', '分组名称')}
+              floatLabel="always"
               placeholder={t('shelf.groupNamePlaceholder', '输入新分组名称')}
               hideSubscript="always"
               disabled={adding || busy}
@@ -1661,9 +1663,9 @@ export function GroupManageModal({
                         </M3eIconButton>
                       </div>
                     ) : (
-                      <div className="m3-between">
+                      <div className="m3-page-toolbar m3-gap-2">
                         <div className="m3-row">
-                          <span className="m3-title-sm m3-truncate">{group.name}</span>
+                          <span className="m3-title-sm m3-truncate" title={group.name}>{group.name}</span>
                           <span className="m3-tag m3-tag-tonal m3-tag-neutral m3-tag-xs">
                             <span className="m3-tag-label">{group.bookCount} 本</span>
                           </span>
