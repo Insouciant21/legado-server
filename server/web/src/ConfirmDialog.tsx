@@ -137,12 +137,10 @@ function findEnclosingMenuHost(start: HTMLElement): HTMLElement | null {
 }
 
 function resolveMenuTrigger(menuHost: HTMLElement): HTMLElement | null {
-  const dropdownTrigger = menuHost.closest('.m3-dropdown-root')?.querySelector<HTMLElement>('.m3-dropdown-trigger') ?? null
-  if (dropdownTrigger) {
-    const control = findFocusableIn(dropdownTrigger)
-    if (control) return control
-  }
-  return null
+  if (!menuHost.id) return null
+  const trigger = Array.from(menuHost.ownerDocument.querySelectorAll('m3e-menu-trigger'))
+    .find(element => element.getAttribute('for') === menuHost.id)
+  return findFocusableIn(trigger?.parentElement ?? null)
 }
 
 function captureReturnFocusTarget(): HTMLElement | null {
@@ -293,9 +291,7 @@ function PromptDialogView({ active }: { active: PromptRequest }) {
 
   return (
     <M3eDialog open={open} closeLabel="关闭" style={DIALOG_MAX_WIDTH} onClosed={() => settleActive(null)}>
-      <span slot="header" className="m3-dialog-headline-text">
-        {active.title}
-      </span>
+      <span slot="header">{active.title}</span>
       <div className="m3-stack m3-gap-3">
         {active.message && (
           <div
@@ -321,14 +317,12 @@ function PromptDialogView({ active }: { active: PromptRequest }) {
           }}
         />
       </div>
-      <div slot="actions" className="m3-dialog-actions m3-dialog-actions-end">
-        <M3eButton variant="text" onClick={() => closeWith(null)}>
-          {active.cancelLabel}
-        </M3eButton>
-        <M3eButton variant="filled" onClick={() => closeWith(inputValue)}>
-          {active.confirmLabel}
-        </M3eButton>
-      </div>
+      <M3eButton slot="actions" variant="text" onClick={() => closeWith(null)}>
+        {active.cancelLabel}
+      </M3eButton>
+      <M3eButton slot="actions" variant="filled" onClick={() => closeWith(inputValue)}>
+        {active.confirmLabel}
+      </M3eButton>
     </M3eDialog>
   )
 }
@@ -343,27 +337,24 @@ function ActiveConfirmDialog({ active }: { active: ConfirmRequest }) {
 
   return (
     <M3eDialog open={open} closeLabel="关闭" style={DIALOG_MAX_WIDTH} onClosed={() => settleActive(false)}>
-      <span slot="header" className="m3-dialog-headline-text">
-        {active.title}
-      </span>
+      <span slot="header">{active.title}</span>
       <div
         className="m3-body-md"
         style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', wordBreak: 'break-word' }}
       >
         {active.message}
       </div>
-      <div slot="actions" className="m3-dialog-actions m3-dialog-actions-end">
-        <M3eButton variant="text" onClick={() => closeWith(false)}>
-          {active.cancelLabel}
-        </M3eButton>
-        <M3eButton
-          variant="filled"
-          data-tone={active.tone === 'danger' ? 'danger' : 'primary'}
-          onClick={() => closeWith(true)}
-        >
-          {active.confirmLabel}
-        </M3eButton>
-      </div>
+      <M3eButton slot="actions" variant="text" onClick={() => closeWith(false)}>
+        {active.cancelLabel}
+      </M3eButton>
+      <M3eButton
+        slot="actions"
+        variant="filled"
+        data-tone={active.tone === 'danger' ? 'danger' : 'primary'}
+        onClick={() => closeWith(true)}
+      >
+        {active.confirmLabel}
+      </M3eButton>
     </M3eDialog>
   )
 }

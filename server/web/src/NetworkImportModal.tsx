@@ -1,5 +1,8 @@
+import { M3eIcon } from '@m3e/react/icon'
+import { M3eBadge } from '@m3e/react/badge'
+import { M3eCallout } from '@m3e/react/callout'
 import React from 'react'
-import { useCallback, useEffect, useMemo, useRef, useState, Fragment } from 'react'
+import { useId, useCallback, useEffect, useMemo, useRef, useState, Fragment } from 'react'
 import type { ReactNode, CSSProperties } from 'react'
 import { M3eButton } from '@m3e/react/button'
 import { M3eCard } from '@m3e/react/card'
@@ -7,13 +10,14 @@ import { M3eCheckbox } from '@m3e/react/checkbox'
 import { M3eDialog } from '@m3e/react/dialog'
 import { M3eIconButton } from '@m3e/react/icon-button'
 import { M3eLoadingIndicator } from '@m3e/react/loading-indicator'
-import { M3eMenu, M3eMenuGap, M3eMenuItem } from '@m3e/react/menu'
+import { M3eMenuTrigger, M3eMenu, M3eMenuGap, M3eMenuItem } from '@m3e/react/menu'
 import { M3eOption } from '@m3e/react/option'
 import { M3eTextField, type M3eTextFieldElement } from '@m3e/react/text-field'
 import { useTranslation } from 'react-i18next'
-import { M3eDropdown, type M3eDropdownElement } from './Dropdown'
+import { M3eDropdown, type M3eDropdownElement } from '@m3e/react/dropdown'
 import { api, type ImportResponse, type NetworkImportPreview } from './api'
-import { Icon } from './icons'
+import './icons'
+import { openMenuOnArrowDown } from './ui/menuKeyboard'
 
 const NO_GROUP = ''
 const NEW_GROUP = '\u0000new'
@@ -39,6 +43,7 @@ export const NetworkImportModal: React.FC<NetworkImportModalProps> = ({
   onImported,
   onToast,
 }) => {
+  const menuId = useId()
   const { t } = useTranslation()
   const isRss = mode === 'rss'
   const itemLabel = isRss ? '订阅源' : '书源'
@@ -135,7 +140,7 @@ export const NetworkImportModal: React.FC<NetworkImportModalProps> = ({
         {
           <div className="m3-between m3-wrap m3-gap-2">
             <div className="m3-row">
-              <Icon name="cloudDownload" size={18} />
+              <M3eIcon variant="rounded" name="cloud_download" />
               <span>{isRss ? `导入${itemLabel}` : t('source.networkImportTitle', '导入书源')}</span>
             </div>
             <div className="m3-row m3-gap-1-5">
@@ -151,98 +156,70 @@ export const NetworkImportModal: React.FC<NetworkImportModalProps> = ({
                 }}
               >
                 <span slot="icon" className="m3-slot-icon">
-                  {<Icon name="folder" size={14} />}
+                  {<M3eIcon variant="rounded" name="folder" />}
                 </span>
                 {effectiveGroup ? `分组：${groupLabel}` : '目标分组'}
               </M3eButton>
-              <span className="m3-dropdown-root" style={{ display: 'inline-flex', position: 'relative' }}>
-                <span
-                  className="m3-dropdown-trigger"
-                  style={{ display: 'inline-flex' }}
-                  onClick={e => {
-                    if (e.defaultPrevented) return
-                    const t = e.currentTarget as HTMLElement | null
-                    if (!t) return
-                    const root = t.parentElement as HTMLElement
-                    const menu = root.querySelector(':scope > m3e-menu') as
-                      (HTMLElement & { toggle?: (t: HTMLElement) => Promise<void> }) | null
-                    if (menu && menu.toggle) void menu.toggle(t)
-                  }}
-                  onKeyDown={e => {
-                    if (e.key === 'ArrowDown' || e.key === 'Enter' || e.key === ' ') {
-                      const t = e.currentTarget as HTMLElement | null
-                      if (!t) return
-                      const menu = (t.parentElement as HTMLElement).querySelector(':scope > m3e-menu') as
-                        (HTMLElement & { isOpen?: boolean; show?: (t: HTMLElement) => Promise<void> }) | null
-                      if (menu && !menu.isOpen && menu.show) {
-                        e.preventDefault()
-                        void menu.show(t)
-                      }
-                    }
-                  }}
-                >
-                  {
-                    <M3eIconButton
-                      variant="standard"
-                      size="extra-small"
-                      aria-label={t('common.more', '更多')}
-                      className="m3-icon-btn m3-icon-btn-sm"
+              <M3eIconButton
+                variant="standard"
+                size="extra-small"
+                aria-label={t('common.more', '更多')}
+                className="m3-icon-btn m3-icon-btn-sm"
+                onKeyDown={openMenuOnArrowDown}
+              >
+                <M3eIcon variant="rounded" name="more_horiz" />
+                <M3eMenuTrigger htmlFor={menuId} />
+              </M3eIconButton>
+              <M3eMenu id={menuId} positionX="before" positionY="below">
+                {(
+                  [
+                    {
+                      key: 'all',
+                      label: '全选',
+                      icon: <M3eIcon variant="rounded" name="check" />,
+                      onClick: selectAll,
+                    },
+                    {
+                      key: 'none',
+                      label: '取消全选',
+                      icon: <M3eIcon variant="rounded" name="close" />,
+                      onClick: clearAll,
+                    },
+                    {
+                      key: 'invert',
+                      label: '反选',
+                      icon: <M3eIcon variant="rounded" name="refresh" />,
+                      onClick: invert,
+                    },
+                  ] as Array<{
+                    key: string
+                    label: string
+                    icon?: ReactNode
+                    danger?: boolean
+                    disabled?: boolean
+                    dividerBefore?: boolean
+                    onClick: () => void
+                  }>
+                ).map(item => (
+                  <Fragment key={item.key}>
+                    {item.dividerBefore ? <M3eMenuGap /> : null}
+                    <M3eMenuItem
+                      disabled={item.disabled}
+                      className={item.danger ? 'm3-menu-item-danger' : undefined}
+                      onClick={() => {
+                        if (!item.disabled) item.onClick()
+                      }}
                     >
-                      <Icon name="more" size={16} />
-                    </M3eIconButton>
-                  }
-                </span>
-                <M3eMenu positionX="before" positionY="below">
-                  {(
-                    [
-                      {
-                        key: 'all',
-                        label: '全选',
-                        icon: <Icon name="check" size={14} />,
-                        onClick: selectAll,
-                      },
-                      {
-                        key: 'none',
-                        label: '取消全选',
-                        icon: <Icon name="close" size={14} />,
-                        onClick: clearAll,
-                      },
-                      {
-                        key: 'invert',
-                        label: '反选',
-                        icon: <Icon name="refresh" size={14} />,
-                        onClick: invert,
-                      },
-                    ] as Array<{
-                      key: string
-                      label: string
-                      icon?: ReactNode
-                      danger?: boolean
-                      disabled?: boolean
-                      dividerBefore?: boolean
-                      onClick: () => void
-                    }>
-                  ).map(item => (
-                    <Fragment key={item.key}>
-                      {item.dividerBefore ? <M3eMenuGap /> : null}
-                      <M3eMenuItem
-                        disabled={item.disabled}
-                        className={item.danger ? 'm3-menu-item-danger' : undefined}
-                        onClick={() => {
-                          if (!item.disabled) item.onClick()
-                        }}
-                      >
-                        {item.icon ? (
-                          <span slot="icon" className="m3-menu-item-icon">
-                            {item.icon}
-                          </span>
-                        ) : null}
-                        {item.label}
-                      </M3eMenuItem>
-                    </Fragment>
-                  ))}
-                </M3eMenu>
-              </span>
+                      {item.icon ? (
+                        <span slot="icon" className="m3-menu-item-icon">
+                          {item.icon}
+                        </span>
+                      ) : null}
+                      {item.label}
+                    </M3eMenuItem>
+                  </Fragment>
+                ))}
+              </M3eMenu>
               <M3eIconButton
                 variant="standard"
                 size="extra-small"
@@ -253,7 +230,7 @@ export const NetworkImportModal: React.FC<NetworkImportModalProps> = ({
                   onClose?.()
                 }}
               >
-                <Icon name="close" size={18} />
+                <M3eIcon variant="rounded" name="close" />
               </M3eIconButton>
             </div>
           </div>
@@ -262,45 +239,47 @@ export const NetworkImportModal: React.FC<NetworkImportModalProps> = ({
       <div className="m3-dialog-body">
         <div className="m3-stack">
           {groupOpen && (
-            <div className="m3-surface-box m3-grid-2">
-              <M3eDropdown
-                label="目标分组"
-                value={groupChoice}
-                aria-label="目标分组"
-                className="m3-select-inner"
-                style={{ width: '100%', '--md-sys-density-scale': '0' } as CSSProperties}
-                onChange={e => {
-                  const value = (e.currentTarget as M3eDropdownElement).value
-                  const nextValue = typeof value === 'string' ? value : ''
-                  if (nextValue !== groupChoice) {
-                    setGroupChoice(nextValue ?? NO_GROUP)
-                  }
-                }}
-              >
-                {(
-                  [
-                    { value: NO_GROUP, label: '沿用原分组' },
-                    ...groups.filter(Boolean).map(name => ({ value: name, label: name })),
-                    { value: NEW_GROUP, label: '新建分组…' },
-                  ] as Array<{ value: string; label: string; disabled?: boolean }>
-                ).map(opt => (
-                  <M3eOption key={opt.value} value={opt.value} disabled={opt.disabled}>
-                    {opt.label}
-                  </M3eOption>
-                ))}
-              </M3eDropdown>
-              {groupChoice === NEW_GROUP && (
-                <M3eTextField
-                  type="text"
-                  value={newGroupName}
-                  label="新分组名称"
-                  placeholder="输入新分组名"
-                  onInput={event => setNewGroupName?.((event.currentTarget as M3eTextFieldElement).value)}
-                  className="m3-text-field"
-                  style={{ width: '100%' } as CSSProperties}
-                ></M3eTextField>
-              )}
-            </div>
+            <M3eCard variant="outlined" className="m3-card">
+              <div slot="content" className="m3-grid-2">
+                <M3eDropdown
+                  label="目标分组"
+                  value={groupChoice}
+                  aria-label="目标分组"
+                  className="m3-select-inner"
+                  style={{ width: '100%', '--md-sys-density-scale': '0' } as CSSProperties}
+                  onChange={e => {
+                    const value = (e.currentTarget as M3eDropdownElement).value
+                    const nextValue = typeof value === 'string' ? value : ''
+                    if (nextValue !== groupChoice) {
+                      setGroupChoice(nextValue ?? NO_GROUP)
+                    }
+                  }}
+                >
+                  {(
+                    [
+                      { value: NO_GROUP, label: '沿用原分组' },
+                      ...groups.filter(Boolean).map(name => ({ value: name, label: name })),
+                      { value: NEW_GROUP, label: '新建分组…' },
+                    ] as Array<{ value: string; label: string; disabled?: boolean }>
+                  ).map(opt => (
+                    <M3eOption key={opt.value} value={opt.value} disabled={opt.disabled}>
+                      {opt.label}
+                    </M3eOption>
+                  ))}
+                </M3eDropdown>
+                {groupChoice === NEW_GROUP && (
+                  <M3eTextField
+                    type="text"
+                    value={newGroupName}
+                    label="新分组名称"
+                    placeholder="输入新分组名"
+                    onInput={event => setNewGroupName?.((event.currentTarget as M3eTextFieldElement).value)}
+                    className="m3-text-field"
+                    style={{ width: '100%' } as CSSProperties}
+                  ></M3eTextField>
+                )}
+              </div>
+            </M3eCard>
           )}
 
           {localMode ? (
@@ -313,7 +292,7 @@ export const NetworkImportModal: React.FC<NetworkImportModalProps> = ({
               style={{ width: '100%' } as CSSProperties}
             >
               <span slot="prefix" className="m3-field-prefix-icon">
-                {<Icon name="file" size={16} />}
+                {<M3eIcon variant="rounded" name="description" />}
               </span>
             </M3eTextField>
           ) : (
@@ -337,7 +316,7 @@ export const NetworkImportModal: React.FC<NetworkImportModalProps> = ({
                 style={Object.assign({ width: '100%' } as CSSProperties, { flex: 1 })}
               >
                 <span slot="prefix" className="m3-field-prefix-icon">
-                  {<Icon name="globe" size={16} />}
+                  {<M3eIcon variant="rounded" name="language" />}
                 </span>
               </M3eTextField>
               <M3eButton
@@ -353,7 +332,7 @@ export const NetworkImportModal: React.FC<NetworkImportModalProps> = ({
               >
                 <M3eLoadingIndicator slot="loading-indicator" />
                 <span slot="icon" className="m3-slot-icon">
-                  {<Icon name="cloudDownload" size={15} />}
+                  {<M3eIcon variant="rounded" name="cloud_download" />}
                 </span>
                 {fetching ? '拉取中…' : '拉取'}
               </M3eButton>
@@ -362,16 +341,10 @@ export const NetworkImportModal: React.FC<NetworkImportModalProps> = ({
 
           {preview && (
             <div className="m3-stack m3-gap-2-5">
-              <div className="m3-card m3-alert-card m3-alert-info">
-                <div role="status" className="m3-alert">
-                  <div className="m3-alert-body">
-                    <div className="m3-alert-content">
-                      共 {preview.total} 条：新增 {preview.newCount}，更新 {preview.updateCount}，不可导入{' '}
+              <M3eCallout variant="primary" role="status">
+                共 {preview.total} 条：新增 {preview.newCount}，更新 {preview.updateCount}，不可导入{' '}
                       {preview.invalidCount}
-                    </div>
-                  </div>
-                </div>
-              </div>
+              </M3eCallout>
 
               <div className="m3-stack" style={{ gap: 6, maxHeight: 340, overflowY: 'auto' }}>
                 {preview.sources.map(item => {
@@ -384,10 +357,10 @@ export const NetworkImportModal: React.FC<NetworkImportModalProps> = ({
                       variant="outlined"
                       className="m3-card m3-card-outlined"
                       style={
-                        { '--legado-card-padding': '8px 12px', opacity: invalid ? 0.65 : 1 } as CSSProperties
+                        { opacity: invalid ? 0.65 : 1 } as CSSProperties
                       }
                     >
-                      <div className="m3-card-body">
+                      <div slot="content" className="m3-card-body">
                         <div className="m3-between">
                           <label className="m3-control-label">
                             <M3eCheckbox
@@ -404,21 +377,16 @@ export const NetworkImportModal: React.FC<NetworkImportModalProps> = ({
                             </span>
                           </label>
                           <div className="m3-row m3-gap-1-5">
-                            <span
+                            <M3eBadge
                               className={[
                                 'm3-tag',
                                 'm3-tag-' + 'tonal',
                                 'm3-tag-' +
-                                  (invalid ? 'error' : item.status === 'update' ? 'primary' : 'success'),
-                                'm3-tag-xs',
+                                  (invalid ? 'error': item.status === 'update'? 'primary': 'success'),
                               ]
                                 .filter(Boolean)
                                 .join(' ')}
-                            >
-                              <span className="m3-tag-label">
-                                {invalid ? '不可导入' : item.status === 'update' ? '更新' : '新增'}
-                              </span>
-                            </span>
+                            >{invalid ? '不可导入' : item.status === 'update' ? '更新' : '新增'}</M3eBadge>
                             {invalid ? (
                               <span
                                 className="m3-body-xs m3-truncate"
@@ -439,7 +407,7 @@ export const NetworkImportModal: React.FC<NetworkImportModalProps> = ({
                                   setDetailIndex(detailIndex === item.index ? null : item.index)
                                 }}
                               >
-                                <Icon name="chevronDown" size={15} />
+                                <M3eIcon variant="rounded" name="keyboard_arrow_down" />
                               </M3eIconButton>
                             )}
                           </div>

@@ -1,3 +1,7 @@
+import { M3eCard } from '@m3e/react/card'
+import { M3eIcon } from '@m3e/react/icon'
+import { M3eBadge } from '@m3e/react/badge'
+import { M3eCallout } from '@m3e/react/callout'
 import { useCallback, useEffect, useState } from 'react'
 import type { CSSProperties } from 'react'
 import { M3eButton } from '@m3e/react/button'
@@ -8,7 +12,7 @@ import { useTranslation } from 'react-i18next'
 import { api, BookDetails, Chapter, SearchResult, SourceSummary } from '../../api'
 import { BookCover } from '../../BookCover'
 import { CacheConcurrencyDialog } from '../../CacheConcurrencyDialog'
-import { Icon } from '../../icons'
+import '../../icons'
 import { applySourceLoginBookRefresh, type OpenBook } from '../../openBook'
 import { cleanAuthor, cleanTitle } from '../../searchFilters'
 import { ShelfKindTag } from '../../ShelfKindTag'
@@ -192,7 +196,7 @@ export function ExploreBookDetailModal({
                     }}
                   >
                     <span slot="icon" className="m3-slot-icon">
-                      {<Icon name="key" size={14} />}
+                      {<M3eIcon variant="rounded" name="key" />}
                     </span>
                     登录
                   </M3eButton>
@@ -207,7 +211,7 @@ export function ExploreBookDetailModal({
                     onClose?.()
                   }}
                 >
-                  <Icon name="close" size={18} />
+                  <M3eIcon variant="rounded" name="close" />
                 </M3eIconButton>
               </div>
             </div>
@@ -227,19 +231,13 @@ export function ExploreBookDetailModal({
                 </span>
                 <div className="m3-row-wrap m3-gap-1-5">
                   {details.kind && (
-                    <span className="m3-tag m3-tag-tonal m3-tag-neutral">
-                      <span className="m3-tag-label">{details.kind}</span>
-                    </span>
+                    <M3eBadge className="m3-tag m3-tag-tonal m3-tag-neutral">{details.kind}</M3eBadge>
                   )}
                   {details.wordCount && (
-                    <span className="m3-tag m3-tag-tonal m3-tag-neutral">
-                      <span className="m3-tag-label">{details.wordCount}</span>
-                    </span>
+                    <M3eBadge className="m3-tag m3-tag-tonal m3-tag-neutral">{details.wordCount}</M3eBadge>
                   )}
                   {!loading && (
-                    <span className="m3-tag m3-tag-tonal m3-tag-primary">
-                      <span className="m3-tag-label">{chapters.length} 章</span>
-                    </span>
+                    <M3eBadge className="m3-tag m3-tag-tonal m3-tag-primary">{chapters.length} 章</M3eBadge>
                   )}
                 </div>
                 {(details.lastChapter || latestChapter) && (
@@ -264,7 +262,7 @@ export function ExploreBookDetailModal({
                     }}
                   >
                     <span slot="icon" className="m3-slot-icon">
-                      {<Icon name={inShelf ? 'check' : 'plus'} size={15} />}
+                      {<M3eIcon variant="rounded" name={inShelf ? 'check' : 'add'} />}
                     </span>
                     {inShelf ? '在书架中' : '加入书架'}
                   </M3eButton>
@@ -292,7 +290,7 @@ export function ExploreBookDetailModal({
                   >
                     <M3eLoadingIndicator slot="loading-indicator" />
                     <span slot="icon" className="m3-slot-icon">
-                      {<Icon name="cloudDownload" size={15} />}
+                      {<M3eIcon variant="rounded" name="cloud_download" />}
                     </span>
                     缓存全本
                   </M3eButton>
@@ -308,7 +306,7 @@ export function ExploreBookDetailModal({
                     }}
                   >
                     <span slot="icon" className="m3-slot-icon">
-                      {<Icon name="bookOpen" size={15} />}
+                      {<M3eIcon variant="rounded" name="auto_stories" />}
                     </span>
                     阅读
                   </M3eButton>
@@ -335,58 +333,52 @@ export function ExploreBookDetailModal({
                 <span className="m3-body-sm m3-muted">获取详情与目录…</span>
               </div>
             ) : error ? (
-              <div className="m3-card m3-alert-card m3-alert-error">
-                <div role="alert" className="m3-alert">
-                  <span className="m3-alert-icon">{<Icon name="alert" size={18} />}</span>
-                  <div className="m3-alert-body">
-                    <div className="m3-alert-content">{error}</div>
-                  </div>
-                  <div className="m3-alert-action">
-                    {
-                      <M3eButton
-                        variant="outlined"
-                        size="extra-small"
-                        type="button"
-                        data-tone="neutral"
-                        className="m3-btn m3-btn-xs"
-                        onClick={e => {
-                          if (e.defaultPrevented) return
-                          void loadBook()
-                        }}
-                      >
-                        重试
-                      </M3eButton>
-                    }
-                  </div>
-                </div>
-              </div>
+              <M3eCallout variant="error" role="alert">
+                <span slot="icon">{<M3eIcon variant="rounded" name="warning" />}</span>
+                {error}
+                <M3eButton
+                  variant="outlined"
+                  size="extra-small"
+                  type="button"
+                  data-tone="neutral"
+                  className="m3-btn m3-btn-xs"
+                  onClick={e => {
+                    if (e.defaultPrevented) return
+                    void loadBook()
+                  }}
+                >
+                  重试
+                </M3eButton>
+              </M3eCallout>
             ) : (
               <div className="m3-stack m3-gap-3-5">
                 {details.intro && (
-                  <div className="m3-surface-box m3-stack m3-gap-1-5">
-                    <span className="m3-body-xs m3-muted m3-strong">简介</span>
-                    <div
-                      className={introExpanded ? 'm3-body-sm' : 'm3-body-sm m3-clamp-2'}
-                      style={{ whiteSpace: 'pre-line', WebkitLineClamp: introExpanded ? undefined : 4 }}
-                    >
-                      {details.intro}
-                    </div>
-                    {details.intro.length > 120 && (
-                      <M3eButton
-                        variant="text"
-                        size="extra-small"
-                        type="button"
-                        className="m3-btn m3-btn-xs"
-                        style={{ alignSelf: 'flex-start' }}
-                        onClick={e => {
-                          if (e.defaultPrevented) return
-                          setIntroExpanded(v => !v)
-                        }}
+                  <M3eCard variant="outlined" className="m3-card">
+                    <div slot="content" className="m3-stack m3-gap-1-5">
+                      <span className="m3-body-xs m3-muted m3-strong">简介</span>
+                      <div
+                        className={introExpanded ? 'm3-body-sm' : 'm3-body-sm m3-clamp-2'}
+                        style={{ whiteSpace: 'pre-line', WebkitLineClamp: introExpanded ? undefined : 4 }}
                       >
-                        {introExpanded ? '收起简介' : '展开简介'}
-                      </M3eButton>
-                    )}
-                  </div>
+                        {details.intro}
+                      </div>
+                      {details.intro.length > 120 && (
+                        <M3eButton
+                          variant="text"
+                          size="extra-small"
+                          type="button"
+                          className="m3-btn m3-btn-xs"
+                          style={{ alignSelf: 'flex-start' }}
+                          onClick={e => {
+                            if (e.defaultPrevented) return
+                            setIntroExpanded(v => !v)
+                          }}
+                        >
+                          {introExpanded ? '收起简介' : '展开简介'}
+                        </M3eButton>
+                      )}
+                    </div>
+                  </M3eCard>
                 )}
 
                 {chapters.length > 0 && (

@@ -1,17 +1,19 @@
+import { M3eIcon } from '@m3e/react/icon'
+import { M3eBadge } from '@m3e/react/badge'
 import type { MouseEvent as ReactMouseEvent, ReactNode } from 'react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { M3eButton } from '@m3e/react/button'
 import { M3eFab } from '@m3e/react/fab'
 import { M3eHeading } from '@m3e/react/heading'
 import { M3eIconButton } from '@m3e/react/icon-button'
-import { M3eMenu, M3eMenuGap, M3eMenuItem, type M3eMenuElement } from '@m3e/react/menu'
+import { M3eMenu, M3eMenuGap, M3eMenuItem, M3eMenuTrigger, type M3eMenuElement } from '@m3e/react/menu'
 import { M3eNavBar, M3eNavItem } from '@m3e/react/nav-bar'
 import { M3eNavMenu, M3eNavMenuItem } from '@m3e/react/nav-menu'
 import { M3eNavRail } from '@m3e/react/nav-rail'
 import { useTranslation } from 'react-i18next'
 import { pathForPage, type AppPage } from './appRoutes'
 import { confirmDialog } from './ConfirmDialog'
-import { Icon } from './icons'
+import { iconSymbols } from './icons'
 import { useKindleAutoStatus } from './kindleRealtimeStore'
 import { Logo } from './Logo'
 import type { ReaderSettings } from './readerSettings'
@@ -73,9 +75,8 @@ export function AppHeader({
   const { t } = useTranslation()
   const devicesAutoStatus = useKindleAutoStatus(true)
   const [railExpanded, setRailExpanded] = useState<boolean>(readRailExpanded)
-  const [overflowOpen, setOverflowOpen] = useState(false)
+  const overflowMenuId = useId()
   const overflowMenuRef = useRef<M3eMenuElement | null>(null)
-  const overflowAnchorRef = useRef<HTMLSpanElement | null>(null)
 
   const handleRailExpandedChange = (next: boolean) => {
     setRailExpanded(next)
@@ -116,15 +117,8 @@ export function AppHeader({
     handleThemeChange(next.id)
   }
 
-  const toggleOverflowMenu = () => {
-    const menu = overflowMenuRef.current
-    const anchor = overflowAnchorRef.current
-    if (menu && anchor) void menu.toggle(anchor)
-  }
-
   const closeOverflowMenu = () => {
     overflowMenuRef.current?.hide(false)
-    setOverflowOpen(false)
   }
 
   // In an initially expanded M3E rail, the label's collapsible can stay at zero width.
@@ -160,20 +154,20 @@ export function AppHeader({
             aria-controls="legado-desktop-nav"
             onClick={() => handleRailExpandedChange(!railExpanded)}
           >
-            <Icon name={railExpanded ? 'menuOpen' : 'menu'} size={22} />
+            <M3eIcon variant="rounded" name={railExpanded ? 'menu_open' : 'menu'} />
           </M3eIconButton>
           {railExpanded && (
-            <button type="button" className="m3-brand-button" onClick={() => onNavigate('library')}>
-              <Logo size={34} />
+            <M3eButton type="button" variant="text" className="m3-brand-button" onClick={() => onNavigate('library')}>
+              <span slot="icon"><Logo size={34} /></span>
               <span className="m3-truncate">{brand}</span>
-            </button>
+            </M3eButton>
           )}
         </div>
 
         <div className="m3-rail-primary">
           {railExpanded ? (
             <M3eButton variant="filled" size="small" onClick={onOpenConfigImport}>
-              <Icon slot="icon" name="importFile" size={18} />
+              <M3eIcon variant="rounded" name="file_open" slot="icon" />
               {importLabel}
             </M3eButton>
           ) : (
@@ -184,7 +178,7 @@ export function AppHeader({
               aria-label={importLabel}
               onClick={onOpenConfigImport}
             >
-              <Icon name="importFile" size={22} />
+              <M3eIcon variant="rounded" name="file_open" />
             </M3eFab>
           )}
         </div>
@@ -213,14 +207,14 @@ export function AppHeader({
                   if (page !== item.id) onNavigate(item.id)
                 }}
               >
-                <Icon slot="icon" name={item.icon} size={24} filled={page === item.id} />
+                <M3eIcon variant="rounded" name={iconSymbols[item.icon]} slot="icon" filled={page === item.id} />
                 <span slot={railExpanded ? 'label' : undefined} className="m3-nav-item-label">
                   <span className="m3-nav-item-text">{label}</span>
                   {badge !== undefined &&
                     (badge === '' ? (
-                      <span className="m3-nav-dot-indicator" aria-hidden="true" />
+                      <M3eBadge size="small" className="m3-count-badge" aria-hidden="true" />
                     ) : (
-                      <span className="m3-count-badge">{badge}</span>
+                      <M3eBadge className="m3-count-badge">{badge}</M3eBadge>
                     ))}
                 </span>
               </DesktopNavItem>
@@ -235,7 +229,7 @@ export function AppHeader({
             aria-label={`切换主题（当前：${t(currentThemeMeta.key, currentThemeMeta.name)}）`}
             onClick={cycleTheme}
           >
-            <Icon name={currentThemeMeta.icon} size={22} />
+            <M3eIcon variant="rounded" name={iconSymbols[currentThemeMeta.icon]} />
           </M3eIconButton>
           <M3eIconButton
             variant="standard"
@@ -243,7 +237,7 @@ export function AppHeader({
             aria-label={t('header.logout', '退出登录')}
             onClick={() => void handleLogout()}
           >
-            <Icon name="logOut" size={22} />
+            <M3eIcon variant="rounded" name="logout" />
           </M3eIconButton>
         </div>
       </aside>
@@ -252,36 +246,24 @@ export function AppHeader({
         <div className="m3-workspace-surface">
           <header className="m3-workspace-header">
             <div className="m3-workspace-title">
-              <button
-                type="button"
-                className="m3-brand-button m3-workspace-brand"
+              <M3eIconButton
+                variant="standard"
+                className="m3-workspace-brand"
                 aria-label={brand}
                 onClick={() => onNavigate('library')}
               >
                 <Logo size={36} />
-              </button>
+              </M3eIconButton>
               <M3eHeading variant="headline" size="small" level={1} emphasized>
                 {t(currentNav.labelKey, currentNav.fallback)}
               </M3eHeading>
             </div>
             <div className="m3-workspace-menu">
-              <span ref={overflowAnchorRef}>
-                <M3eIconButton
-                  variant="standard"
-                  aria-label={t('header.openMenu')}
-                  aria-haspopup="menu"
-                  aria-expanded={overflowOpen}
-                  onClick={toggleOverflowMenu}
-                >
-                  <Icon name="moreVertical" size={22} />
-                </M3eIconButton>
-              </span>
-              <M3eMenu
-                ref={overflowMenuRef}
-                positionX="before"
-                positionY="below"
-                onToggle={e => setOverflowOpen((e as ToggleEvent).newState === 'open')}
-              >
+              <M3eIconButton variant="standard" aria-label={t('header.openMenu')}>
+                <M3eIcon variant="rounded" name="more_vert" />
+                <M3eMenuTrigger htmlFor={overflowMenuId} />
+              </M3eIconButton>
+              <M3eMenu id={overflowMenuId} ref={overflowMenuRef} positionX="before" positionY="below">
                 {APP_THEMES.map(item => (
                   <M3eMenuItem
                     key={item.id}
@@ -290,7 +272,7 @@ export function AppHeader({
                       closeOverflowMenu()
                     }}
                   >
-                    <Icon slot="icon" name={item.icon} size={18} />
+                    <M3eIcon variant="rounded" name={iconSymbols[item.icon]} slot="icon" />
                     {t(item.key, item.name)}
                     {settings.theme === item.id ? ' ✓' : ''}
                   </M3eMenuItem>
@@ -302,7 +284,7 @@ export function AppHeader({
                     onOpenConfigImport()
                   }}
                 >
-                  <Icon slot="icon" name="importFile" size={18} />
+                  <M3eIcon variant="rounded" name="file_open" slot="icon" />
                   {importLabel}
                 </M3eMenuItem>
                 <M3eMenuItem
@@ -312,7 +294,7 @@ export function AppHeader({
                     void handleLogout()
                   }}
                 >
-                  <Icon slot="icon" name="logOut" size={18} />
+                  <M3eIcon variant="rounded" name="logout" slot="icon" />
                   {t('header.logout', '退出登录')}
                 </M3eMenuItem>
               </M3eMenu>
@@ -335,14 +317,14 @@ export function AppHeader({
                   if (page !== item.id) onNavigate(item.id)
                 }}
               >
-                <Icon slot="icon" name={item.icon} size={24} filled={page === item.id} />
+                <M3eIcon variant="rounded" name={iconSymbols[item.icon]} slot="icon" filled={page === item.id} />
                 <span className="m3-nav-item-label">
                   <span className="m3-nav-item-text">{t(item.labelKey, item.fallback)}</span>
                   {badge !== undefined &&
                     (badge === '' ? (
-                      <span className="m3-nav-dot-indicator" aria-hidden="true" />
+                      <M3eBadge size="small" className="m3-count-badge" aria-hidden="true" />
                     ) : (
-                      <span className="m3-count-badge">{badge}</span>
+                      <M3eBadge className="m3-count-badge">{badge}</M3eBadge>
                     ))}
                 </span>
               </M3eNavItem>

@@ -1,3 +1,7 @@
+import { M3eCard } from '@m3e/react/card'
+import { M3eIcon } from '@m3e/react/icon'
+import { M3eBadge } from '@m3e/react/badge'
+import { M3eCallout } from '@m3e/react/callout'
 import { useEffect, useState } from 'react'
 import type { CSSProperties } from 'react'
 import { M3eButton } from '@m3e/react/button'
@@ -7,7 +11,7 @@ import { M3eDialog } from '@m3e/react/dialog'
 import { M3eLoadingIndicator } from '@m3e/react/loading-indicator'
 import { M3eTextField, type M3eTextFieldElement } from '@m3e/react/text-field'
 import { api, SourceCheckResult } from '../../api'
-import { Icon } from '../../icons'
+import '../../icons'
 
 const STEP_LABELS: Record<string, string> = {
   domain: '域名可达',
@@ -162,96 +166,69 @@ export function SourceDebugModal({
           </div>
 
           {error && (
-            <div className="m3-card m3-alert-card m3-alert-error">
-              <div role="alert" className="m3-alert">
-                <div className="m3-alert-body">
-                  <div className="m3-alert-content">{error}</div>
-                </div>
-              </div>
-            </div>
+            <M3eCallout variant="error" role="alert">
+              {error}
+            </M3eCallout>
           )}
 
           {result && (
             <div className="m3-stack">
               <div className="m3-between m3-wrap m3-gap-2">
                 <div className="m3-row-wrap m3-gap-1-5">
-                  <span
-                    className={['m3-tag', 'm3-tag-' + 'tonal', 'm3-tag-' + (result.ok ? 'success' : 'error')]
+                  <M3eBadge
+                    className={['m3-tag', 'm3-tag-' + 'tonal', 'm3-tag-' + (result.ok ? 'success': 'error')]
                       .filter(Boolean)
                       .join(' ')}
-                  >
-                    <span className="m3-tag-label">{result.ok ? '全部通过' : '存在失败'}</span>
-                  </span>
-                  <span className="m3-tag m3-tag-tonal m3-tag-neutral">
-                    <span className="m3-tag-label">{result.respondTimeMs} ms</span>
-                  </span>
-                  <span className="m3-tag m3-tag-tonal m3-tag-neutral">
-                    <span className="m3-tag-label">关键字：{result.keyword}</span>
-                  </span>
+                  >{result.ok ? '全部通过' : '存在失败'}</M3eBadge>
+                  <M3eBadge className="m3-tag m3-tag-tonal m3-tag-neutral">{result.respondTimeMs} ms</M3eBadge>
+                  <M3eBadge className="m3-tag m3-tag-tonal m3-tag-neutral">关键字：{result.keyword}</M3eBadge>
                   {result.invalidGroups.map(g => (
-                    <span key={g} className="m3-tag m3-tag-tonal m3-tag-warning">
-                      <span className="m3-tag-label">{g}</span>
-                    </span>
+                    <M3eBadge className="m3-tag m3-tag-tonal m3-tag-warning" key={g}>{g}</M3eBadge>
                   ))}
                 </div>
               </div>
 
               {result.error && (
-                <div className="m3-card m3-alert-card m3-alert-error">
-                  <div role="alert" className="m3-alert">
-                    <div className="m3-alert-body">
-                      <div className="m3-alert-content">
-                        <div className="m3-mono" style={{ whiteSpace: 'pre-wrap', fontSize: 12 }}>
+                <M3eCallout variant="error" role="alert">
+                  <div className="m3-mono" style={{ whiteSpace: 'pre-wrap', fontSize: 12 }}>
                           {result.error}
                         </div>
-                      </div>
-                    </div>
-                  </div>
-                </div>
+                </M3eCallout>
               )}
 
               <div className="m3-debug-steps">
                 {result.steps.map((step, idx) => (
-                  <div
-                    key={`${step.step}-${idx}`}
-                    className="m3-debug-step"
-                    data-ok={step.ok ? 'true' : 'false'}
-                  >
+                  <M3eCallout key={`${step.step}-${idx}`} variant={step.ok ? 'secondary' : 'error'}>
+                    <M3eIcon variant="rounded" name={step.ok ? 'check_circle' : 'warning'} slot="icon" />
                     <div className="m3-between m3-gap-2">
-                      <div className="m3-row m3-gap-1-5">
-                        <Icon name={step.ok ? 'checkCircle' : 'alert'} size={15} />
-                        <span className="m3-title-sm">{STEP_LABELS[step.step] ?? step.step}</span>
-                      </div>
-                      <span className="m3-body-xs m3-muted m3-mono">{step.elapsedMs} ms</span>
+                      <span className="m3-title-sm">{STEP_LABELS[step.step] ?? step.step}</span>
+                      <span className="m3-body-xs m3-mono">{step.elapsedMs} ms</span>
                     </div>
                     {step.message && (
-                      <div
-                        className="m3-body-xs m3-mono"
-                        style={{ marginTop: 4, whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}
-                      >
+                      <div className="m3-body-xs m3-mono" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
                         {step.message}
                       </div>
                     )}
-                  </div>
+                  </M3eCallout>
                 ))}
               </div>
 
               {result.book && (
-                <div className="m3-surface-box m3-stack" style={{ gap: 4, padding: 12 }}>
-                  <div className="m3-row-wrap">
-                    <span className="m3-title-sm">{result.book.name}</span>
-                    {result.book.author && <span className="m3-body-xs m3-muted">{result.book.author}</span>}
-                    {result.book.chapterCount > 0 && (
-                      <span className="m3-tag m3-tag-tonal m3-tag-neutral m3-tag-xs">
-                        <span className="m3-tag-label">{result.book.chapterCount} 章</span>
-                      </span>
+                <M3eCard variant="outlined" className="m3-card">
+                  <div slot="content" className="m3-stack" style={{ gap: 4, padding: 12 }}>
+                    <div className="m3-row-wrap">
+                      <span className="m3-title-sm">{result.book.name}</span>
+                      {result.book.author && <span className="m3-body-xs m3-muted">{result.book.author}</span>}
+                      {result.book.chapterCount > 0 && (
+                        <M3eBadge className="m3-tag m3-tag-tonal m3-tag-neutral">{result.book.chapterCount} 章</M3eBadge>
+                      )}
+                    </div>
+                    {result.book.firstChapter && (
+                      <div className="m3-body-xs m3-muted">首章：{result.book.firstChapter}</div>
                     )}
+                    <div className="m3-body-xs m3-muted m3-mono m3-truncate">{result.book.bookUrl}</div>
                   </div>
-                  {result.book.firstChapter && (
-                    <div className="m3-body-xs m3-muted">首章：{result.book.firstChapter}</div>
-                  )}
-                  <div className="m3-body-xs m3-muted m3-mono m3-truncate">{result.book.bookUrl}</div>
-                </div>
+                </M3eCard>
               )}
             </div>
           )}
@@ -286,7 +263,7 @@ export function SourceDebugModal({
             >
               <M3eLoadingIndicator slot="loading-indicator" />
               <span slot="icon" className="m3-slot-icon">
-                {<Icon name="play" size={14} />}
+                {<M3eIcon variant="rounded" name="play_arrow" />}
               </span>
               {running ? '执行中' : '开始调试'}
             </M3eButton>

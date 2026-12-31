@@ -1,10 +1,14 @@
+import { M3eIcon } from '@m3e/react/icon'
+import { M3eBadge } from '@m3e/react/badge'
+import { M3eCallout } from '@m3e/react/callout'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
 import { M3eButton } from '@m3e/react/button'
 import { M3eIconButton } from '@m3e/react/icon-button'
+import { M3eSlider, M3eSliderThumb, type M3eSliderThumbElement } from '@m3e/react/slider'
 import { M3eLoadingIndicator } from '@m3e/react/loading-indicator'
 import { api, ApiRequestError, type LocalComicPage } from '../../api'
-import { Icon } from '../../icons'
+import '../../icons'
 import type { OpenBook } from '../../openBook'
 import { computeThemeTokens } from '../../theme'
 import { toast } from '../../Toast'
@@ -217,6 +221,7 @@ export function LocalComicViewer({ openBook, onClose, onBookChange }: Props) {
   useEffect(() => {
     if (viewMode !== 'single') return
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return
       if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ') {
         e.preventDefault()
         goToIndex(currentIndex + 1)
@@ -269,12 +274,10 @@ export function LocalComicViewer({ openBook, onClose, onBookChange }: Props) {
               handleClose?.()
             }}
           >
-            <Icon name="arrowLeft" size={18} />
+            <M3eIcon variant="rounded" name="arrow_back" />
           </M3eIconButton>
           <span className="m3-title-sm m3-truncate">{openBook.details.name}</span>
-          <span className="m3-tag m3-tag-tonal m3-tag-primary">
-            <span className="m3-tag-label">{extLabel}</span>
-          </span>
+          <M3eBadge className="m3-tag m3-tag-tonal m3-tag-primary">{extLabel}</M3eBadge>
         </div>
 
         <div className="m3-row m3-gap-2" style={{ flexShrink: 0 }}>
@@ -305,7 +308,7 @@ export function LocalComicViewer({ openBook, onClose, onBookChange }: Props) {
             }}
           >
             <span slot="icon" className="m3-slot-icon">
-              {<Icon name="download" size={14} />}
+              {<M3eIcon variant="rounded" name="download" />}
             </span>
             下载原文件
           </M3eButton>
@@ -343,13 +346,9 @@ export function LocalComicViewer({ openBook, onClose, onBookChange }: Props) {
           </div>
         ) : error ? (
           <div style={{ margin: 'auto', maxWidth: 420, padding: 16 }}>
-            <div className="m3-card m3-alert-card m3-alert-error">
-              <div role="alert" className="m3-alert">
-                <div className="m3-alert-body">
-                  <div className="m3-alert-content">{error}</div>
-                </div>
-              </div>
-            </div>
+            <M3eCallout variant="error" role="alert">
+              {error}
+            </M3eCallout>
           </div>
         ) : pages.length === 0 ? (
           <div style={{ margin: 'auto', opacity: 0.7 }}>未在漫画归档中找到图片</div>
@@ -437,14 +436,13 @@ export function LocalComicViewer({ openBook, onClose, onBookChange }: Props) {
             上一页
           </M3eButton>
           <div className="m3-row m3-gap-2" style={{ flex: 1, maxWidth: 420 }}>
-            <input
-              type="range"
-              min={0}
-              max={Math.max(0, pages.length - 1)}
-              value={currentIndex}
-              onChange={e => goToIndex(Number(e.target.value))}
-              style={{ flex: 1 }}
-            />
+            <M3eSlider min={0} max={Math.max(1, pages.length - 1)} step={1} disabled={pages.length < 2} style={{ flex: 1 }}>
+              <M3eSliderThumb
+                value={currentIndex}
+                aria-label="漫画页码"
+                onInput={event => goToIndex((event.currentTarget as M3eSliderThumbElement).value ?? 0)}
+              />
+            </M3eSlider>
             <span className="m3-body-xs" style={{ minWidth: 72, textAlign: 'right' }}>
               {currentIndex + 1} / {pages.length}
             </span>

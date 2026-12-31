@@ -1,3 +1,5 @@
+import { M3eIcon } from '@m3e/react/icon'
+import { M3eBadge } from '@m3e/react/badge'
 import { useMemo, useState } from 'react'
 import type { CSSProperties } from 'react'
 import { M3eButton } from '@m3e/react/button'
@@ -6,7 +8,7 @@ import { M3eFilterChip } from '@m3e/react/chips'
 import { M3eLoadingIndicator } from '@m3e/react/loading-indicator'
 import { M3eLinearProgressIndicator } from '@m3e/react/progress-indicator'
 import { api, ApiRequestError, type KindleCacheTaskItem } from '../../api'
-import { Icon } from '../../icons'
+import '../../icons'
 import { isLocalBook } from '../../localBook'
 import { kindleRealtimeStore } from '../../kindleRealtimeStore'
 import { toast } from '../../Toast'
@@ -195,10 +197,10 @@ export function CacheTasksPanel({
   if (tasks.length === 0) {
     return (
       <M3eCard variant="filled" className="m3-card m3-empty-card">
-        <div className="m3-card-body m3-empty-card-body">
+        <div slot="content" className="m3-card-body m3-empty-card-body">
           <div className="m3-empty">
             <div className="m3-empty-icon">
-              {<Icon name={hasLoadError ? 'alert' : 'checkCircle'} size={22} />}
+              {<M3eIcon variant="rounded" name={hasLoadError ? 'warning' : 'check_circle'} />}
             </div>
             <div className="m3-empty-title">
               {hasLoadError ? '缓存任务加载失败' : '当前没有进行中或异常的缓存任务'}
@@ -216,7 +218,7 @@ export function CacheTasksPanel({
                   }}
                 >
                   <span slot="icon" className="m3-slot-icon">
-                    {<Icon name="library" size={15} />}
+                    {<M3eIcon variant="rounded" name="library_books" />}
                   </span>
                   前往书架
                 </M3eButton>
@@ -269,9 +271,7 @@ export function CacheTasksPanel({
             ))}
           </div>
           {isOfflineSnapshot && (
-            <span className="m3-tag m3-tag-tonal m3-tag-warning m3-tag-xs">
-              <span className="m3-tag-label">离线快照（只读）</span>
-            </span>
+            <M3eBadge className="m3-tag m3-tag-tonal m3-tag-warning">离线快照（只读）</M3eBadge>
           )}
         </div>
         {onOpenShelf && (
@@ -287,7 +287,7 @@ export function CacheTasksPanel({
           >
             前往书架
             <span slot="trailing-icon" className="m3-slot-icon m3-btn-end-icon">
-              {<Icon name="arrowRight" size={14} />}
+              {<M3eIcon variant="rounded" name="arrow_forward" />}
             </span>
           </M3eButton>
         )}
@@ -295,9 +295,9 @@ export function CacheTasksPanel({
 
       {filteredTasks.length === 0 ? (
         <M3eCard variant="filled" className="m3-card m3-empty-card">
-          <div className="m3-card-body m3-empty-card-body">
+          <div slot="content" className="m3-card-body m3-empty-card-body">
             <div className="m3-empty">
-              <div className="m3-empty-icon">{<Icon name="checkCircle" size={20} />}</div>
+              <div className="m3-empty-icon">{<M3eIcon variant="rounded" name="check_circle" />}</div>
               <div className="m3-empty-title">
                 {filter === 'active' ? '当前没有进行中的缓存任务' : '当前没有异常或已暂停的任务'}
               </div>
@@ -319,7 +319,7 @@ export function CacheTasksPanel({
 
             return (
               <M3eCard key={key} variant="outlined" className="m3-card m3-card-outlined m3-cache-task-card">
-                <div className="m3-card-body">
+                <div slot="content" className="m3-card-body">
                   <div className="m3-stack" style={{ gap: 10, minWidth: 0 }}>
                     <div
                       className="m3-between"
@@ -328,17 +328,13 @@ export function CacheTasksPanel({
                       <div className="m3-stack" style={{ gap: 4, minWidth: 0, flex: '1 1 200px' }}>
                         <div className="m3-row-wrap m3-gap-1-5">
                           <span className="m3-body-md m3-truncate m3-strong">{item.name}</span>
-                          <span
-                            className={['m3-tag', 'm3-tag-' + 'tonal', 'm3-tag-' + meta.tone, 'm3-tag-xs']
+                          <M3eBadge
+                            className={['m3-tag', 'm3-tag-' + 'tonal', 'm3-tag-' + meta.tone]
                               .filter(Boolean)
                               .join(' ')}
-                          >
-                            <span className="m3-tag-label">{meta.label}</span>
-                          </span>
+                          >{meta.label}</M3eBadge>
                           {kindLabel && (
-                            <span className="m3-tag m3-tag-tonal m3-tag-neutral m3-tag-xs">
-                              <span className="m3-tag-label">{kindLabel}</span>
-                            </span>
+                            <M3eBadge className="m3-tag m3-tag-tonal m3-tag-neutral">{kindLabel}</M3eBadge>
                           )}
                         </div>
                         {item.author && (
@@ -364,7 +360,7 @@ export function CacheTasksPanel({
                           >
                             <M3eLoadingIndicator slot="loading-indicator" />
                             <span slot="icon" className="m3-slot-icon">
-                              {<Icon name={isNovel ? 'pause' : 'stop'} size={13} />}
+                              {<M3eIcon variant="rounded" name={isNovel ? 'pause' : 'stop'} />}
                             </span>
                             {isNovel ? '暂停' : '取消'}
                           </M3eButton>
@@ -384,7 +380,7 @@ export function CacheTasksPanel({
                           >
                             <M3eLoadingIndicator slot="loading-indicator" />
                             <span slot="icon" className="m3-slot-icon">
-                              {<Icon name="play" size={13} />}
+                              {<M3eIcon variant="rounded" name="play_arrow" />}
                             </span>
                             {item.cacheState === 'paused' && isNovel ? '继续' : '重试'}
                           </M3eButton>

@@ -1,19 +1,22 @@
+import { M3eAvatar } from '@m3e/react/avatar'
+import { M3eIcon } from '@m3e/react/icon'
+import { M3eBadge } from '@m3e/react/badge'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { CSSProperties } from 'react'
 import { M3eButton } from '@m3e/react/button'
+import { M3eListOption, M3eSelectionList } from '@m3e/react/list'
 import { M3eCard } from '@m3e/react/card'
-import { M3eCheckbox } from '@m3e/react/checkbox'
 import { M3eDialog } from '@m3e/react/dialog'
 import { M3eDivider } from '@m3e/react/divider'
 import { M3eIconButton } from '@m3e/react/icon-button'
 import { M3eOption } from '@m3e/react/option'
 import { M3eTextField, type M3eTextFieldElement } from '@m3e/react/text-field'
 import { useTranslation } from 'react-i18next'
-import { M3eDropdown, type M3eDropdownElement } from './Dropdown'
+import { M3eDropdown, type M3eDropdownElement } from '@m3e/react/dropdown'
 import { api, SourceGroupSummary, UNGROUPED_SOURCE_GROUP } from './api'
 import { confirmDialog } from './ConfirmDialog'
 import { i18n } from './i18n'
-import { Icon } from './icons'
+import './icons'
 import { toast } from './Toast'
 
 export const NEW_GROUP_OPTION = '__new__'
@@ -205,16 +208,10 @@ export function SourceGroupManagerModal({ mode = 'book', groups, onChanged, onCl
           <div className="m3-between m3-wrap m3-gap-2">
             <span>{t('source.groupManage', '书源分组')}</span>
             <div className="m3-row m3-gap-1-5">
-              <span className="m3-tag m3-tag-tonal m3-tag-primary">
-                <span className="m3-tag-label">{localGroups.length} 分组</span>
-              </span>
-              <span className="m3-tag m3-tag-tonal m3-tag-neutral">
-                <span className="m3-tag-label">{sources.length} 书源</span>
-              </span>
+              <M3eBadge className="m3-tag m3-tag-tonal m3-tag-primary">{localGroups.length} 分组</M3eBadge>
+              <M3eBadge className="m3-tag m3-tag-tonal m3-tag-neutral">{sources.length} 书源</M3eBadge>
               {ungroupedCount > 0 && (
-                <span className="m3-tag m3-tag-tonal m3-tag-warning">
-                  <span className="m3-tag-label">{ungroupedCount} 未分组</span>
-                </span>
+                <M3eBadge className="m3-tag m3-tag-tonal m3-tag-warning">{ungroupedCount} 未分组</M3eBadge>
               )}
               <M3eIconButton
                 variant="standard"
@@ -226,7 +223,7 @@ export function SourceGroupManagerModal({ mode = 'book', groups, onChanged, onCl
                   onClose?.()
                 }}
               >
-                <Icon name="close" size={18} />
+                <M3eIcon variant="rounded" name="close" />
               </M3eIconButton>
             </div>
           </div>
@@ -236,14 +233,16 @@ export function SourceGroupManagerModal({ mode = 'book', groups, onChanged, onCl
         <div className="m3-stack m3-gap-4">
           <div className="m3-stack m3-gap-2">
             <div className="m3-row m3-gap-1-5">
-              <Icon name="folder" size={16} />
+              <M3eIcon variant="rounded" name="folder" />
               <span className="m3-title-sm">已有分组</span>
             </div>
 
             {localGroups.length === 0 ? (
-              <div className="m3-surface-box m3-body-sm m3-muted" style={{ textAlign: 'center' }}>
-                暂无分组
-              </div>
+              <M3eCard variant="outlined" className="m3-card">
+                <div slot="content" className="m3-body-sm m3-muted" style={{ textAlign: 'center' }}>
+                  暂无分组
+                </div>
+              </M3eCard>
             ) : (
               <div className="m3-stack m3-gap-1-5">
                 {localGroups.map(group => (
@@ -251,23 +250,13 @@ export function SourceGroupManagerModal({ mode = 'book', groups, onChanged, onCl
                     key={group.name}
                     variant="outlined"
                     className="m3-card m3-card-outlined"
-                    style={{ '--legado-card-padding': '8px 12px' } as CSSProperties}
                   >
-                    <div className="m3-card-body">
+                    <div slot="content" className="m3-card-body">
                       {editingGroup === group.name ? (
                         <div className="m3-row">
-                          <span
-                            className="m3-avatar"
-                            style={{
-                              ...({
-                                width: 40,
-                                height: 40,
-                                fontSize: Math.max(12, Math.round(40 * 0.4)),
-                              } as CSSProperties),
-                            }}
-                          >
+                          <M3eAvatar aria-hidden="true">
                             {groupInitial(group.name)}
-                          </span>
+                          </M3eAvatar>
                           <M3eTextField
                             type="text"
                             value={editingName}
@@ -303,7 +292,7 @@ export function SourceGroupManagerModal({ mode = 'book', groups, onChanged, onCl
                               void handleRename(group)
                             }}
                           >
-                            <Icon name="check" size={16} />
+                            <M3eIcon variant="rounded" name="check" />
                           </M3eIconButton>
                           <M3eIconButton
                             variant="standard"
@@ -316,32 +305,18 @@ export function SourceGroupManagerModal({ mode = 'book', groups, onChanged, onCl
                               setEditingGroup(null)
                             }}
                           >
-                            <Icon name="close" size={16} />
+                            <M3eIcon variant="rounded" name="close" />
                           </M3eIconButton>
                         </div>
                       ) : (
                         <div className="m3-between">
                           <div className="m3-row m3-gap-2-5">
-                            <span
-                              className="m3-avatar"
-                              style={{
-                                ...({
-                                  width: 32,
-                                  height: 32,
-                                  fontSize: Math.max(12, Math.round(32 * 0.4)),
-                                } as CSSProperties),
-                                ...{ fontSize: '0.85rem' },
-                              }}
-                            >
+                            <M3eAvatar aria-hidden="true">
                               {groupInitial(group.name)}
-                            </span>
+                            </M3eAvatar>
                             <span className="m3-title-sm m3-truncate">{group.name}</span>
-                            <span className="m3-tag m3-tag-tonal m3-tag-neutral m3-tag-xs">
-                              <span className="m3-tag-label">{group.sourceCount} 个</span>
-                            </span>
-                            <span className="m3-tag m3-tag-tonal m3-tag-success m3-tag-xs">
-                              <span className="m3-tag-label">启用 {group.enabledCount}</span>
-                            </span>
+                            <M3eBadge className="m3-tag m3-tag-tonal m3-tag-neutral">{group.sourceCount} 个</M3eBadge>
+                            <M3eBadge className="m3-tag m3-tag-tonal m3-tag-success">启用 {group.enabledCount}</M3eBadge>
                           </div>
                           <div className="m3-row m3-gap-0-5">
                             <M3eIconButton
@@ -357,7 +332,7 @@ export function SourceGroupManagerModal({ mode = 'book', groups, onChanged, onCl
                                 setEditingName(group.name)
                               }}
                             >
-                              <Icon name="edit" size={15} />
+                              <M3eIcon variant="rounded" name="edit" />
                             </M3eIconButton>
                             <M3eIconButton
                               variant="standard"
@@ -372,7 +347,7 @@ export function SourceGroupManagerModal({ mode = 'book', groups, onChanged, onCl
                                 void handleDelete(group)
                               }}
                             >
-                              <Icon name="trash" size={15} />
+                              <M3eIcon variant="rounded" name="delete" />
                             </M3eIconButton>
                           </div>
                         </div>
@@ -388,7 +363,7 @@ export function SourceGroupManagerModal({ mode = 'book', groups, onChanged, onCl
 
           <div className="m3-stack m3-gap-2-5">
             <div className="m3-row m3-gap-1-5">
-              <Icon name="list" size={16} />
+              <M3eIcon variant="rounded" name="format_list_bulleted" />
               <span className="m3-title-sm">归类书源</span>
             </div>
 
@@ -477,7 +452,7 @@ export function SourceGroupManagerModal({ mode = 'book', groups, onChanged, onCl
                 style={Object.assign({ width: '100%' } as CSSProperties, { flex: 1, minWidth: 200 })}
               >
                 <span slot="prefix" className="m3-field-prefix-icon">
-                  {<Icon name="search" size={15} />}
+                  {<M3eIcon variant="rounded" name="search" />}
                 </span>
               </M3eTextField>
               <div className="m3-row-wrap m3-gap-1">
@@ -524,75 +499,24 @@ export function SourceGroupManagerModal({ mode = 'book', groups, onChanged, onCl
             </div>
 
             <div style={{ maxHeight: 280, overflowY: 'auto' }}>
-              <div role="list" className="m3-list">
+              <M3eSelectionList variant="segmented" multi aria-label="分组书源">
                 {visibleSources.map(source => {
                   const checked = selectedIds.has(source.id)
                   return (
-                    <div
+                    <M3eListOption
                       key={source.id}
-                      role="listitem"
-                      className={[
-                        'm3-list-item',
-                        checked && 'm3-list-item-active',
-                        'm3-list-item-rounded',
-                        'm3-list-item-clickable',
-                      ]
-                        .filter(Boolean)
-                        .join(' ')}
+                      value={source.id}
+                      selected={checked}
+                      onBeforeInput={event => {
+                        event.preventDefault()
+                        toggleSelect(source.id)
+                      }}
                     >
-                      <span className="m3-list-item-icon">
-                        {
-                          <span onClick={e => e.stopPropagation()}>
-                            <M3eCheckbox
-                              checked={checked}
-                              onBeforeInput={e => e.preventDefault()}
-                              aria-label={`选择${itemLabel} ${source.name}`}
-                              onClick={e => {
-                                if (e.defaultPrevented) return
-                                toggleSelect(source.id)
-                              }}
-                            />
-                          </span>
-                        }
+                      <span className="m3-truncate m3-block">{source.name}</span>
+                      <span slot="supporting-text">
+                        {source.group || '未分组'}{source.enabled ? '' : ' · 已停用'}
                       </span>
-                      <button
-                        type="button"
-                        className="m3-list-item-trigger"
-                        onClick={e => {
-                          if (e.defaultPrevented) return
-                          toggleSelect(source.id)
-                        }}
-                      >
-                        <span className="m3-list-item-content">
-                          <span className="m3-list-item-headline">
-                            <span className="m3-truncate m3-block">{source.name}</span>
-                          </span>
-                        </span>
-                      </button>
-                      <span className="m3-list-item-end">
-                        {
-                          <span className="m3-row m3-gap-1-5">
-                            {!source.enabled && (
-                              <span className="m3-tag m3-tag-tonal m3-tag-neutral m3-tag-xs">
-                                <span className="m3-tag-label">已停用</span>
-                              </span>
-                            )}
-                            <span
-                              className={[
-                                'm3-tag',
-                                'm3-tag-' + 'tonal',
-                                'm3-tag-' + (source.group ? 'primary' : 'warning'),
-                                'm3-tag-xs',
-                              ]
-                                .filter(Boolean)
-                                .join(' ')}
-                            >
-                              <span className="m3-tag-label">{source.group || '未分组'}</span>
-                            </span>
-                          </span>
-                        }
-                      </span>
-                    </div>
+                    </M3eListOption>
                   )
                 })}
                 {visibleSources.length === 0 && (
@@ -600,7 +524,7 @@ export function SourceGroupManagerModal({ mode = 'book', groups, onChanged, onCl
                     没有匹配的书源
                   </div>
                 )}
-              </div>
+              </M3eSelectionList>
             </div>
           </div>
         </div>

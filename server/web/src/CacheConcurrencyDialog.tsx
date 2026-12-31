@@ -1,3 +1,4 @@
+import { M3eBadge } from '@m3e/react/badge'
 import { useState } from 'react'
 import type { ReactNode } from 'react'
 import { M3eButton } from '@m3e/react/button'
@@ -79,11 +80,7 @@ export function CacheConcurrencyDialog({
         <div className="m3-stack m3-gap-4">
           <div className="m3-between">
             <span className="m3-body-sm m3-truncate m3-medium">{bookName}</span>
-            <span className="m3-tag m3-tag-tonal m3-tag-primary">
-              <span className="m3-tag-label">
-                {chapterConcurrency} 并发 · {levelLabel}
-              </span>
-            </span>
+            <M3eBadge className="m3-tag m3-tag-tonal m3-tag-primary">{chapterConcurrency} 并发 · {levelLabel}</M3eBadge>
           </div>
 
           <M3eSlider

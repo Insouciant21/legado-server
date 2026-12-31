@@ -1,24 +1,28 @@
-import { useEffect, useMemo, useState, Fragment } from 'react'
+import { M3eIcon } from '@m3e/react/icon'
+import { M3eBadge } from '@m3e/react/badge'
+import { M3eCallout } from '@m3e/react/callout'
+import { useId, useEffect, useMemo, useState, Fragment } from 'react'
 import type { ReactNode, CSSProperties } from 'react'
 import { M3eButton } from '@m3e/react/button'
 import { M3eCard } from '@m3e/react/card'
 import { M3eDialog } from '@m3e/react/dialog'
 import { M3eIconButton } from '@m3e/react/icon-button'
 import { M3eLoadingIndicator } from '@m3e/react/loading-indicator'
-import { M3eMenu, M3eMenuGap, M3eMenuItem } from '@m3e/react/menu'
+import { M3eMenuTrigger, M3eMenu, M3eMenuGap, M3eMenuItem } from '@m3e/react/menu'
 import { M3eOption } from '@m3e/react/option'
 import { M3eSwitch } from '@m3e/react/switch'
 import { M3eTab, M3eTabs } from '@m3e/react/tabs'
 import { M3eTextField, type M3eTextFieldElement } from '@m3e/react/text-field'
 import { M3eTextarea, type M3eTextareaElement } from '@m3e/react/textarea'
-import { M3eDropdown, type M3eDropdownElement } from '../../Dropdown'
+import { M3eDropdown, type M3eDropdownElement } from '@m3e/react/dropdown'
 import { api, type RssSourceDetail } from '../../api'
 import { confirmDialog } from '../../ConfirmDialog'
-import { Icon } from '../../icons'
+import '../../icons'
 import { SourceLoginModal } from '../../SourceLoginModal'
 import { toast } from '../../Toast'
 
 import { RssDebugModal } from './RssDebugModal'
+import { openMenuOnArrowDown } from '../../ui/menuKeyboard'
 
 type Props = {
   detail: RssSourceDetail | null
@@ -81,6 +85,7 @@ export function RssSourceEditor({
   onRefreshOrder,
   onDirtyChange,
 }: Props) {
+  const menuId = useId()
   const initialJson = useMemo(() => {
     if (creating) return JSON.stringify(DEFAULT_TEMPLATE, null, 2)
     if (!detail?.json) return '{}'
@@ -261,7 +266,7 @@ export function RssSourceEditor({
 
   return (
     <M3eCard variant="outlined" className="m3-card m3-card-outlined m3-source-editor-card">
-      <div className="m3-card-body">
+      <div slot="content" className="m3-card-body">
         <div className="m3-stack m3-gap-3-5">
           <div className="m3-source-editor-header">
             <div className="m3-row m3-flex-1">
@@ -276,7 +281,7 @@ export function RssSourceEditor({
                     onBack?.()
                   }}
                 >
-                  <Icon name="arrowLeft" size={18} />
+                  <M3eIcon variant="rounded" name="arrow_back" />
                 </M3eIconButton>
               )}
               {onToggleList && (
@@ -291,34 +296,28 @@ export function RssSourceEditor({
                     onToggleList?.()
                   }}
                 >
-                  <Icon name="panelLeft" size={17} />
+                  <M3eIcon variant="rounded" name="view_sidebar" />
                 </M3eIconButton>
               )}
               <div className="m3-stack m3-flex-1 m3-gap-0-5">
                 <div className="m3-row m3-wrap m3-gap-1-5">
                   <span className="m3-title-md m3-truncate">{title}</span>
                   {dirty && (
-                    <span className="m3-tag m3-tag-tonal m3-tag-warning">
-                      <span className="m3-tag-label">未保存</span>
-                    </span>
+                    <M3eBadge className="m3-tag m3-tag-tonal m3-tag-warning">未保存</M3eBadge>
                   )}
                   {detail && (
-                    <span
+                    <M3eBadge
                       className={[
                         'm3-tag',
                         'm3-tag-' + 'tonal',
-                        'm3-tag-' + (detail.enabled ? 'success' : 'neutral'),
+                        'm3-tag-' + (detail.enabled ? 'success': 'neutral'),
                       ]
                         .filter(Boolean)
                         .join(' ')}
-                    >
-                      <span className="m3-tag-label">{detail.enabled ? '已启用' : '已禁用'}</span>
-                    </span>
+                    >{detail.enabled ? '已启用' : '已禁用'}</M3eBadge>
                   )}
                   {detail?.singleUrl && (
-                    <span className="m3-tag m3-tag-tonal m3-tag-primary">
-                      <span className="m3-tag-label">单源模式</span>
-                    </span>
+                    <M3eBadge className="m3-tag m3-tag-tonal m3-tag-primary">单源模式</M3eBadge>
                   )}
                 </div>
                 {detail && (
@@ -342,7 +341,7 @@ export function RssSourceEditor({
               >
                 <M3eLoadingIndicator slot="loading-indicator" />
                 <span slot="icon" className="m3-slot-icon">
-                  {<Icon name="check" size={14} />}
+                  {<M3eIcon variant="rounded" name="check" />}
                 </span>
                 校验
               </M3eButton>
@@ -360,7 +359,7 @@ export function RssSourceEditor({
                     }}
                   >
                     <span slot="icon" className="m3-slot-icon">
-                      {<Icon name="bug" size={14} />}
+                      {<M3eIcon variant="rounded" name="bug_report" />}
                     </span>
                     调试
                   </M3eButton>
@@ -376,107 +375,78 @@ export function RssSourceEditor({
                     }}
                   >
                     <span slot="icon" className="m3-slot-icon">
-                      {<Icon name="key" size={14} />}
+                      {<M3eIcon variant="rounded" name="key" />}
                     </span>
                     登录
                   </M3eButton>
-                  <span className="m3-dropdown-root" style={{ display: 'inline-flex', position: 'relative' }}>
-                    <span
-                      className="m3-dropdown-trigger"
-                      style={{ display: 'inline-flex' }}
-                      onClick={e => {
-                        if (e.defaultPrevented) return
-                        const t = e.currentTarget as HTMLElement | null
-                        if (!t) return
-                        const root = t.parentElement as HTMLElement
-                        const menu = root.querySelector(':scope > m3e-menu') as
-                          (HTMLElement & { toggle?: (t: HTMLElement) => Promise<void> }) | null
-                        if (menu && menu.toggle) void menu.toggle(t)
-                      }}
-                      onKeyDown={e => {
-                        if (e.key === 'ArrowDown' || e.key === 'Enter' || e.key === ' ') {
-                          const t = e.currentTarget as HTMLElement | null
-                          if (!t) return
-                          const menu = (t.parentElement as HTMLElement).querySelector(':scope > m3e-menu') as
-                            | (HTMLElement & { isOpen?: boolean; show?: (t: HTMLElement) => Promise<void> })
-                            | null
-                          if (menu && !menu.isOpen && menu.show) {
-                            e.preventDefault()
-                            void menu.show(t)
-                          }
-                        }
-                      }}
-                    >
-                      {
-                        <M3eIconButton
-                          variant="standard"
-                          size="extra-small"
-                          aria-label="更多操作"
-                          className="m3-icon-btn m3-icon-btn-sm"
+                  <M3eIconButton
+                    variant="standard"
+                    size="extra-small"
+                    aria-label="更多操作"
+                    className="m3-icon-btn m3-icon-btn-sm"
+                    onKeyDown={openMenuOnArrowDown}
+                  >
+                    <M3eIcon variant="rounded" name="more_horiz" />
+                    <M3eMenuTrigger htmlFor={menuId} />
+                  </M3eIconButton>
+                  <M3eMenu id={menuId} positionX="before" positionY="below">
+                    {(
+                      [
+                        {
+                          key: 'var',
+                          label: '源变量 (variable)',
+                          icon: <M3eIcon variant="rounded" name="data_object" />,
+                          onClick: () => void openVariableDialog(),
+                        },
+                        {
+                          key: 'top',
+                          label: '置顶排序',
+                          icon: <M3eIcon variant="rounded" name="arrow_upward" />,
+                          onClick: () => void handleMoveOrder('top'),
+                        },
+                        {
+                          key: 'bottom',
+                          label: '置底排序',
+                          icon: <M3eIcon variant="rounded" name="arrow_downward" />,
+                          onClick: () => void handleMoveOrder('bottom'),
+                        },
+                        {
+                          key: 'delete',
+                          label: '删除订阅源',
+                          icon: <M3eIcon variant="rounded" name="delete" />,
+                          danger: true,
+                          dividerBefore: true,
+                          onClick: () => void handleDelete(),
+                        },
+                      ] as Array<{
+                        key: string
+                        label: string
+                        icon?: ReactNode
+                        danger?: boolean
+                        disabled?: boolean
+                        dividerBefore?: boolean
+                        onClick: () => void
+                      }>
+                    ).map(item => (
+                      <Fragment key={item.key}>
+                        {item.dividerBefore ? <M3eMenuGap /> : null}
+                        <M3eMenuItem
+                          disabled={item.disabled}
+                          className={item.danger ? 'm3-menu-item-danger' : undefined}
+                          onClick={() => {
+                            if (!item.disabled) item.onClick()
+                          }}
                         >
-                          <Icon name="more" size={18} />
-                        </M3eIconButton>
-                      }
-                    </span>
-                    <M3eMenu positionX="before" positionY="below">
-                      {(
-                        [
-                          {
-                            key: 'var',
-                            label: '源变量 (variable)',
-                            icon: <Icon name="braces" size={15} />,
-                            onClick: () => void openVariableDialog(),
-                          },
-                          {
-                            key: 'top',
-                            label: '置顶排序',
-                            icon: <Icon name="arrowUp" size={15} />,
-                            onClick: () => void handleMoveOrder('top'),
-                          },
-                          {
-                            key: 'bottom',
-                            label: '置底排序',
-                            icon: <Icon name="arrowDown" size={15} />,
-                            onClick: () => void handleMoveOrder('bottom'),
-                          },
-                          {
-                            key: 'delete',
-                            label: '删除订阅源',
-                            icon: <Icon name="trash" size={15} />,
-                            danger: true,
-                            dividerBefore: true,
-                            onClick: () => void handleDelete(),
-                          },
-                        ] as Array<{
-                          key: string
-                          label: string
-                          icon?: ReactNode
-                          danger?: boolean
-                          disabled?: boolean
-                          dividerBefore?: boolean
-                          onClick: () => void
-                        }>
-                      ).map(item => (
-                        <Fragment key={item.key}>
-                          {item.dividerBefore ? <M3eMenuGap /> : null}
-                          <M3eMenuItem
-                            disabled={item.disabled}
-                            className={item.danger ? 'm3-menu-item-danger' : undefined}
-                            onClick={() => {
-                              if (!item.disabled) item.onClick()
-                            }}
-                          >
-                            {item.icon ? (
-                              <span slot="icon" className="m3-menu-item-icon">
-                                {item.icon}
-                              </span>
-                            ) : null}
-                            {item.label}
-                          </M3eMenuItem>
-                        </Fragment>
-                      ))}
-                    </M3eMenu>
-                  </span>
+                          {item.icon ? (
+                            <span slot="icon" className="m3-menu-item-icon">
+                              {item.icon}
+                            </span>
+                          ) : null}
+                          {item.label}
+                        </M3eMenuItem>
+                      </Fragment>
+                    ))}
+                  </M3eMenu>
                 </>
               )}
               <M3eButton
@@ -492,7 +462,7 @@ export function RssSourceEditor({
               >
                 <M3eLoadingIndicator slot="loading-indicator" />
                 <span slot="icon" className="m3-slot-icon">
-                  {<Icon name="save" size={14} />}
+                  {<M3eIcon variant="rounded" name="save" />}
                 </span>
                 保存
               </M3eButton>
@@ -500,20 +470,9 @@ export function RssSourceEditor({
           </div>
 
           {validationMsg && (
-            <div
-              className={['m3-card', 'm3-alert-card', 'm3-alert-' + (validationMsg.ok ? 'success' : 'error')]
-                .filter(Boolean)
-                .join(' ')}
-            >
-              <div
-                role={String(validationMsg.ok ? 'success' : 'error') === 'error' ? 'alert' : 'status'}
-                className="m3-alert"
-              >
-                <div className="m3-alert-body">
-                  <div className="m3-alert-content">{validationMsg.text}</div>
-                </div>
-              </div>
-            </div>
+            <M3eCallout variant={validationMsg.ok ? 'secondary' : 'error'} role={validationMsg.ok ? 'status' : 'alert'}>
+              {validationMsg.text}
+            </M3eCallout>
           )}
 
           <div className="m3-tabs-wrap">
@@ -542,7 +501,7 @@ export function RssSourceEditor({
                   ) : null}
                   {tabItem.label}
                   {typeof tabItem.badge === 'number' && tabItem.badge > 0 ? (
-                    <span className="m3-tab-badge">{tabItem.badge > 99 ? '99+' : tabItem.badge}</span>
+                    <M3eBadge className="m3-tab-badge">{tabItem.badge > 99 ? '99+' : tabItem.badge}</M3eBadge>
                   ) : null}
                 </M3eTab>
               ))}
@@ -550,16 +509,10 @@ export function RssSourceEditor({
           </div>
 
           {!parsedObj && tab !== 'json' && (
-            <div className="m3-card m3-alert-card m3-alert-warning">
-              <div role="status" className="m3-alert">
-                <span className="m3-alert-icon">{<Icon name="alert" size={18} />}</span>
-                <div className="m3-alert-body">
-                  <div className="m3-alert-content">
-                    当前 JSON 原文无法解析，请切换到“JSON 原文”修复语法后再切回表单模式。
-                  </div>
-                </div>
-              </div>
-            </div>
+            <M3eCallout variant="tertiary" role="status">
+              <span slot="icon">{<M3eIcon variant="rounded" name="warning" />}</span>
+              当前 JSON 原文无法解析，请切换到“JSON 原文”修复语法后再切回表单模式。
+            </M3eCallout>
           )}
 
           {tab === 'basic' && parsedObj && (
@@ -1054,10 +1007,12 @@ export function RssSourceEditor({
                   格式化 JSON
                 </M3eButton>
               </div>
-              <textarea
-                className="m3-rss-json-textarea m3-mono"
+              <M3eTextarea
+                label="订阅源 JSON 编辑器"
+                className="m3-text-field m3-mono"
                 value={jsonText}
-                onChange={e => updateJson(e.target.value)}
+                rows={16}
+                onInput={event => updateJson((event.currentTarget as M3eTextareaElement).value)}
                 spellCheck={false}
               />
             </div>
@@ -1092,13 +1047,9 @@ export function RssSourceEditor({
             <div className="m3-dialog-body">
               <div className="m3-stack m3-gap-2-5">
                 {varComment && (
-                  <div className="m3-card m3-alert-card m3-alert-info">
-                    <div role="status" className="m3-alert">
-                      <div className="m3-alert-body">
-                        <div className="m3-alert-content">{varComment}</div>
-                      </div>
-                    </div>
-                  </div>
+                  <M3eCallout variant="primary" role="status">
+                    {varComment}
+                  </M3eCallout>
                 )}
                 <M3eTextarea
                   rows={5}

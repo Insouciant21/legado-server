@@ -1,3 +1,4 @@
+import { M3eCallout } from '@m3e/react/callout'
 import { useEffect, useState } from 'react'
 import type { CSSProperties } from 'react'
 import { M3eButton } from '@m3e/react/button'
@@ -71,24 +72,14 @@ export function SourceVariableModal({
       <div className="m3-dialog-body">
         <div className="m3-stack">
           {comment && (
-            <div className="m3-card m3-alert-card m3-alert-info">
-              <div role="status" className="m3-alert">
-                <div className="m3-alert-body">
-                  <div className="m3-alert-content">
-                    <div style={{ whiteSpace: 'pre-wrap' }}>{comment}</div>
-                  </div>
-                </div>
-              </div>
-            </div>
+            <M3eCallout variant="primary" role="status">
+              <div style={{ whiteSpace: 'pre-wrap' }}>{comment}</div>
+            </M3eCallout>
           )}
           {error && (
-            <div className="m3-card m3-alert-card m3-alert-error">
-              <div role="alert" className="m3-alert">
-                <div className="m3-alert-body">
-                  <div className="m3-alert-content">{error}</div>
-                </div>
-              </div>
-            </div>
+            <M3eCallout variant="error" role="alert">
+              {error}
+            </M3eCallout>
           )}
           <M3eTextarea
             rows={6}

@@ -1,3 +1,7 @@
+import { M3eIcon } from '@m3e/react/icon'
+import { M3eExpansionPanel } from '@m3e/react/expansion-panel'
+import { M3eBadge } from '@m3e/react/badge'
+import { M3eCallout } from '@m3e/react/callout'
 import { useEffect, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
 import { M3eButton } from '@m3e/react/button'
@@ -7,7 +11,7 @@ import { M3eIconButton } from '@m3e/react/icon-button'
 import { M3eLoadingIndicator } from '@m3e/react/loading-indicator'
 import { M3eTextField, type M3eTextFieldElement } from '@m3e/react/text-field'
 import { api, type RssArticleSummary, type RssDebugEvent } from '../../api'
-import { Icon } from '../../icons'
+import '../../icons'
 
 type Props = {
   sourceId: string
@@ -119,7 +123,7 @@ export function RssDebugModal({ sourceId, sourceName, initialKey = '', onClose }
         {
           <div className="m3-between m3-gap-2">
             <div className="m3-row">
-              <Icon name="bug" size={18} />
+              <M3eIcon variant="rounded" name="bug_report" />
               <span className="m3-truncate">调试订阅源 · {sourceName}</span>
             </div>
             <M3eIconButton
@@ -133,7 +137,7 @@ export function RssDebugModal({ sourceId, sourceName, initialKey = '', onClose }
                 onClose()
               }}
             >
-              <Icon name="close" size={18} />
+              <M3eIcon variant="rounded" name="close" />
             </M3eIconButton>
           </div>
         }
@@ -171,7 +175,7 @@ export function RssDebugModal({ sourceId, sourceName, initialKey = '', onClose }
                 }}
               >
                 <span slot="icon" className="m3-slot-icon">
-                  {<Icon name="stop" size={15} />}
+                  {<M3eIcon variant="rounded" name="stop" />}
                 </span>
                 停止
               </M3eButton>
@@ -187,7 +191,7 @@ export function RssDebugModal({ sourceId, sourceName, initialKey = '', onClose }
                 }}
               >
                 <span slot="icon" className="m3-slot-icon">
-                  {<Icon name="play" size={15} />}
+                  {<M3eIcon variant="rounded" name="play_arrow" />}
                 </span>
                 开始调试
               </M3eButton>
@@ -195,22 +199,18 @@ export function RssDebugModal({ sourceId, sourceName, initialKey = '', onClose }
           </div>
 
           {error && (
-            <div className="m3-card m3-alert-card m3-alert-error">
-              <div role="alert" className="m3-alert">
-                <span className="m3-alert-icon">{<Icon name="alert" size={18} />}</span>
-                <div className="m3-alert-body">
-                  <div className="m3-alert-content">{error}</div>
-                </div>
-              </div>
-            </div>
+            <M3eCallout variant="error" role="alert">
+              <span slot="icon">{<M3eIcon variant="rounded" name="warning" />}</span>
+              {error}
+            </M3eCallout>
           )}
 
           <M3eCard
             variant="outlined"
             className="m3-card m3-card-outlined"
-            style={{ '--legado-card-padding': '12px', maxHeight: 260, overflowY: 'auto' } as CSSProperties}
+            style={{ maxHeight: 260, overflowY: 'auto' } as CSSProperties}
           >
-            <div className="m3-card-body">
+            <div slot="content" className="m3-card-body">
               {events.length === 0 ? (
                 <div className="m3-body-sm m3-muted" style={{ padding: '12px 4px' }}>
                   {running ? (
@@ -239,17 +239,15 @@ export function RssDebugModal({ sourceId, sourceName, initialKey = '', onClose }
                 <div className="m3-stack m3-gap-1-5">
                   {events.map(ev => (
                     <div key={ev.seq} className="m3-row" style={{ gap: 8, alignItems: 'flex-start' }}>
-                      <span
+                      <M3eBadge
                         className={[
                           'm3-tag',
                           'm3-tag-' + 'tonal',
-                          'm3-tag-' + (ev.state < 0 ? 'error' : ev.finished ? 'success' : 'neutral'),
+                          'm3-tag-' + (ev.state < 0 ? 'error': ev.finished ? 'success': 'neutral'),
                         ]
                           .filter(Boolean)
                           .join(' ')}
-                      >
-                        <span className="m3-tag-label">{ev.stage}</span>
-                      </span>
+                      >{ev.stage}</M3eBadge>
                       <span
                         className="m3-body-xs m3-mono"
                         style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', flex: 1 }}
@@ -291,9 +289,8 @@ export function RssDebugModal({ sourceId, sourceName, initialKey = '', onClose }
                     key={item.id}
                     variant="outlined"
                     className="m3-card m3-card-outlined"
-                    style={{ '--legado-card-padding': '8px 10px' } as CSSProperties}
                   >
-                    <div className="m3-card-body">
+                    <div slot="content" className="m3-card-body">
                       <div className="m3-title-sm m3-truncate">{item.title}</div>
                       <div className="m3-body-xs m3-muted m3-mono m3-truncate">{item.link}</div>
                     </div>
@@ -304,31 +301,21 @@ export function RssDebugModal({ sourceId, sourceName, initialKey = '', onClose }
           )}
 
           {(lastListSrc || lastContentSrc) && (
-            <div className="m3-card m3-collapse-card">
-              <details className="m3-collapse">
-                <summary className="m3-collapse-summary">
-                  <span className="m3-collapse-label">{'查看原始抓取片段（调试）'}</span>
-                  <span className="m3-collapse-chevron" aria-hidden="true">
-                    <Icon name="chevronDown" size={18} />
-                  </span>
-                </summary>
-                <hr className="m3-divider-hr" />
-                <div className="m3-collapse-body">
-                  <div className="m3-stack m3-gap-2">
-                    {lastListSrc && (
-                      <pre className="m3-code-block" style={{ maxHeight: 140 }}>
-                        {lastListSrc.slice(0, 3000)}
-                      </pre>
-                    )}
-                    {lastContentSrc && (
-                      <pre className="m3-code-block" style={{ maxHeight: 140 }}>
-                        {lastContentSrc.slice(0, 3000)}
-                      </pre>
-                    )}
-                  </div>
-                </div>
-              </details>
-            </div>
+            <M3eExpansionPanel>
+              <span slot="header">{'查看原始抓取片段（调试）'}</span>
+              <div className="m3-stack m3-gap-2">
+                {lastListSrc && (
+                  <pre className="m3-code-block" style={{ maxHeight: 140 }}>
+                    {lastListSrc.slice(0, 3000)}
+                  </pre>
+                )}
+                {lastContentSrc && (
+                  <pre className="m3-code-block" style={{ maxHeight: 140 }}>
+                    {lastContentSrc.slice(0, 3000)}
+                  </pre>
+                )}
+              </div>
+            </M3eExpansionPanel>
           )}
         </div>
       </div>

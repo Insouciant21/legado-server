@@ -1,10 +1,12 @@
+import { M3eIcon } from '@m3e/react/icon'
+import { M3eBadge } from '@m3e/react/badge'
 import { lazy, Suspense, useEffect, useState } from 'react'
 import type { ReactNode, CSSProperties } from 'react'
 import { M3eLoadingIndicator } from '@m3e/react/loading-indicator'
 import { M3eButtonSegment, M3eSegmentedButton } from '@m3e/react/segmented-button'
 import type { DeviceTaskTab, SettingsTab } from '../../appRoutes'
 import type { SourceSummary } from '../../api'
-import { Icon } from '../../icons'
+import '../../icons'
 
 const SourcesPage = lazy(() => import('../sources/SourcesPage'))
 const RssSourcesPanel = lazy(() => import('../rss/RssSourcesPanel'))
@@ -97,17 +99,17 @@ export default function SettingsPage({
               {
                 value: 'sources',
                 label: isTiny ? '书源' : '书源管理',
-                icon: isCompact ? undefined : <Icon name="source" size={16} />,
+                icon: isCompact ? undefined : <M3eIcon variant="rounded" name="sensors" />,
               },
               {
                 value: 'rss',
                 label: isTiny ? '订阅源' : '订阅源管理',
-                icon: isCompact ? undefined : <Icon name="rss" size={16} />,
+                icon: isCompact ? undefined : <M3eIcon variant="rounded" name="rss_feed" />,
               },
               {
                 value: 'devices',
                 label: isTiny ? '设备' : '设备与任务',
-                icon: isCompact ? undefined : <Icon name="device" size={16} />,
+                icon: isCompact ? undefined : <M3eIcon variant="rounded" name="devices" />,
               },
             ] as ReadonlyArray<{
               value: SettingsTab
@@ -135,9 +137,7 @@ export default function SettingsPage({
           ))}
         </M3eSegmentedButton>
         {taskCount > 0 && (
-          <span className="m3-tag m3-tag-tonal m3-tag-primary">
-            <span className="m3-tag-label">设备任务 {taskCount}</span>
-          </span>
+          <M3eBadge className="m3-tag m3-tag-tonal m3-tag-primary">设备任务 {taskCount}</M3eBadge>
         )}
       </div>
 

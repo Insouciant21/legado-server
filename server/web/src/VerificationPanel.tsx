@@ -1,3 +1,7 @@
+import { M3eCard } from '@m3e/react/card'
+import { M3eIcon } from '@m3e/react/icon'
+import { M3eBadge } from '@m3e/react/badge'
+import { M3eCallout } from '@m3e/react/callout'
 import React from 'react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode, CSSProperties } from 'react'
@@ -15,7 +19,7 @@ import {
   type SourceVerificationInteraction,
   type SourceVerificationSession,
 } from './api'
-import { Icon } from './icons'
+import './icons'
 
 export const ACTIVE_VERIFICATION_STATES = ['queued', 'loading', 'interactive', 'evaluating'] as const
 
@@ -577,7 +581,7 @@ export function VerificationPanel() {
             setOpen(value => !value)
           }}
         >
-          <span className="m3-fab-icon">{<Icon name="activity" size={20} />}</span>
+          <span className="m3-fab-icon">{<M3eIcon variant="rounded" name="monitor_heart" />}</span>
           <span slot="label">待处理 {activeSessions.length} 个</span>
         </M3eFab>
       )}
@@ -588,23 +592,17 @@ export function VerificationPanel() {
               <div className="m3-between">
                 <div className="m3-row-wrap">
                   <span className="m3-truncate">{selectedTitle}</span>
-                  <span
+                  <M3eBadge
                     className={[
                       'm3-tag',
                       'm3-tag-' + 'tonal',
                       'm3-tag-' +
                         (isActiveVerification(selected)
-                          ? 'primary'
-                          : selected.state === 'completed'
-                            ? 'success'
-                            : 'neutral'),
-                      'm3-tag-xs',
+                          ? 'primary': selected.state === 'completed'? 'success': 'neutral'),
                     ]
                       .filter(Boolean)
                       .join(' ')}
-                  >
-                    <span className="m3-tag-label">{stateLabel(selected)}</span>
-                  </span>
+                  >{stateLabel(selected)}</M3eBadge>
                   <span className="m3-body-xs m3-muted">待处理 {activeSessions.length} 个</span>
                 </div>
                 <M3eIconButton
@@ -618,7 +616,7 @@ export function VerificationPanel() {
                     setOpen(false)
                   }}
                 >
-                  <Icon name="close" size={18} />
+                  <M3eIcon variant="rounded" name="close" />
                 </M3eIconButton>
               </div>
             }
@@ -650,7 +648,7 @@ export function VerificationPanel() {
                         ) : null}
                         {tabItem.label}
                         {typeof tabItem.badge === 'number' && tabItem.badge > 0 ? (
-                          <span className="m3-tab-badge">{tabItem.badge > 99 ? '99+' : tabItem.badge}</span>
+                          <M3eBadge className="m3-tab-badge">{tabItem.badge > 99 ? '99+' : tabItem.badge}</M3eBadge>
                         ) : null}
                       </M3eTab>
                     ))}
@@ -667,298 +665,302 @@ export function VerificationPanel() {
                 }}
               >
                 {/* Remote Viewport */}
-                <div
-                  className="m3-surface-box"
-                  style={{ padding: 0, overflow: 'hidden', gridColumn: 'span 1' }}
-                >
+                <M3eCard variant="outlined" className="m3-card">
                   <div
-                    className="m3-row-wrap"
-                    style={{
-                      padding: '6px 10px',
-                      borderBottom: '1px solid var(--md-sys-color-outline-variant)',
-                      gap: 6,
-                    }}
+                    slot="content"
+                    style={{ padding: 0, overflow: 'hidden', gridColumn: 'span 1' }}
                   >
-                    <M3eIconButton
-                      variant="standard"
-                      size="extra-small"
-                      disabled={!canInteract}
-                      title="后退"
-                      aria-label="后退"
-                      className="m3-icon-btn m3-icon-btn-sm"
-                      onClick={e => {
-                        if (e.defaultPrevented || !canInteract) return
-                        void runInteraction({ action: 'back' })
+                    <div
+                      className="m3-row-wrap"
+                      style={{
+                        padding: '6px 10px',
+                        borderBottom: '1px solid var(--md-sys-color-outline-variant)',
+                        gap: 6,
                       }}
                     >
-                      <Icon name="arrowLeft" size={15} />
-                    </M3eIconButton>
-                    <M3eIconButton
-                      variant="standard"
-                      size="extra-small"
-                      disabled={!canInteract}
-                      title="前进"
-                      aria-label="前进"
-                      className="m3-icon-btn m3-icon-btn-sm"
-                      onClick={e => {
-                        if (e.defaultPrevented || !canInteract) return
-                        void runInteraction({ action: 'forward' })
-                      }}
-                    >
-                      <Icon name="arrowRight" size={15} />
-                    </M3eIconButton>
-                    <M3eIconButton
-                      variant="standard"
-                      size="extra-small"
-                      disabled={!canInteract}
-                      title="刷新"
-                      aria-label="刷新"
-                      className="m3-icon-btn m3-icon-btn-sm"
-                      onClick={e => {
-                        if (e.defaultPrevented || !canInteract) return
-                        void runInteraction({ action: 'reload' })
-                      }}
-                    >
-                      <Icon name="refresh" size={15} />
-                    </M3eIconButton>
-                    <span className="m3-body-xs m3-mono m3-truncate m3-flex-1" title={selected.url}>
-                      {locationLabel}
-                    </span>
-                    <div className="m3-row m3-gap-1">
                       <M3eIconButton
                         variant="standard"
                         size="extra-small"
-                        disabled={!interactive || zoomIndex <= 0}
-                        title="缩小"
-                        aria-label="缩小"
+                        disabled={!canInteract}
+                        title="后退"
+                        aria-label="后退"
                         className="m3-icon-btn m3-icon-btn-sm"
                         onClick={e => {
-                          if (e.defaultPrevented || !interactive || zoomIndex <= 0) return
-                          changeZoom(-1)
+                          if (e.defaultPrevented || !canInteract) return
+                          void runInteraction({ action: 'back' })
                         }}
                       >
-                        -
+                        <M3eIcon variant="rounded" name="arrow_back" />
                       </M3eIconButton>
-                      <span className="m3-body-xs">{zoom === 1 ? '100%' : `${Math.round(zoom * 100)}%`}</span>
                       <M3eIconButton
                         variant="standard"
                         size="extra-small"
-                        disabled={!interactive || zoomIndex >= VIEWPORT_ZOOM_LEVELS.length - 1}
-                        title="放大"
-                        aria-label="放大"
+                        disabled={!canInteract}
+                        title="前进"
+                        aria-label="前进"
                         className="m3-icon-btn m3-icon-btn-sm"
                         onClick={e => {
-                          if (
-                            e.defaultPrevented ||
-                            !interactive ||
-                            zoomIndex >= VIEWPORT_ZOOM_LEVELS.length - 1
-                          )
-                            return
-                          changeZoom(1)
+                          if (e.defaultPrevented || !canInteract) return
+                          void runInteraction({ action: 'forward' })
                         }}
                       >
-                        +
+                        <M3eIcon variant="rounded" name="arrow_forward" />
                       </M3eIconButton>
+                      <M3eIconButton
+                        variant="standard"
+                        size="extra-small"
+                        disabled={!canInteract}
+                        title="刷新"
+                        aria-label="刷新"
+                        className="m3-icon-btn m3-icon-btn-sm"
+                        onClick={e => {
+                          if (e.defaultPrevented || !canInteract) return
+                          void runInteraction({ action: 'reload' })
+                        }}
+                      >
+                        <M3eIcon variant="rounded" name="refresh" />
+                      </M3eIconButton>
+                      <span className="m3-body-xs m3-mono m3-truncate m3-flex-1" title={selected.url}>
+                        {locationLabel}
+                      </span>
+                      <div className="m3-row m3-gap-1">
+                        <M3eIconButton
+                          variant="standard"
+                          size="extra-small"
+                          disabled={!interactive || zoomIndex <= 0}
+                          title="缩小"
+                          aria-label="缩小"
+                          className="m3-icon-btn m3-icon-btn-sm"
+                          onClick={e => {
+                            if (e.defaultPrevented || !interactive || zoomIndex <= 0) return
+                            changeZoom(-1)
+                          }}
+                        >
+                          -
+                        </M3eIconButton>
+                        <span className="m3-body-xs">{zoom === 1 ? '100%' : `${Math.round(zoom * 100)}%`}</span>
+                        <M3eIconButton
+                          variant="standard"
+                          size="extra-small"
+                          disabled={!interactive || zoomIndex >= VIEWPORT_ZOOM_LEVELS.length - 1}
+                          title="放大"
+                          aria-label="放大"
+                          className="m3-icon-btn m3-icon-btn-sm"
+                          onClick={e => {
+                            if (
+                              e.defaultPrevented ||
+                              !interactive ||
+                              zoomIndex >= VIEWPORT_ZOOM_LEVELS.length - 1
+                            )
+                              return
+                            changeZoom(1)
+                          }}
+                        >
+                          +
+                        </M3eIconButton>
+                      </div>
+                      {streamStatus === 'live' ? (
+                        <M3eBadge className="m3-tag m3-tag-tonal m3-tag-success">实时</M3eBadge>
+                      ) : streamStatus === 'connecting' ? (
+                        <M3eBadge className="m3-tag m3-tag-tonal m3-tag-primary">连接中</M3eBadge>
+                      ) : (
+                        <M3eButton
+                          variant="text"
+                          size="extra-small"
+                          type="button"
+                          className="m3-btn m3-btn-xs"
+                          onClick={e => {
+                            if (e.defaultPrevented) return
+                            setShotSeq(v => v + 1)
+                          }}
+                        >
+                          刷新画面
+                        </M3eButton>
+                      )}
                     </div>
-                    {streamStatus === 'live' ? (
-                      <span className="m3-tag m3-tag-tonal m3-tag-success m3-tag-xs">
-                        <span className="m3-tag-label">实时</span>
-                      </span>
-                    ) : streamStatus === 'connecting' ? (
-                      <span className="m3-tag m3-tag-tonal m3-tag-primary m3-tag-xs">
-                        <span className="m3-tag-label">连接中</span>
-                      </span>
-                    ) : (
-                      <M3eButton
-                        variant="text"
-                        size="extra-small"
-                        type="button"
-                        className="m3-btn m3-btn-xs"
-                        onClick={e => {
-                          if (e.defaultPrevented) return
-                          setShotSeq(v => v + 1)
-                        }}
-                      >
-                        刷新画面
-                      </M3eButton>
-                    )}
-                  </div>
 
-                  <div
-                    ref={browserViewRef}
-                    className="legado-verification-viewport"
-                    role="region"
-                    aria-label="网页画面"
-                    tabIndex={interactive ? 0 : -1}
-                    onKeyDown={handleScreenshotKeyDown}
-                    style={{
-                      height: 'min(54dvh, 480px)',
-                      backgroundColor: 'var(--md-sys-color-surface)',
-                      overflow: 'hidden',
-                      position: 'relative',
-                    }}
-                  >
-                    {currentShot?.loading && !currentShot.url && (
-                      <div className="m3-row" style={{ padding: 14 }}>
-                        <M3eLoadingIndicator
-                          variant="uncontained"
-                          aria-label="Loading"
-                          className="m3-loading-indicator"
-                          style={
-                            {
-                              '--m3e-loading-indicator-active-indicator-size': '16px',
-                              '--m3e-loading-indicator-container-size': '16px',
-                              width: '16px',
-                              height: '16px',
-                              flexShrink: 0,
-                            } as CSSProperties
-                          }
-                        />
-                        <span className="m3-body-xs m3-muted">正在加载截图…</span>
-                      </div>
-                    )}
-                    {currentShot?.error && (
-                      <div style={{ padding: 14 }}>
-                        <div className="m3-card m3-alert-card m3-alert-error">
-                          <div role="alert" className="m3-alert">
-                            <div className="m3-alert-body">
-                              <div className="m3-alert-content">{currentShot.error}</div>
-                            </div>
-                          </div>
+                    <div
+                      ref={browserViewRef}
+                      className="legado-verification-viewport"
+                      role="region"
+                      aria-label="网页画面"
+                      tabIndex={interactive ? 0 : -1}
+                      onKeyDown={handleScreenshotKeyDown}
+                      style={{
+                        height: 'min(54dvh, 480px)',
+                        backgroundColor: 'var(--md-sys-color-surface)',
+                        overflow: 'hidden',
+                        position: 'relative',
+                      }}
+                    >
+                      {currentShot?.loading && !currentShot.url && (
+                        <div className="m3-row" style={{ padding: 14 }}>
+                          <M3eLoadingIndicator
+                            variant="uncontained"
+                            aria-label="Loading"
+                            className="m3-loading-indicator"
+                            style={
+                              {
+                                '--m3e-loading-indicator-active-indicator-size': '16px',
+                                '--m3e-loading-indicator-container-size': '16px',
+                                width: '16px',
+                                height: '16px',
+                                flexShrink: 0,
+                              } as CSSProperties
+                            }
+                          />
+                          <span className="m3-body-xs m3-muted">正在加载截图…</span>
                         </div>
-                      </div>
-                    )}
-                    {currentShot?.url && (
-                      <img
-                        ref={frameRef}
-                        src={currentShot.url}
-                        alt={selectedTitle}
-                        style={{
-                          display: 'block',
-                          width: '100%',
-                          height: '100%',
-                          objectFit: 'contain',
-                          cursor: interactivePage ? 'pointer' : 'default',
-                          touchAction: interactivePage ? 'none' : undefined,
-                        }}
-                        onClick={handleScreenshotClick}
-                        onPointerDown={handleTouchStart}
-                        onPointerMove={handleTouchMove}
-                        onPointerUp={handleTouchEnd}
-                        onPointerCancel={handleTouchEnd}
-                        draggable={false}
-                      />
-                    )}
+                      )}
+                      {currentShot?.error && (
+                        <div style={{ padding: 14 }}>
+                          <M3eCallout variant="error" role="alert">
+                            {currentShot.error}
+                          </M3eCallout>
+                        </div>
+                      )}
+                      {currentShot?.url && (
+                        <img
+                          ref={frameRef}
+                          src={currentShot.url}
+                          alt={selectedTitle}
+                          style={{
+                            display: 'block',
+                            width: '100%',
+                            height: '100%',
+                            objectFit: 'contain',
+                            cursor: interactivePage ? 'pointer' : 'default',
+                            touchAction: interactivePage ? 'none' : undefined,
+                          }}
+                          onClick={handleScreenshotClick}
+                          onPointerDown={handleTouchStart}
+                          onPointerMove={handleTouchMove}
+                          onPointerUp={handleTouchEnd}
+                          onPointerCancel={handleTouchEnd}
+                          draggable={false}
+                        />
+                      )}
+                    </div>
                   </div>
-                </div>
+                </M3eCard>
 
                 {/* Control Sidebar */}
                 <div className="m3-stack m3-gap-2-5">
                   <div className="m3-row-wrap m3-gap-1-5">
-                    <span className="m3-tag m3-tag-tonal m3-tag-primary">
-                      <span className="m3-tag-label">{selected.sourceId}</span>
-                    </span>
+                    <M3eBadge className="m3-tag m3-tag-tonal m3-tag-primary">{selected.sourceId}</M3eBadge>
                     {selected.kind === 'captcha' && (
-                      <span className="m3-tag m3-tag-tonal m3-tag-warning">
-                        <span className="m3-tag-label">验证码</span>
-                      </span>
+                      <M3eBadge className="m3-tag m3-tag-tonal m3-tag-warning">验证码</M3eBadge>
                     )}
                   </div>
 
                   {selected.error && (
-                    <div className="m3-card m3-alert-card m3-alert-error">
-                      <div role="alert" className="m3-alert">
-                        <div className="m3-alert-body">
-                          <div className="m3-alert-content">{selected.error}</div>
-                        </div>
-                      </div>
-                    </div>
+                    <M3eCallout variant="error" role="alert">
+                      {selected.error}
+                    </M3eCallout>
                   )}
                   {actionError && (
-                    <div className="m3-card m3-alert-card m3-alert-error">
-                      <div role="alert" className="m3-alert">
-                        <div className="m3-alert-body">
-                          <div className="m3-alert-content">{actionError}</div>
-                        </div>
-                      </div>
-                    </div>
+                    <M3eCallout variant="error" role="alert">
+                      {actionError}
+                    </M3eCallout>
                   )}
 
                   {selected.state === 'completed' && resultSummary && (
-                    <div className="m3-card m3-alert-card m3-alert-success">
-                      <div role="status" className="m3-alert">
-                        <div className="m3-alert-body">
-                          <div className="m3-alert-content">
-                            {'status' in resultSummary
+                    <M3eCallout variant="secondary" role="status">
+                      {'status' in resultSummary
                               ? `HTTP ${resultSummary.status} · ${resultSummary.bytes} 字节`
                               : '结果尚未就绪'}
-                          </div>
-                        </div>
-                      </div>
-                    </div>
+                    </M3eCallout>
                   )}
 
                   {selected.kind === 'captcha' ? (
-                    <div className="m3-surface-box">
-                      <M3eTextField
-                        type="text"
-                        value={captchaInput}
-                        label="验证码"
-                        placeholder="输入验证码"
-                        disabled={!canInteract}
-                        autocomplete="off"
-                        onInput={event =>
-                          setCaptchaInput?.((event.currentTarget as M3eTextFieldElement).value)
-                        }
-                        className="m3-text-field"
-                        style={{ width: '100%' } as CSSProperties}
-                      ></M3eTextField>
-                    </div>
-                  ) : (
-                    <>
-                      <div className="m3-surface-box m3-stack m3-gap-2">
-                        <span className="m3-title-sm">输入文本</span>
+                    <M3eCard variant="outlined" className="m3-card">
+                      <div slot="content">
                         <M3eTextField
                           type="text"
-                          value={textInput}
-                          placeholder="点按网页输入框后发送文字"
+                          value={captchaInput}
+                          label="验证码"
+                          placeholder="输入验证码"
                           disabled={!canInteract}
                           autocomplete="off"
                           onInput={event =>
-                            setTextInput?.((event.currentTarget as M3eTextFieldElement).value)
+                            setCaptchaInput?.((event.currentTarget as M3eTextFieldElement).value)
                           }
-                          onKeyDown={e => {
-                            if (e.defaultPrevented) return
-                            if (e.key === 'Enter' && textInput.length > 0 && canInteract) {
-                              e.preventDefault()
-                              void runInteraction({ action: 'type', text: textInput })
-                            }
-                          }}
                           className="m3-text-field"
                           style={{ width: '100%' } as CSSProperties}
                         ></M3eTextField>
-                        <M3eButton
-                          variant="filled"
-                          size="small"
-                          type="button"
-                          disabled={!canInteract || textInput.length === 0}
-                          className="m3-btn m3-btn-sm m3-btn-full"
-                          style={{ width: '100%' }}
-                          onClick={e => {
-                            if (e.defaultPrevented || !canInteract || textInput.length === 0) return
-                            void runInteraction({ action: 'type', text: textInput })
-                          }}
-                        >
-                          发送文本
-                        </M3eButton>
                       </div>
+                    </M3eCard>
+                  ) : (
+                    <>
+                      <M3eCard variant="outlined" className="m3-card">
+                        <div slot="content" className="m3-stack m3-gap-2">
+                          <span className="m3-title-sm">输入文本</span>
+                          <M3eTextField
+                            type="text"
+                            value={textInput}
+                            placeholder="点按网页输入框后发送文字"
+                            disabled={!canInteract}
+                            autocomplete="off"
+                            onInput={event =>
+                              setTextInput?.((event.currentTarget as M3eTextFieldElement).value)
+                            }
+                            onKeyDown={e => {
+                              if (e.defaultPrevented) return
+                              if (e.key === 'Enter' && textInput.length > 0 && canInteract) {
+                                e.preventDefault()
+                                void runInteraction({ action: 'type', text: textInput })
+                              }
+                            }}
+                            className="m3-text-field"
+                            style={{ width: '100%' } as CSSProperties}
+                          ></M3eTextField>
+                          <M3eButton
+                            variant="filled"
+                            size="small"
+                            type="button"
+                            disabled={!canInteract || textInput.length === 0}
+                            className="m3-btn m3-btn-sm m3-btn-full"
+                            style={{ width: '100%' }}
+                            onClick={e => {
+                              if (e.defaultPrevented || !canInteract || textInput.length === 0) return
+                              void runInteraction({ action: 'type', text: textInput })
+                            }}
+                          >
+                            发送文本
+                          </M3eButton>
+                        </div>
+                      </M3eCard>
 
-                      <div className="m3-surface-box m3-stack m3-gap-2">
-                        <span className="m3-title-sm">快捷按键</span>
-                        <div className="m3-grid-2 m3-gap-1-5">
-                          {['Enter', 'Tab', 'Backspace', 'Escape'].map(key => (
+                      <M3eCard variant="outlined" className="m3-card">
+                        <div slot="content" className="m3-stack m3-gap-2">
+                          <span className="m3-title-sm">快捷按键</span>
+                          <div className="m3-grid-2 m3-gap-1-5">
+                            {['Enter', 'Tab', 'Backspace', 'Escape'].map(key => (
+                              <M3eButton
+                                key={key}
+                                variant="outlined"
+                                size="extra-small"
+                                type="button"
+                                disabled={!canInteract}
+                                data-tone="neutral"
+                                className="m3-btn m3-btn-xs"
+                                onClick={e => {
+                                  if (e.defaultPrevented || !canInteract) return
+                                  void runInteraction({ action: 'key', key })
+                                }}
+                              >
+                                {key}
+                              </M3eButton>
+                            ))}
+                          </div>
+                        </div>
+                      </M3eCard>
+
+                      <M3eCard variant="outlined" className="m3-card">
+                        <div slot="content" className="m3-stack m3-gap-2">
+                          <span className="m3-title-sm">页面工具</span>
+                          <div className="m3-grid-2 m3-gap-1-5">
                             <M3eButton
-                              key={key}
                               variant="outlined"
                               size="extra-small"
                               type="button"
@@ -967,81 +969,61 @@ export function VerificationPanel() {
                               className="m3-btn m3-btn-xs"
                               onClick={e => {
                                 if (e.defaultPrevented || !canInteract) return
-                                void runInteraction({ action: 'key', key })
+                                void runInteraction({ action: 'scroll', deltaY: -480 })
                               }}
                             >
-                              {key}
+                              <span slot="icon" className="m3-slot-icon">
+                                {<M3eIcon variant="rounded" name="arrow_upward" />}
+                              </span>
+                              向上滚动
                             </M3eButton>
-                          ))}
+                            <M3eButton
+                              variant="outlined"
+                              size="extra-small"
+                              type="button"
+                              disabled={!canInteract}
+                              data-tone="neutral"
+                              className="m3-btn m3-btn-xs"
+                              onClick={e => {
+                                if (e.defaultPrevented || !canInteract) return
+                                void runInteraction({ action: 'scroll', deltaY: 480 })
+                              }}
+                            >
+                              <span slot="icon" className="m3-slot-icon">
+                                {<M3eIcon variant="rounded" name="arrow_downward" />}
+                              </span>
+                              向下滚动
+                            </M3eButton>
+                          </div>
+                          <div className="m3-row">
+                            <M3eTextField
+                              type="text"
+                              value={keyInput}
+                              placeholder="Enter"
+                              hideSubscript="always"
+                              disabled={!canInteract}
+                              onInput={event =>
+                                setKeyInput?.((event.currentTarget as M3eTextFieldElement).value)
+                              }
+                              className="m3-text-field"
+                              style={Object.assign({ width: '100%' } as CSSProperties, { flex: 1 })}
+                            ></M3eTextField>
+                            <M3eButton
+                              variant="tonal"
+                              size="extra-small"
+                              type="button"
+                              disabled={!canInteract || !keyInput.trim()}
+                              className="m3-btn m3-btn-xs"
+                              onClick={e => {
+                                if (e.defaultPrevented || !canInteract || !keyInput.trim()) return
+                                void runInteraction({ action: 'key', key: keyInput.trim() })
+                              }}
+                            >
+                              发送
+                            </M3eButton>
+                          </div>
                         </div>
-                      </div>
-
-                      <div className="m3-surface-box m3-stack m3-gap-2">
-                        <span className="m3-title-sm">页面工具</span>
-                        <div className="m3-grid-2 m3-gap-1-5">
-                          <M3eButton
-                            variant="outlined"
-                            size="extra-small"
-                            type="button"
-                            disabled={!canInteract}
-                            data-tone="neutral"
-                            className="m3-btn m3-btn-xs"
-                            onClick={e => {
-                              if (e.defaultPrevented || !canInteract) return
-                              void runInteraction({ action: 'scroll', deltaY: -480 })
-                            }}
-                          >
-                            <span slot="icon" className="m3-slot-icon">
-                              {<Icon name="arrowUp" size={14} />}
-                            </span>
-                            向上滚动
-                          </M3eButton>
-                          <M3eButton
-                            variant="outlined"
-                            size="extra-small"
-                            type="button"
-                            disabled={!canInteract}
-                            data-tone="neutral"
-                            className="m3-btn m3-btn-xs"
-                            onClick={e => {
-                              if (e.defaultPrevented || !canInteract) return
-                              void runInteraction({ action: 'scroll', deltaY: 480 })
-                            }}
-                          >
-                            <span slot="icon" className="m3-slot-icon">
-                              {<Icon name="arrowDown" size={14} />}
-                            </span>
-                            向下滚动
-                          </M3eButton>
-                        </div>
-                        <div className="m3-row">
-                          <M3eTextField
-                            type="text"
-                            value={keyInput}
-                            placeholder="Enter"
-                            hideSubscript="always"
-                            disabled={!canInteract}
-                            onInput={event =>
-                              setKeyInput?.((event.currentTarget as M3eTextFieldElement).value)
-                            }
-                            className="m3-text-field"
-                            style={Object.assign({ width: '100%' } as CSSProperties, { flex: 1 })}
-                          ></M3eTextField>
-                          <M3eButton
-                            variant="tonal"
-                            size="extra-small"
-                            type="button"
-                            disabled={!canInteract || !keyInput.trim()}
-                            className="m3-btn m3-btn-xs"
-                            onClick={e => {
-                              if (e.defaultPrevented || !canInteract || !keyInput.trim()) return
-                              void runInteraction({ action: 'key', key: keyInput.trim() })
-                            }}
-                          >
-                            发送
-                          </M3eButton>
-                        </div>
-                      </div>
+                      </M3eCard>
                     </>
                   )}
                 </div>
