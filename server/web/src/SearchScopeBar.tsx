@@ -1,10 +1,10 @@
-import type { CSSProperties } from 'react'
 import { M3eAssistChip, M3eFilterChip } from '@m3e/react/chips'
 import { M3eDropdown, type M3eDropdownElement } from '@m3e/react/dropdown'
 import { M3eOption } from '@m3e/react/option'
 
 import { useTranslation } from 'react-i18next'
 import { SourceGroupSummary, SourceSummary, UNGROUPED_SOURCE_GROUP } from './api'
+import { decodeDropdownValue, encodeDropdownValue } from './dropdownValue'
 import { Icon } from './icons'
 
 export function removeGroupSourceOverrides(selectedSourceIds: string[], groupMemberIds: string[]) {
@@ -105,15 +105,13 @@ export function SearchScopeBar({
       </div>
       {!onOpenPicker && sources && onSelectSource ? (
         <M3eDropdown
-          value={selectedSourceId}
+          value={encodeDropdownValue(selectedSourceId)}
           aria-label={t('search.singleSourceAria')}
-          className="m3-select-inner"
-          style={Object.assign({ width: '100%', '--md-sys-density-scale': '0' } as CSSProperties, {
-            width: 180,
-          })}
+          hideSubscript="always"
+          className="m3-filter-field"
+          style={{ width: 180 }}
           onChange={e => {
-            const value = (e.currentTarget as M3eDropdownElement).value
-            const nextValue = typeof value === 'string' ? value : ''
+            const nextValue = decodeDropdownValue((e.currentTarget as M3eDropdownElement).value)
             if (nextValue !== selectedSourceId) {
               onSelectSource(nextValue)
             }
@@ -125,7 +123,7 @@ export function SearchScopeBar({
               ...sources.map(source => ({ value: source.id, label: source.name })),
             ] as Array<{ value: string; label: string; disabled?: boolean }>
           ).map(opt => (
-            <M3eOption key={opt.value} value={opt.value} disabled={opt.disabled}>
+            <M3eOption key={opt.value} value={encodeDropdownValue(opt.value)} disabled={opt.disabled}>
               {opt.label}
             </M3eOption>
           ))}

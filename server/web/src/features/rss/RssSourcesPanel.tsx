@@ -20,6 +20,7 @@ import {
   UNGROUPED_SOURCE_GROUP,
 } from '../../api'
 import { confirmDialog, promptDialog } from '../../ConfirmDialog'
+import { decodeDropdownValue, encodeDropdownValue } from '../../dropdownValue'
 import { Icon } from '../../icons'
 import { NetworkImportModal } from '../../NetworkImportModal'
 import { SourceGroupManagerModal } from '../../SourceGroupManagerModal'
@@ -439,29 +440,26 @@ export default function RssSourcesPanel({ selectedId, onSelectId }: Props) {
         <M3eTextField
           type="text"
           value={query}
-          placeholder="搜索订阅源名称、URL 或分组…"
+          placeholder="搜索订阅源"
+          aria-label="搜索订阅源名称、URL 或分组"
           clearable
+          hideSubscript="always"
           onInput={event => setQuery?.((event.currentTarget as M3eTextFieldElement).value)}
-          className="m3-text-field"
-          style={{ width: '100%' } as CSSProperties}
+          className="m3-filter-field"
         >
           <span slot="prefix" className="m3-field-prefix-icon">
             {<Icon name="search" size={16} />}
           </span>
         </M3eTextField>
 
-        <div className="m3-row">
+        <div className="m3-rss-source-filters">
           <M3eDropdown
-            value={groupFilter}
+            value={encodeDropdownValue(groupFilter)}
             aria-label="筛选分组"
-            className="m3-select-inner"
-            style={Object.assign({ width: '100%', '--md-sys-density-scale': '0' } as CSSProperties, {
-              flex: 1,
-              minWidth: 0,
-            })}
+            hideSubscript="always"
+            className="m3-filter-field"
             onChange={e => {
-              const value = (e.currentTarget as M3eDropdownElement).value
-              const nextValue = typeof value === 'string' ? value : ''
+              const nextValue = decodeDropdownValue((e.currentTarget as M3eDropdownElement).value)
               if (nextValue !== groupFilter) {
                 setGroupFilter(nextValue)
               }
@@ -481,7 +479,7 @@ export default function RssSourcesPanel({ selectedId, onSelectId }: Props) {
                 ...groups.map(g => ({ value: g.name, label: `${g.name} (${g.sourceCount})` })),
               ] as Array<{ value: string; label: string; disabled?: boolean }>
             ).map(opt => (
-              <M3eOption key={opt.value} value={opt.value} disabled={opt.disabled}>
+              <M3eOption key={opt.value} value={encodeDropdownValue(opt.value)} disabled={opt.disabled}>
                 {opt.label}
               </M3eOption>
             ))}
@@ -489,10 +487,8 @@ export default function RssSourcesPanel({ selectedId, onSelectId }: Props) {
           <M3eDropdown
             value={statusFilter}
             aria-label="筛选状态"
-            className="m3-select-inner"
-            style={Object.assign({ width: '100%', '--md-sys-density-scale': '0' } as CSSProperties, {
-              width: 132,
-            })}
+            hideSubscript="always"
+            className="m3-filter-field"
             onChange={e => {
               const value = (e.currentTarget as M3eDropdownElement).value
               const nextValue = typeof value === 'string' ? value : ''

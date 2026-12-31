@@ -1001,7 +1001,6 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
           <div
             role="group"
             className="m3-chip-set-inline m3-chip-set-scrollable m3-flex-1"
-            style={{ flexWrap: 'nowrap', overflowX: 'auto', scrollbarWidth: 'none' } as CSSProperties}
             aria-label="书架分组筛选"
           >
             {[
@@ -1052,11 +1051,7 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
         <div className="m3-shelf-filter-bar">
           <div
             role="group"
-            className="m3-chip-set-inline m3-chip-set-scrollable"
-            style={Object.assign(
-              { flexWrap: 'nowrap', overflowX: 'auto', scrollbarWidth: 'none' } as CSSProperties,
-              { flex: '1 1 auto' },
-            )}
+            className="m3-chip-set-inline"
             aria-label="阅读状态筛选"
           >
             {(
@@ -1095,9 +1090,9 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
               placeholder="书名、作者或书源"
               clearable
               aria-label="筛选书名、作者或书源"
+              hideSubscript="always"
               onInput={event => setSearchQuery?.((event.currentTarget as M3eTextFieldElement).value)}
-              className="m3-text-field m3-shelf-search"
-              style={{ width: '100%', '--md-sys-density-scale': '-2' } as CSSProperties}
+              className="m3-filter-field m3-shelf-search"
             >
               <span slot="prefix" className="m3-field-prefix-icon">
                 {<Icon name="search" size={15} />}
@@ -1107,8 +1102,8 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
               <M3eDropdown
                 value={sortMode}
                 aria-label="排序方式"
-                className="m3-select-inner m3-shelf-sort"
-                style={{ width: '100%', '--md-sys-density-scale': '-2' } as CSSProperties}
+                hideSubscript="always"
+                className="m3-filter-field m3-shelf-sort"
                 onChange={e => {
                   const value = (e.currentTarget as M3eDropdownElement).value
                   const nextValue = typeof value === 'string' ? value : ''
