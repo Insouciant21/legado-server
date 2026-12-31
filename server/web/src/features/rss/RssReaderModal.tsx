@@ -265,6 +265,7 @@ export function RssReaderModal({
             >
               <div className="m3-row m3-wrap">
                 <M3eDropdown
+                  label="收藏分组"
                   value={
                     groupOptions.includes(starGroupChoice) || starGroupChoice === CUSTOM_GROUP_SENTINEL
                       ? starGroupChoice
@@ -291,7 +292,7 @@ export function RssReaderModal({
                 >
                   {(
                     [
-                      ...groupOptions.map(name => ({ value: name, label: `分组：${name}` })),
+                      ...groupOptions.map(name => ({ value: name, label: name })),
                       { value: CUSTOM_GROUP_SENTINEL, label: '+ 新建分组…' },
                     ] as Array<{ value: string; label: string; disabled?: boolean }>
                   ).map(opt => (

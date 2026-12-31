@@ -454,6 +454,7 @@ export default function RssSourcesPanel({ selectedId, onSelectId }: Props) {
 
         <div className="m3-rss-source-filters">
           <M3eDropdown
+            label="分组"
             value={encodeDropdownValue(groupFilter)}
             aria-label="筛选分组"
             hideSubscript="always"
@@ -485,6 +486,7 @@ export default function RssSourcesPanel({ selectedId, onSelectId }: Props) {
             ))}
           </M3eDropdown>
           <M3eDropdown
+            label="状态"
             value={statusFilter}
             aria-label="筛选状态"
             hideSubscript="always"

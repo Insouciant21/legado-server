@@ -105,6 +105,7 @@ export function SearchScopeBar({
       </div>
       {!onOpenPicker && sources && onSelectSource ? (
         <M3eDropdown
+          label={t('header.sources', '书源')}
           value={encodeDropdownValue(selectedSourceId)}
           aria-label={t('search.singleSourceAria')}
           hideSubscript="always"

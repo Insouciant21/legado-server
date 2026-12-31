@@ -1100,6 +1100,7 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
             </M3eTextField>
             <div className="m3-shelf-sort-view">
               <M3eDropdown
+                label="排序"
                 value={sortMode}
                 aria-label="排序方式"
                 hideSubscript="always"

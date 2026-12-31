@@ -1028,6 +1028,8 @@ export function BookManageModal({
                 <span className="m3-body-sm m3-medium">{t('shelf.group', '所属分组')}</span>
               </div>
               <M3eDropdown
+                label={t('shelf.group', '所属分组')}
+                hideLabel
                 value={encodeDropdownValue(item.groupName ?? '')}
                 aria-label={t('shelf.modifyGroup', '修改所属分组')}
                 hideSubscript="always"

@@ -892,10 +892,11 @@ export function SourceEditor({
                   </div>
                   <div className="m3-source-type-select">
                     <M3eDropdown
+                      label="书源类型"
                       value={sourceTypeVal}
                       aria-label="书源类型"
-                      className="m3-select-inner"
-                      style={{ width: '100%', '--md-sys-density-scale': '-2' } as CSSProperties}
+                      hideSubscript="always"
+                      className="m3-filter-field"
                       onChange={e => {
                         const value = (e.currentTarget as M3eDropdownElement).value
                         const nextValue = typeof value === 'string' ? value : ''
