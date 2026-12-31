@@ -1,11 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { CSSProperties } from 'react'
+import { M3eButton } from '@m3e/react/button'
+import { M3eCard } from '@m3e/react/card'
+import { M3eCheckbox } from '@m3e/react/checkbox'
+import { M3eDialog } from '@m3e/react/dialog'
+import { M3eIconButton } from '@m3e/react/icon-button'
+import { M3eLoadingIndicator } from '@m3e/react/loading-indicator'
+import { M3eLinearProgressIndicator } from '@m3e/react/progress-indicator'
 import { useTranslation } from 'react-i18next'
 import { api, BookDetails, Chapter, SearchResult, SearchStreamEvent, streamSearch } from './api'
 import { Icon } from './icons'
 import { isSourceSwitchBookMatch } from './searchFilters'
 import { matchBestChapter } from './sourceSwitchRemap'
 import { toast } from './Toast'
-import { M3Button, M3Card, M3Checkbox, M3Dialog, M3EmptyState, M3IconButton, M3Progress, M3Tag } from './ui/m3'
 
 export type SourceCandidate = {
   result: SearchResult
@@ -420,140 +427,213 @@ export function SourceSwitchModal({
   ]
 
   return (
-    <M3Dialog
-      open
-      onClose={onClose}
-      size="lg"
-      zIndex={2650}
-      headline={
-        <div className="m3-between">
-          <div className="m3-stack m3-gap-0-5">
-            <span className="m3-truncate">{t('source.switchSourceTitle', '切换书源')} · {bookName}</span>
-            <span className="m3-body-xs m3-muted m3-truncate">
-              {author || t('library.unknownAuthor', '未知作者')} · {currentSourceId}
-            </span>
-          </div>
-          <M3IconButton size="sm" onClick={onClose} aria-label={t('common.close', '关闭')}>
-            <Icon name="close" size={18} />
-          </M3IconButton>
-        </div>
-      }
-    >
-      <div className="m3-stack">
-        <div className="m3-surface-box">
-          <div className="m3-row-wrap m3-gap-3-5">
-            {optionItems.map(item => (
-              <M3Checkbox
-                key={item.key}
-                label={item.label}
-                checked={options[item.key]}
-                onChange={checked => consumeOptionChange(item.key, checked)}
-              />
-            ))}
-          </div>
-        </div>
-
-        <div className="m3-surface-box m3-stack m3-gap-2">
+    <M3eDialog open className="m3-dialog m3-dialog-lg  " onClosed={onClose}>
+      <div slot="header" className="m3-dialog-header-slot">
+        {
           <div className="m3-between">
-            <span className="m3-body-sm m3-medium">
-              {searching ? `检索中 · ${visibleCandidates.length} 源` : `共 ${visibleCandidates.length} 个书源`}
-            </span>
-            {searchProgress && (
-              <span className="m3-body-xs m3-muted">
-                {searchProgress.completedSources}/{searchProgress.totalSources}
+            <div className="m3-stack m3-gap-0-5">
+              <span className="m3-truncate">
+                {t('source.switchSourceTitle', '切换书源')} · {bookName}
               </span>
+              <span className="m3-body-xs m3-muted m3-truncate">
+                {author || t('library.unknownAuthor', '未知作者')} · {currentSourceId}
+              </span>
+            </div>
+            <M3eIconButton
+              variant="standard"
+              size="extra-small"
+              aria-label={t('common.close', '关闭')}
+              className="m3-icon-btn m3-icon-btn-sm"
+              onClick={e => {
+                if (e.defaultPrevented) return
+                onClose?.()
+              }}
+            >
+              <Icon name="close" size={18} />
+            </M3eIconButton>
+          </div>
+        }
+      </div>
+      <div className="m3-dialog-body">
+        <div className="m3-stack">
+          <div className="m3-surface-box">
+            <div className="m3-row-wrap m3-gap-3-5">
+              {optionItems.map(item => (
+                <label key={item.key} className="m3-control-label">
+                  <M3eCheckbox
+                    checked={options[item.key]}
+                    onBeforeInput={e => e.preventDefault()}
+                    onClick={e => {
+                      if (e.defaultPrevented) return
+                      consumeOptionChange(item.key, !options[item.key])
+                    }}
+                  />
+                  <span>{item.label}</span>
+                </label>
+              ))}
+            </div>
+          </div>
+
+          <div className="m3-surface-box m3-stack m3-gap-2">
+            <div className="m3-between">
+              <span className="m3-body-sm m3-medium">
+                {searching
+                  ? `检索中 · ${visibleCandidates.length} 源`
+                  : `共 ${visibleCandidates.length} 个书源`}
+              </span>
+              {searchProgress && (
+                <span className="m3-body-xs m3-muted">
+                  {searchProgress.completedSources}/{searchProgress.totalSources}
+                </span>
+              )}
+            </div>
+            {searching && (
+              <M3eLinearProgressIndicator
+                variant="wavy"
+                mode="determinate"
+                value={Math.max(5, progressPercent)}
+                max={100}
+                style={{ width: '100%' }}
+              />
             )}
           </div>
-          {searching && <M3Progress value={Math.max(5, progressPercent)} />}
-        </div>
 
-        <div className="m3-stack" style={{ gap: 8, maxHeight: '48vh', overflowY: 'auto' }}>
-          {sortedCandidates.map(c => {
-            const isSwitching = switchingSourceId === c.result.sourceId
-            const isLoading = c.status === 'loading'
-            const isError = c.status === 'error'
-            const isCurrent = c.isCurrent
+          <div className="m3-stack" style={{ gap: 8, maxHeight: '48vh', overflowY: 'auto' }}>
+            {sortedCandidates.map(c => {
+              const isSwitching = switchingSourceId === c.result.sourceId
+              const isLoading = c.status === 'loading'
+              const isError = c.status === 'error'
+              const isCurrent = c.isCurrent
 
-            let metaText = ''
-            if (isLoading) {
-              metaText = t('source.extractingTocAndChapters', '加载目录中…')
-            } else if (isError) {
-              metaText = c.error || t('source.unableToGetToc', '获取目录失败')
-            } else if (c.status === 'loaded') {
-              metaText = `${c.totalChapters ?? 0} 章${c.latestChapter ? ` · ${c.latestChapter}` : ''}`
-            } else if (c.detailsLoaded) {
-              metaText = c.latestChapter || c.result.lastChapter || ''
-            } else if (c.result.lastChapter) {
-              metaText = c.result.lastChapter
-            }
+              let metaText = ''
+              if (isLoading) {
+                metaText = t('source.extractingTocAndChapters', '加载目录中…')
+              } else if (isError) {
+                metaText = c.error || t('source.unableToGetToc', '获取目录失败')
+              } else if (c.status === 'loaded') {
+                metaText = `${c.totalChapters ?? 0} 章${c.latestChapter ? ` · ${c.latestChapter}` : ''}`
+              } else if (c.detailsLoaded) {
+                metaText = c.latestChapter || c.result.lastChapter || ''
+              } else if (c.result.lastChapter) {
+                metaText = c.result.lastChapter
+              }
 
-            return (
-              <M3Card
-                key={`${c.result.sourceId}-${c.result.bookUrl}`}
-                variant="outlined"
-                selected={isCurrent}
-                style={{
-                  padding: '10px 14px',
-                  borderColor: !isCurrent && isError
-                      ? 'var(--mtrl-sys-color-error)'
-                      : undefined,
-                }}
-              >
-                <div className="m3-between">
-                  <div className="m3-stack m3-flex-1 m3-gap-1">
-                    <div className="m3-row-wrap m3-gap-1-5">
-                      <span className="m3-title-sm m3-truncate">{c.result.sourceId}</span>
-                      {isCurrent && <M3Tag tone="primary" variant="filled" size="xs">{t('source.currentSourceBadge', '当前')}</M3Tag>}
-                      {c.isKnownAlternate && !isCurrent && <M3Tag tone="warning" size="xs">{t('source.candidateBadge', '备选')}</M3Tag>}
+              return (
+                <M3eCard
+                  key={`${c.result.sourceId}-${c.result.bookUrl}`}
+                  variant={isCurrent ? 'outlined' : 'outlined'}
+                  className={[
+                    'm3-card',
+                    'm3-card-' + (isCurrent ? 'outlined' : 'outlined'),
+                    isCurrent && 'm3-card-selected',
+                  ]
+                    .filter(Boolean)
+                    .join(' ')}
+                  style={
+                    {
+                      '--legado-card-padding': '10px 14px',
+                      '--legado-card-border-color':
+                        !isCurrent && isError ? 'var(--md-sys-color-error)' : undefined,
+                      '--m3e-outlined-card-outline-color':
+                        !isCurrent && isError ? 'var(--md-sys-color-error)' : undefined,
+                    } as CSSProperties
+                  }
+                >
+                  <div className="m3-card-body">
+                    <div className="m3-between">
+                      <div className="m3-stack m3-flex-1 m3-gap-1">
+                        <div className="m3-row-wrap m3-gap-1-5">
+                          <span className="m3-title-sm m3-truncate">{c.result.sourceId}</span>
+                          {isCurrent && (
+                            <span className="m3-tag m3-tag-filled m3-tag-primary m3-tag-xs">
+                              <span className="m3-tag-label">{t('source.currentSourceBadge', '当前')}</span>
+                            </span>
+                          )}
+                          {c.isKnownAlternate && !isCurrent && (
+                            <span className="m3-tag m3-tag-tonal m3-tag-warning m3-tag-xs">
+                              <span className="m3-tag-label">{t('source.candidateBadge', '备选')}</span>
+                            </span>
+                          )}
+                        </div>
+                        {metaText && (
+                          <span
+                            className="m3-body-xs m3-truncate"
+                            style={{
+                              color: isError
+                                ? 'var(--md-sys-color-error)'
+                                : 'var(--md-sys-color-on-surface-variant)',
+                            }}
+                          >
+                            {metaText}
+                          </span>
+                        )}
+                        {c.matchedChapterTitle && !isCurrent && (
+                          <span
+                            className="m3-body-xs m3-truncate"
+                            style={{ color: 'var(--md-sys-color-primary)' }}
+                          >
+                            第 {(c.matchedChapterIndex ?? 0) + 1} 章 · {c.matchedChapterTitle}
+                          </span>
+                        )}
+                        {c.wordCountText && !isCurrent && (
+                          <span className="m3-body-xs m3-muted" style={{ whiteSpace: 'pre-line' }}>
+                            {c.wordCountText}
+                            {c.respondTimeMs !== undefined && ` · ${(c.respondTimeMs / 1000).toFixed(1)}s`}
+                          </span>
+                        )}
+                      </div>
+
+                      {isCurrent ? (
+                        <span className="m3-tag m3-tag-tonal m3-tag-primary">
+                          <span className="m3-tag-label">{t('source.inUse', '当前')}</span>
+                        </span>
+                      ) : (
+                        <M3eButton
+                          variant="filled"
+                          size="extra-small"
+                          type="button"
+                          loading={isSwitching}
+                          disabled={isLoading || switchingSourceId !== null}
+                          className="m3-btn m3-btn-xs"
+                          style={{ flexShrink: 0 }}
+                          onClick={e => {
+                            if (e.defaultPrevented || isLoading || switchingSourceId !== null || isSwitching)
+                              return
+                            void handleSelect(c)
+                          }}
+                        >
+                          <M3eLoadingIndicator slot="loading-indicator" />
+                          {isSwitching
+                            ? t('source.switching', '切换中…')
+                            : isLoading
+                              ? t('common.loading', '加载中…')
+                              : t('source.switch', '切换')}
+                        </M3eButton>
+                      )}
                     </div>
-                    {metaText && (
-                      <span
-                        className="m3-body-xs m3-truncate"
-                        style={{ color: isError ? 'var(--mtrl-sys-color-error)' : 'var(--mtrl-sys-color-on-surface-variant)' }}
-                      >
-                        {metaText}
-                      </span>
-                    )}
-                    {c.matchedChapterTitle && !isCurrent && (
-                      <span className="m3-body-xs m3-truncate" style={{ color: 'var(--mtrl-sys-color-primary)' }}>
-                        第 {(c.matchedChapterIndex ?? 0) + 1} 章 · {c.matchedChapterTitle}
-                      </span>
-                    )}
-                    {c.wordCountText && !isCurrent && (
-                      <span className="m3-body-xs m3-muted" style={{ whiteSpace: 'pre-line' }}>
-                        {c.wordCountText}
-                        {c.respondTimeMs !== undefined && ` · ${(c.respondTimeMs / 1000).toFixed(1)}s`}
-                      </span>
-                    )}
                   </div>
+                </M3eCard>
+              )
+            })}
 
-                  {isCurrent ? (
-                    <M3Tag tone="primary">{t('source.inUse', '当前')}</M3Tag>
-                  ) : (
-                    <M3Button
-                      size="xs"
-                      variant="filled"
-                      loading={isSwitching}
-                      disabled={isLoading || switchingSourceId !== null}
-                      onClick={() => void handleSelect(c)}
-                      style={{ flexShrink: 0 }}
-                    >
-                      {isSwitching ? t('source.switching', '切换中…') : isLoading ? t('common.loading', '加载中…') : t('source.switch', '切换')}
-                    </M3Button>
-                  )}
+            {sortedCandidates.length === 0 && !searching && (
+              <M3eCard variant="filled" className="m3-card m3-empty-card">
+                <div className="m3-card-body m3-empty-card-body">
+                  <div className="m3-empty">
+                    <div className="m3-empty-icon">{<Icon name="book" size={22} />}</div>
+                    <div className="m3-empty-title">
+                      {t('source.noMatchingBookFound', {
+                        bookName,
+                        defaultValue: `未在其他书源中发现匹配的《${bookName}》`,
+                      })}
+                    </div>
+                  </div>
                 </div>
-              </M3Card>
-            )
-          })}
-
-          {sortedCandidates.length === 0 && !searching && (
-            <M3EmptyState
-              icon={<Icon name="book" size={22} />}
-              title={t('source.noMatchingBookFound', { bookName, defaultValue: `未在其他书源中发现匹配的《${bookName}》` })}
-            />
-          )}
+              </M3eCard>
+            )}
+          </div>
         </div>
       </div>
-    </M3Dialog>
+    </M3eDialog>
   )
 }

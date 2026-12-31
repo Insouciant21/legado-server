@@ -1,19 +1,15 @@
 import { useMemo, useState } from 'react'
+import type { CSSProperties } from 'react'
+import { M3eButton } from '@m3e/react/button'
+import { M3eCard } from '@m3e/react/card'
+import { M3eFilterChip } from '@m3e/react/chips'
+import { M3eLoadingIndicator } from '@m3e/react/loading-indicator'
+import { M3eLinearProgressIndicator } from '@m3e/react/progress-indicator'
 import { api, ApiRequestError, type KindleCacheTaskItem } from '../../api'
 import { Icon } from '../../icons'
 import { isLocalBook } from '../../localBook'
 import { kindleRealtimeStore } from '../../kindleRealtimeStore'
 import { toast } from '../../Toast'
-import {
-  M3Button,
-  M3Card,
-  M3ChipSet,
-  M3EmptyState,
-  M3Progress,
-  M3Spinner,
-  M3Tag,
-  type M3TagTone,
-} from '../../ui/m3'
 
 type CacheFilter = 'all' | 'active' | 'issues'
 
@@ -177,7 +173,20 @@ export function CacheTasksPanel({
   if (loading && tasks.length === 0) {
     return (
       <div className="m3-empty" style={{ minHeight: 160 }}>
-        <M3Spinner size={24} />
+        <M3eLoadingIndicator
+          variant="uncontained"
+          aria-label="Loading"
+          className="m3-loading-indicator"
+          style={
+            {
+              '--m3e-loading-indicator-active-indicator-size': '24px',
+              '--m3e-loading-indicator-container-size': '24px',
+              width: '24px',
+              height: '24px',
+              flexShrink: 0,
+            } as CSSProperties
+          }
+        />
         <div className="m3-body-sm m3-muted">正在加载缓存任务…</div>
       </div>
     )
@@ -185,51 +194,116 @@ export function CacheTasksPanel({
 
   if (tasks.length === 0) {
     return (
-      <M3EmptyState
-        icon={<Icon name={hasLoadError ? 'alert' : 'checkCircle'} size={22} />}
-        title={hasLoadError ? '缓存任务加载失败' : '当前没有进行中或异常的缓存任务'}
-        action={onOpenShelf ? (
-          <M3Button size="sm" variant="tonal" icon={<Icon name="library" size={15} />} onClick={onOpenShelf}>
-            前往书架
-          </M3Button>
-        ) : undefined}
-      />
+      <M3eCard variant="filled" className="m3-card m3-empty-card">
+        <div className="m3-card-body m3-empty-card-body">
+          <div className="m3-empty">
+            <div className="m3-empty-icon">
+              {<Icon name={hasLoadError ? 'alert' : 'checkCircle'} size={22} />}
+            </div>
+            <div className="m3-empty-title">
+              {hasLoadError ? '缓存任务加载失败' : '当前没有进行中或异常的缓存任务'}
+            </div>
+            <div className="m3-empty-action">
+              {onOpenShelf ? (
+                <M3eButton
+                  variant="tonal"
+                  size="small"
+                  type="button"
+                  className="m3-btn m3-btn-sm"
+                  onClick={e => {
+                    if (e.defaultPrevented) return
+                    onOpenShelf?.()
+                  }}
+                >
+                  <span slot="icon" className="m3-slot-icon">
+                    {<Icon name="library" size={15} />}
+                  </span>
+                  前往书架
+                </M3eButton>
+              ) : undefined}
+            </div>
+          </div>
+        </div>
+      </M3eCard>
     )
   }
 
   return (
     <div className="m3-stack">
       {actionError && (
-        <div className="m3-body-sm" style={{ color: 'var(--mtrl-sys-color-error)' }}>{actionError}</div>
+        <div className="m3-body-sm" style={{ color: 'var(--md-sys-color-error)' }}>
+          {actionError}
+        </div>
       )}
       <div className="m3-between m3-wrap m3-gap-2">
         <div className="m3-row-wrap m3-gap-1-5">
-          <M3ChipSet
-            selection="single"
-            selectionRequired
-            aria-label="筛选缓存任务"
-            items={[
-              { key: 'all', label: `全部 (${tasks.length})`, variant: 'filter', selected: filter === 'all', onClick: () => setFilter('all') },
-              { key: 'active', label: `进行中 (${activeCount})`, variant: 'filter', selected: filter === 'active', onClick: () => setFilter('active') },
-              { key: 'issues', label: `异常/暂停 (${issueCount})`, variant: 'filter', selected: filter === 'issues', onClick: () => setFilter('issues') },
-            ]}
-          />
+          <div role="group" className="m3-chip-set-inline" aria-label="筛选缓存任务">
+            {[
+              {
+                key: 'all',
+                label: `全部 (${tasks.length})`,
+                selected: filter === 'all',
+                onClick: () => setFilter('all'),
+              },
+              {
+                key: 'active',
+                label: `进行中 (${activeCount})`,
+                selected: filter === 'active',
+                onClick: () => setFilter('active'),
+              },
+              {
+                key: 'issues',
+                label: `异常/暂停 (${issueCount})`,
+                selected: filter === 'issues',
+                onClick: () => setFilter('issues'),
+              },
+            ].map(item => (
+              <M3eFilterChip
+                key={item.key}
+                selected={item.selected}
+                onBeforeInput={event => event.preventDefault()}
+                onClick={item.onClick}
+              >
+                {item.label}
+              </M3eFilterChip>
+            ))}
+          </div>
           {isOfflineSnapshot && (
-            <M3Tag tone="warning" size="xs">离线快照（只读）</M3Tag>
+            <span className="m3-tag m3-tag-tonal m3-tag-warning m3-tag-xs">
+              <span className="m3-tag-label">离线快照（只读）</span>
+            </span>
           )}
         </div>
         {onOpenShelf && (
-          <M3Button size="xs" variant="text" endIcon={<Icon name="arrowRight" size={14} />} onClick={onOpenShelf}>
+          <M3eButton
+            variant="text"
+            size="extra-small"
+            type="button"
+            className="m3-btn m3-btn-xs"
+            onClick={e => {
+              if (e.defaultPrevented) return
+              onOpenShelf?.()
+            }}
+          >
             前往书架
-          </M3Button>
+            <span slot="trailing-icon" className="m3-slot-icon m3-btn-end-icon">
+              {<Icon name="arrowRight" size={14} />}
+            </span>
+          </M3eButton>
         )}
       </div>
 
       {filteredTasks.length === 0 ? (
-        <M3EmptyState
-          icon={<Icon name="checkCircle" size={20} />}
-          title={filter === 'active' ? '当前没有进行中的缓存任务' : '当前没有异常或已暂停的任务'}
-        />
+        <M3eCard variant="filled" className="m3-card m3-empty-card">
+          <div className="m3-card-body m3-empty-card-body">
+            <div className="m3-empty">
+              <div className="m3-empty-icon">{<Icon name="checkCircle" size={20} />}</div>
+              <div className="m3-empty-title">
+                {filter === 'active' ? '当前没有进行中的缓存任务' : '当前没有异常或已暂停的任务'}
+              </div>
+            </div>
+          </div>
+        </M3eCard>
       ) : (
         <div className="m3-stack m3-gap-2-5">
           {filteredTasks.map(item => {
@@ -244,82 +318,113 @@ export function CacheTasksPanel({
             const indeterminate = isActiveTask && total <= 0
 
             return (
-              <M3Card key={key} variant="outlined" className="m3-cache-task-card">
-                <div className="m3-stack" style={{ gap: 10, minWidth: 0 }}>
-                  <div className="m3-between" style={{ alignItems: 'flex-start', gap: 12, flexWrap: 'wrap' }}>
-                    <div className="m3-stack" style={{ gap: 4, minWidth: 0, flex: '1 1 200px' }}>
-                      <div className="m3-row-wrap m3-gap-1-5">
-                        <span className="m3-body-md m3-truncate m3-strong">
-                          {item.name}
-                        </span>
-                        <M3Tag tone={meta.tone} size="xs">{meta.label}</M3Tag>
-                        {kindLabel && <M3Tag tone="neutral" size="xs">{kindLabel}</M3Tag>}
-                      </div>
-                      {item.author && (
-                        <span className="m3-body-xs m3-muted m3-truncate">{item.author}</span>
-                      )}
-                    </div>
-
-                    <div className="m3-row" style={{ gap: 6, flexShrink: 0 }}>
-                      {isActiveTask ? (
-                        <M3Button
-                          size="xs"
-                          variant="outlined"
-                          tone="neutral"
-                          loading={isBusy}
-                          disabled={Boolean(busyKey) || isOfflineSnapshot}
-                          icon={<Icon name={isNovel ? 'pause' : 'stop'} size={13} />}
-                          onClick={() => void handlePause(item)}
-                        >
-                          {isNovel ? '暂停' : '取消'}
-                        </M3Button>
-                      ) : (
-                        <M3Button
-                          size="xs"
-                          variant="tonal"
-                          loading={isBusy}
-                          disabled={Boolean(busyKey) || isOfflineSnapshot}
-                          icon={<Icon name="play" size={13} />}
-                          onClick={() => void handleRetry(item)}
-                        >
-                          {item.cacheState === 'paused' && isNovel ? '继续' : '重试'}
-                        </M3Button>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="m3-stack m3-gap-1-5">
-                    <div className="m3-between">
-                      <span className="m3-body-xs m3-muted">
-                        已缓存 {item.cachedChapters} / {total > 0 ? total : '?'} 章
-                      </span>
-                      <span className="m3-body-xs m3-muted">
-                        {total > 0 ? `${pct}%` : (isActiveTask ? '准备中' : '—')}
-                      </span>
-                    </div>
-                    <M3Progress
-                      value={indeterminate ? undefined : pct}
-                      max={100}
-                      indeterminate={indeterminate}
-                      shape={isActiveTask ? 'wavy' : 'flat'}
-                      style={{ width: '100%' }}
-                    />
-                  </div>
-
-                  {item.cacheError && (
-                    <span
-                      className="m3-body-xs"
-                      style={{
-                        color: 'var(--mtrl-sys-color-error)',
-                        overflowWrap: 'anywhere',
-                        wordBreak: 'break-word',
-                      }}
+              <M3eCard key={key} variant="outlined" className="m3-card m3-card-outlined m3-cache-task-card">
+                <div className="m3-card-body">
+                  <div className="m3-stack" style={{ gap: 10, minWidth: 0 }}>
+                    <div
+                      className="m3-between"
+                      style={{ alignItems: 'flex-start', gap: 12, flexWrap: 'wrap' }}
                     >
-                      {item.cacheError}
-                    </span>
-                  )}
+                      <div className="m3-stack" style={{ gap: 4, minWidth: 0, flex: '1 1 200px' }}>
+                        <div className="m3-row-wrap m3-gap-1-5">
+                          <span className="m3-body-md m3-truncate m3-strong">{item.name}</span>
+                          <span
+                            className={['m3-tag', 'm3-tag-' + 'tonal', 'm3-tag-' + meta.tone, 'm3-tag-xs']
+                              .filter(Boolean)
+                              .join(' ')}
+                          >
+                            <span className="m3-tag-label">{meta.label}</span>
+                          </span>
+                          {kindLabel && (
+                            <span className="m3-tag m3-tag-tonal m3-tag-neutral m3-tag-xs">
+                              <span className="m3-tag-label">{kindLabel}</span>
+                            </span>
+                          )}
+                        </div>
+                        {item.author && (
+                          <span className="m3-body-xs m3-muted m3-truncate">{item.author}</span>
+                        )}
+                      </div>
+
+                      <div className="m3-row" style={{ gap: 6, flexShrink: 0 }}>
+                        {isActiveTask ? (
+                          <M3eButton
+                            variant="outlined"
+                            size="extra-small"
+                            type="button"
+                            loading={isBusy}
+                            disabled={Boolean(busyKey) || isOfflineSnapshot}
+                            data-tone="neutral"
+                            className="m3-btn m3-btn-xs"
+                            onClick={e => {
+                              if (e.defaultPrevented || Boolean(busyKey) || isOfflineSnapshot || isBusy)
+                                return
+                              void handlePause(item)
+                            }}
+                          >
+                            <M3eLoadingIndicator slot="loading-indicator" />
+                            <span slot="icon" className="m3-slot-icon">
+                              {<Icon name={isNovel ? 'pause' : 'stop'} size={13} />}
+                            </span>
+                            {isNovel ? '暂停' : '取消'}
+                          </M3eButton>
+                        ) : (
+                          <M3eButton
+                            variant="tonal"
+                            size="extra-small"
+                            type="button"
+                            loading={isBusy}
+                            disabled={Boolean(busyKey) || isOfflineSnapshot}
+                            className="m3-btn m3-btn-xs"
+                            onClick={e => {
+                              if (e.defaultPrevented || Boolean(busyKey) || isOfflineSnapshot || isBusy)
+                                return
+                              void handleRetry(item)
+                            }}
+                          >
+                            <M3eLoadingIndicator slot="loading-indicator" />
+                            <span slot="icon" className="m3-slot-icon">
+                              {<Icon name="play" size={13} />}
+                            </span>
+                            {item.cacheState === 'paused' && isNovel ? '继续' : '重试'}
+                          </M3eButton>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="m3-stack m3-gap-1-5">
+                      <div className="m3-between">
+                        <span className="m3-body-xs m3-muted">
+                          已缓存 {item.cachedChapters} / {total > 0 ? total : '?'} 章
+                        </span>
+                        <span className="m3-body-xs m3-muted">
+                          {total > 0 ? `${pct}%` : isActiveTask ? '准备中' : '—'}
+                        </span>
+                      </div>
+                      <M3eLinearProgressIndicator
+                        variant={(isActiveTask ? 'wavy' : 'flat') === 'flat' ? 'flat' : 'wavy'}
+                        mode={indeterminate ? 'indeterminate' : 'determinate'}
+                        value={indeterminate ? undefined : pct}
+                        max={100}
+                        style={Object.assign({ width: '100%' } as CSSProperties, { width: '100%' })}
+                      />
+                    </div>
+
+                    {item.cacheError && (
+                      <span
+                        className="m3-body-xs"
+                        style={{
+                          color: 'var(--md-sys-color-error)',
+                          overflowWrap: 'anywhere',
+                          wordBreak: 'break-word',
+                        }}
+                      >
+                        {item.cacheError}
+                      </span>
+                    )}
+                  </div>
                 </div>
-              </M3Card>
+              </M3eCard>
             )
           })}
         </div>
@@ -327,3 +432,5 @@ export function CacheTasksPanel({
     </div>
   )
 }
+
+type M3TagTone = 'primary' | 'secondary' | 'tertiary' | 'success' | 'warning' | 'error' | 'neutral' | 'comic' | 'audio'

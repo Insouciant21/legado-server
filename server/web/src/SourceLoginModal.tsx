@@ -1,4 +1,15 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import React from 'react'
+import { useCallback, useEffect, useRef, useState, Fragment } from 'react'
+import type { ReactNode, CSSProperties } from 'react'
+import { M3eButton } from '@m3e/react/button'
+import { M3eDialog } from '@m3e/react/dialog'
+import { M3eDropdown, type M3eDropdownElement } from '@m3e/react/dropdown'
+import { M3eIconButton } from '@m3e/react/icon-button'
+import { M3eLoadingIndicator } from '@m3e/react/loading-indicator'
+import { M3eMenu, M3eMenuGap, M3eMenuItem } from '@m3e/react/menu'
+import { M3eOption } from '@m3e/react/option'
+import { M3eTextField, type M3eTextFieldElement } from '@m3e/react/text-field'
+import { M3eTextarea, type M3eTextareaElement } from '@m3e/react/textarea'
 import { api, SourceLoginUiItem, SourceLoginUiResponse } from './api'
 import type { SourceLoginBookRefresh, SourceLoginContext } from './api'
 import { confirmDialog } from './ConfirmDialog'
@@ -11,16 +22,6 @@ import {
   mapFlexJustifyContent,
   mapFlexTextAlign,
 } from './ui/flexRowUi'
-import {
-  M3Alert,
-  M3Button,
-  M3Dialog,
-  M3DropdownMenu,
-  M3IconButton,
-  M3Select,
-  M3Spinner,
-  M3TextField,
-} from './ui/m3'
 
 const isBrowserCancellation = (error?: string) =>
   Boolean(error && /(浏览器.*取消|取消.*浏览器)/.test(error))
@@ -505,7 +506,22 @@ export const SourceLoginModal: React.FC<SourceLoginModalProps> = ({
             void handleAction(item.action, isLong, undefined, actionId, isSyntheticUrlOnly)
           })}
         >
-          {isBusy && <M3Spinner size={14} />}
+          {isBusy && (
+            <M3eLoadingIndicator
+              variant="uncontained"
+              aria-label="Loading"
+              className="m3-loading-indicator"
+              style={
+                {
+                  '--m3e-loading-indicator-active-indicator-size': '14px',
+                  '--m3e-loading-indicator-container-size': '14px',
+                  width: '14px',
+                  height: '14px',
+                  flexShrink: 0,
+                } as CSSProperties
+              }
+            />
+          )}
           <span className="m3-login-fillet-label">{displayName}</span>
         </button>,
       )
@@ -531,7 +547,22 @@ export const SourceLoginModal: React.FC<SourceLoginModalProps> = ({
             handleTogglePress(item, key, actionId, isLong)
           })}
         >
-          {isBusy && <M3Spinner size={14} />}
+          {isBusy && (
+            <M3eLoadingIndicator
+              variant="uncontained"
+              aria-label="Loading"
+              className="m3-loading-indicator"
+              style={
+                {
+                  '--m3e-loading-indicator-active-indicator-size': '14px',
+                  '--m3e-loading-indicator-container-size': '14px',
+                  width: '14px',
+                  height: '14px',
+                  flexShrink: 0,
+                } as CSSProperties
+              }
+            />
+          )}
           <span className="m3-login-fillet-label">{text}</span>
         </button>,
       )
@@ -542,37 +573,84 @@ export const SourceLoginModal: React.FC<SourceLoginModalProps> = ({
       const options = Array.from(new Set(rawChars.length > 0 ? rawChars : (item.options ?? [])))
       const effectiveValue = value || item.default || options[0] || ''
       return wrapNode(
-        <M3Select
+        <M3eDropdown
           label={displayName}
           value={effectiveValue}
           disabled={executing}
-          onChange={v => updateField(key, v, item.action, 0)}
-          options={options.map(opt => ({ value: opt, label: opt }))}
-        />,
+          aria-label={displayName}
+          className="m3-select-inner"
+          style={{ width: '100%', '--md-sys-density-scale': '0' } as CSSProperties}
+          onChange={e => {
+            const value = (e.currentTarget as M3eDropdownElement).value
+            const nextValue = typeof value === 'string' ? value : ''
+            if (nextValue !== effectiveValue) {
+              updateField(key, nextValue, item.action, 0)
+            }
+          }}
+        >
+          {(
+            options.map(opt => ({ value: opt, label: opt })) as Array<{
+              value: string
+              label: string
+              disabled?: boolean
+            }>
+          ).map(opt => (
+            <M3eOption key={opt.value} value={opt.value} disabled={opt.disabled}>
+              {opt.label}
+            </M3eOption>
+          ))}
+        </M3eDropdown>,
       )
     }
 
     if (type === 'label' || type === 'textlabel') {
       return wrapNode(
-        <M3Alert tone="info">{item.hint || item.default || displayName}</M3Alert>,
+        <div className="m3-card m3-alert-card m3-alert-info">
+          <div role="status" className="m3-alert">
+            <div className="m3-alert-body">
+              <div className="m3-alert-content">{item.hint || item.default || displayName}</div>
+            </div>
+          </div>
+        </div>,
       )
     }
 
     const textAlign = mapFlexTextAlign(item.style?.layout_justifySelf)
 
     return wrapNode(
-      <M3TextField
-        type={type === 'password' ? 'password' : 'text'}
-        togglePassword={type === 'password'}
-        autosize={type !== 'password'}
-        minRows={type !== 'password' ? 1 : undefined}
-        maxRows={type !== 'password' ? 5 : undefined}
-        label={displayName}
-        value={value}
-        placeholder={item.hint || undefined}
-        style={textAlign ? { textAlign } : undefined}
-        onChange={v => updateField(key, v, item.action, 600)}
-      />,
+      <>
+        {type === 'password' ? (
+          <M3eTextField
+            type="password"
+            passwordToggle
+            showPasswordLabel="显示密码"
+            hidePasswordLabel="隐藏密码"
+            label={displayName}
+            placeholder={item.hint || undefined}
+            style={Object.assign({ width: '100%' } as CSSProperties, textAlign ? { textAlign } : undefined)}
+            value={value}
+            onInput={event => {
+              const v = (event.currentTarget as M3eTextFieldElement).value
+              updateField(key, v, item.action, 600)
+            }}
+          ></M3eTextField>
+        ) : (
+          <M3eTextarea
+            autosize
+            minRows={1}
+            maxRows={5}
+            className="m3-text-field m3-text-field-multiline"
+            label={displayName}
+            placeholder={item.hint || undefined}
+            style={Object.assign({ width: '100%' } as CSSProperties, textAlign ? { textAlign } : undefined)}
+            value={value}
+            onInput={e => {
+              const value = (e.currentTarget as M3eTextareaElement).value
+              updateField(key, value, item.action, 600)
+            }}
+          ></M3eTextarea>
+        )}
+      </>,
     )
   }
 
@@ -582,187 +660,446 @@ export const SourceLoginModal: React.FC<SourceLoginModalProps> = ({
 
   return (
     <>
-      <M3Dialog
+      <M3eDialog
         open
-        onClose={handleClose}
-        size="lg"
-        zIndex={2550}
-        closeOnEsc={!hasChildModal}
-        closeOnOverlayClick={!hasChildModal}
-        headline={
-          <div className="m3-between" style={{ gap: 8, width: '100%' }}>
-            <div className="m3-row m3-flex-1">
-              <Icon name="key" size={18} />
-              <span className="m3-truncate">{displayName ? `登录 · ${displayName}` : '书源登录'}</span>
-            </div>
+        className="m3-dialog m3-dialog-lg  "
+        disableClose={hasChildModal}
+        onClosed={handleClose}
+      >
+        <div slot="header" className="m3-dialog-header-slot">
+          {
+            <div className="m3-between" style={{ gap: 8, width: '100%' }}>
+              <div className="m3-row m3-flex-1">
+                <Icon name="key" size={18} />
+                <span className="m3-truncate">{displayName ? `登录 · ${displayName}` : '书源登录'}</span>
+              </div>
 
-            <div className="m3-row" style={{ gap: 4, flexShrink: 0 }}>
-              {isUrlLoginSource && (
-                <M3IconButton size="sm" variant="tonal" onClick={() => openBuiltInBrowser()} title="用内置浏览器登录">
-                  <Icon name="globe" size={16} />
-                </M3IconButton>
-              )}
-              {hasLoginUi && (
-                <M3IconButton
-                  size="sm"
-                  variant="filled"
-                  loading={executing && executingKey === '__login__'}
-                  disabled={executing || loading}
-                  onClick={() => void handleSaveAndLogin()}
-                  title="保存并登录"
+              <div className="m3-row" style={{ gap: 4, flexShrink: 0 }}>
+                {isUrlLoginSource && (
+                  <M3eIconButton
+                    variant="tonal"
+                    size="extra-small"
+                    title="用内置浏览器登录"
+                    aria-label="用内置浏览器登录"
+                    className="m3-icon-btn m3-icon-btn-sm"
+                    onClick={e => {
+                      if (e.defaultPrevented) return
+                      openBuiltInBrowser()
+                    }}
+                  >
+                    <Icon name="globe" size={16} />
+                  </M3eIconButton>
+                )}
+                {hasLoginUi && (
+                  <M3eIconButton
+                    variant="filled"
+                    size="extra-small"
+                    disabled={executing || loading || (executing && executingKey === '__login__')}
+                    loading={executing && executingKey === '__login__'}
+                    title="保存并登录"
+                    aria-label="保存并登录"
+                    className="m3-icon-btn m3-icon-btn-sm"
+                    onClick={e => {
+                      if (
+                        e.defaultPrevented ||
+                        executing ||
+                        loading ||
+                        (executing && executingKey === '__login__')
+                      )
+                        return
+                      void handleSaveAndLogin()
+                    }}
+                  >
+                    <M3eLoadingIndicator slot="loading-indicator" />
+                    <Icon name="check" size={16} />
+                  </M3eIconButton>
+                )}
+                <span className="m3-dropdown-root" style={{ display: 'inline-flex', position: 'relative' }}>
+                  <span
+                    className="m3-dropdown-trigger"
+                    style={{ display: 'inline-flex' }}
+                    onClick={e => {
+                      if (e.defaultPrevented) return
+                      const t = e.currentTarget as HTMLElement | null
+                      if (!t) return
+                      const root = t.parentElement as HTMLElement
+                      const menu = root.querySelector(':scope > m3e-menu') as
+                        (HTMLElement & { toggle?: (t: HTMLElement) => Promise<void> }) | null
+                      if (menu && menu.toggle) void menu.toggle(t)
+                    }}
+                    onKeyDown={e => {
+                      if (e.key === 'ArrowDown' || e.key === 'Enter' || e.key === ' ') {
+                        const t = e.currentTarget as HTMLElement | null
+                        if (!t) return
+                        const menu = (t.parentElement as HTMLElement).querySelector(':scope > m3e-menu') as
+                          | (HTMLElement & { isOpen?: boolean; show?: (t: HTMLElement) => Promise<void> })
+                          | null
+                        if (menu && !menu.isOpen && menu.show) {
+                          e.preventDefault()
+                          void menu.show(t)
+                        }
+                      }
+                    }}
+                  >
+                    {
+                      <M3eIconButton
+                        variant="standard"
+                        size="extra-small"
+                        title="更多选项"
+                        aria-label="更多选项"
+                        className="m3-icon-btn m3-icon-btn-sm"
+                      >
+                        <Icon name="more" size={16} />
+                      </M3eIconButton>
+                    }
+                  </span>
+                  <M3eMenu positionX="before" positionY="below">
+                    {(
+                      [
+                        ...(!isUrlLoginSource
+                          ? [
+                              {
+                                key: 'browser',
+                                label: '内置浏览器登录',
+                                icon: <Icon name="globe" size={14} />,
+                                onClick: () => openBuiltInBrowser(),
+                              },
+                            ]
+                          : []),
+                        {
+                          key: 'edit-header',
+                          label: '查看 / 编辑登录头',
+                          icon: <Icon name="edit" size={14} />,
+                          onClick: () => {
+                            setHeaderEditText(uiResponse?.loginHeader || '')
+                            setHeaderEditOpen(true)
+                          },
+                        },
+                        {
+                          key: 'fill-cookie',
+                          label: '填入 Cookie',
+                          icon: <Icon name="cookie" size={14} />,
+                          onClick: () => setCookieModalOpen(true),
+                        },
+                        ...(uiResponse?.loginHeader
+                          ? [
+                              {
+                                key: 'copy-header',
+                                label: '复制登录头',
+                                icon: <Icon name="copy" size={14} />,
+                                onClick: () => void handleCopyLoginHeader(),
+                              },
+                            ]
+                          : []),
+                        {
+                          key: 'del-header',
+                          label: '删除登录头',
+                          icon: <Icon name="trash" size={14} />,
+                          danger: true,
+                          dividerBefore: true,
+                          onClick: () => void handleDeleteLoginHeader(),
+                        },
+                        {
+                          key: 'clear-info',
+                          label: '清空登录信息',
+                          icon: <Icon name="close" size={14} />,
+                          danger: true,
+                          onClick: () => void handleClearLoginInfo(),
+                        },
+                      ] as Array<{
+                        key: string
+                        label: string
+                        icon?: ReactNode
+                        danger?: boolean
+                        disabled?: boolean
+                        dividerBefore?: boolean
+                        onClick: () => void
+                      }>
+                    ).map(item => (
+                      <Fragment key={item.key}>
+                        {item.dividerBefore ? <M3eMenuGap /> : null}
+                        <M3eMenuItem
+                          disabled={item.disabled}
+                          className={item.danger ? 'm3-menu-item-danger' : undefined}
+                          onClick={() => {
+                            if (!item.disabled) item.onClick()
+                          }}
+                        >
+                          {item.icon ? (
+                            <span slot="icon" className="m3-menu-item-icon">
+                              {item.icon}
+                            </span>
+                          ) : null}
+                          {item.label}
+                        </M3eMenuItem>
+                      </Fragment>
+                    ))}
+                  </M3eMenu>
+                </span>
+                <M3eIconButton
+                  variant="standard"
+                  size="extra-small"
+                  title="关闭"
+                  aria-label="关闭"
+                  className="m3-icon-btn m3-icon-btn-sm"
+                  onClick={e => {
+                    if (e.defaultPrevented) return
+                    handleClose?.()
+                  }}
                 >
-                  <Icon name="check" size={16} />
-                </M3IconButton>
-              )}
-              <M3DropdownMenu
-                placement="bottom-end"
-                trigger={
-                  <M3IconButton size="sm" title="更多选项">
-                    <Icon name="more" size={16} />
-                  </M3IconButton>
+                  <Icon name="close" size={18} />
+                </M3eIconButton>
+              </div>
+            </div>
+          }
+        </div>
+        <div className="m3-dialog-body">
+          {loading ? (
+            <div className="m3-row" style={{ justifyContent: 'center', padding: '32px 0' }}>
+              <M3eLoadingIndicator
+                variant="uncontained"
+                aria-label="Loading"
+                className="m3-loading-indicator"
+                style={
+                  {
+                    '--m3e-loading-indicator-active-indicator-size': '22px',
+                    '--m3e-loading-indicator-container-size': '22px',
+                    width: '22px',
+                    height: '22px',
+                    flexShrink: 0,
+                  } as CSSProperties
                 }
-                items={[
-                  ...(!isUrlLoginSource
-                    ? [{ key: 'browser', label: '内置浏览器登录', icon: <Icon name="globe" size={14} />, onClick: () => openBuiltInBrowser() }]
-                    : []),
-                  {
-                    key: 'edit-header',
-                    label: '查看 / 编辑登录头',
-                    icon: <Icon name="edit" size={14} />,
-                    onClick: () => { setHeaderEditText(uiResponse?.loginHeader || ''); setHeaderEditOpen(true) },
-                  },
-                  {
-                    key: 'fill-cookie',
-                    label: '填入 Cookie',
-                    icon: <Icon name="cookie" size={14} />,
-                    onClick: () => setCookieModalOpen(true),
-                  },
-                  ...(uiResponse?.loginHeader
-                    ? [{ key: 'copy-header', label: '复制登录头', icon: <Icon name="copy" size={14} />, onClick: () => void handleCopyLoginHeader() }]
-                    : []),
-                  {
-                    key: 'del-header',
-                    label: '删除登录头',
-                    icon: <Icon name="trash" size={14} />,
-                    danger: true,
-                    dividerBefore: true,
-                    onClick: () => void handleDeleteLoginHeader(),
-                  },
-                  {
-                    key: 'clear-info',
-                    label: '清空登录信息',
-                    icon: <Icon name="close" size={14} />,
-                    danger: true,
-                    onClick: () => void handleClearLoginInfo(),
-                  },
-                ]}
               />
-              <M3IconButton size="sm" onClick={handleClose} title="关闭">
-                <Icon name="close" size={18} />
-              </M3IconButton>
+              <span className="m3-body-sm m3-muted">加载中…</span>
             </div>
-          </div>
-        }
-      >
-        {loading ? (
-          <div className="m3-row" style={{ justifyContent: 'center', padding: '32px 0' }}>
-            <M3Spinner size={22} />
-            <span className="m3-body-sm m3-muted">加载中…</span>
-          </div>
-        ) : !hasLoginUi ? (
-          <div className="m3-stack m3-gap-3-5">
-            {isUrlLoginSource && (
-              <M3Button fullWidth variant="filled" icon={<Icon name="globe" size={16} />} onClick={() => openBuiltInBrowser(uiResponse?.loginUrl || undefined)}>
-                打开登录网页
-              </M3Button>
-            )}
+          ) : !hasLoginUi ? (
+            <div className="m3-stack m3-gap-3-5">
+              {isUrlLoginSource && (
+                <M3eButton
+                  variant="filled"
+                  size="small"
+                  type="button"
+                  className="m3-btn m3-btn-full"
+                  style={{ width: '100%' }}
+                  onClick={e => {
+                    if (e.defaultPrevented) return
+                    openBuiltInBrowser(uiResponse?.loginUrl || undefined)
+                  }}
+                >
+                  <span slot="icon" className="m3-slot-icon">
+                    {<Icon name="globe" size={16} />}
+                  </span>
+                  打开登录网页
+                </M3eButton>
+              )}
 
-            <div className="m3-surface-box m3-stack m3-gap-2-5">
-              <div className="m3-row m3-gap-1-5">
-                <Icon name="cookie" size={16} />
-                <span className="m3-title-sm">Cookie / Token</span>
-              </div>
-              <M3TextField
-                rows={5}
-                value={cookieInputText}
-                placeholder="k1=v1; k2=v2 或 Cookie-Editor JSON"
-                onChange={setCookieInputText}
-                className="m3-mono"
-              />
-              <div className="m3-between">
-                <div>
-                  {uiResponse?.loginHeader && (
-                    <M3Button size="xs" variant="text" tone="danger" icon={<Icon name="trash" size={14} />} onClick={() => void handleDeleteLoginHeader()}>
-                      清除登录头
-                    </M3Button>
-                  )}
+              <div className="m3-surface-box m3-stack m3-gap-2-5">
+                <div className="m3-row m3-gap-1-5">
+                  <Icon name="cookie" size={16} />
+                  <span className="m3-title-sm">Cookie / Token</span>
                 </div>
-                <M3Button size="sm" variant="filled" loading={executing} disabled={!cookieInputText.trim()} onClick={() => void handleSaveCookie()}>
-                  保存 Cookie
-                </M3Button>
-              </div>
-            </div>
-
-            {uiResponse?.loginHeader && (
-              <M3Alert tone="success" icon={<Icon name="checkCircle" size={18} />} title="已保存登录头">
-                <div className="m3-mono m3-body-xs" style={{ wordBreak: 'break-all', maxHeight: 72, overflowY: 'auto' }}>
-                  {uiResponse.loginHeader}
+                <M3eTextarea
+                  rows={5}
+                  minRows={5}
+                  value={cookieInputText}
+                  placeholder="k1=v1; k2=v2 或 Cookie-Editor JSON"
+                  onInput={e => {
+                    const value = (e.currentTarget as M3eTextareaElement).value
+                    setCookieInputText(value)
+                  }}
+                  className="m3-text-field m3-text-field-multiline m3-mono"
+                  style={{ width: '100%', fontFamily: 'var(--font-mono)' } as CSSProperties}
+                ></M3eTextarea>
+                <div className="m3-between">
+                  <div>
+                    {uiResponse?.loginHeader && (
+                      <M3eButton
+                        variant="text"
+                        size="extra-small"
+                        type="button"
+                        data-tone="danger"
+                        className="m3-btn m3-btn-xs"
+                        onClick={e => {
+                          if (e.defaultPrevented) return
+                          void handleDeleteLoginHeader()
+                        }}
+                      >
+                        <span slot="icon" className="m3-slot-icon">
+                          {<Icon name="trash" size={14} />}
+                        </span>
+                        清除登录头
+                      </M3eButton>
+                    )}
+                  </div>
+                  <M3eButton
+                    variant="filled"
+                    size="small"
+                    type="button"
+                    loading={executing}
+                    disabled={!cookieInputText.trim()}
+                    className="m3-btn m3-btn-sm"
+                    onClick={e => {
+                      if (e.defaultPrevented || !cookieInputText.trim() || executing) return
+                      void handleSaveCookie()
+                    }}
+                  >
+                    <M3eLoadingIndicator slot="loading-indicator" />
+                    保存 Cookie
+                  </M3eButton>
                 </div>
-              </M3Alert>
-            )}
-          </div>
-        ) : (
-          <form onSubmit={e => { e.preventDefault(); void handleSaveAndLogin() }}>
-            <div className="m3-login-flexbox">
-              {uiResponse!.loginUi.map((item, idx) => renderControl(item, idx))}
-            </div>
-          </form>
-        )}
-      </M3Dialog>
+              </div>
 
-      <M3Dialog
+              {uiResponse?.loginHeader && (
+                <div className="m3-card m3-alert-card m3-alert-success">
+                  <div role="status" className="m3-alert">
+                    <span className="m3-alert-icon">{<Icon name="checkCircle" size={18} />}</span>
+                    <div className="m3-alert-body">
+                      <div className="m3-alert-title">{'已保存登录头'}</div>
+                      <div className="m3-alert-content">
+                        <div
+                          className="m3-mono m3-body-xs"
+                          style={{ wordBreak: 'break-all', maxHeight: 72, overflowY: 'auto' }}
+                        >
+                          {uiResponse.loginHeader}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : (
+            <form
+              onSubmit={e => {
+                e.preventDefault()
+                void handleSaveAndLogin()
+              }}
+            >
+              <div className="m3-login-flexbox">
+                {uiResponse!.loginUi.map((item, idx) => renderControl(item, idx))}
+              </div>
+            </form>
+          )}
+        </div>
+      </M3eDialog>
+
+      <M3eDialog
         open={headerEditOpen}
-        onClose={() => setHeaderEditOpen(false)}
-        headline="编辑登录头"
-        size="md"
-        zIndex={2650}
-        actions={
-          <>
-            <M3Button variant="outlined" tone="neutral" onClick={() => setHeaderEditOpen(false)}>取消</M3Button>
-            <M3Button variant="filled" loading={executing} onClick={() => void handleSaveHeader()}>保存</M3Button>
-          </>
-        }
+        className="m3-dialog m3-dialog-md  "
+        onClosed={() => {
+          if (headerEditOpen) (() => setHeaderEditOpen(false))()
+        }}
       >
-        <M3TextField
-          rows={6}
-          value={headerEditText}
-          placeholder='{"Authorization": "Bearer ...", "Cookie": "..."}'
-          onChange={setHeaderEditText}
-          className="m3-mono"
-        />
-      </M3Dialog>
+        <div slot="header" className="m3-dialog-header-slot">
+          {'编辑登录头'}
+        </div>
+        <div className="m3-dialog-body">
+          <M3eTextarea
+            rows={6}
+            minRows={6}
+            value={headerEditText}
+            placeholder={'{"Authorization": "Bearer ...", "Cookie": "..."}'}
+            onInput={e => {
+              const value = (e.currentTarget as M3eTextareaElement).value
+              setHeaderEditText(value)
+            }}
+            className="m3-text-field m3-text-field-multiline m3-mono"
+            style={{ width: '100%', fontFamily: 'var(--font-mono)' } as CSSProperties}
+          ></M3eTextarea>
+        </div>
+        <div slot="actions" className="m3-dialog-actions m3-dialog-actions-end">
+          {
+            <>
+              <M3eButton
+                variant="outlined"
+                size="small"
+                type="button"
+                data-tone="neutral"
+                className="m3-btn"
+                onClick={e => {
+                  if (e.defaultPrevented) return
+                  setHeaderEditOpen(false)
+                }}
+              >
+                取消
+              </M3eButton>
+              <M3eButton
+                variant="filled"
+                size="small"
+                type="button"
+                loading={executing}
+                className="m3-btn"
+                onClick={e => {
+                  if (e.defaultPrevented || executing) return
+                  void handleSaveHeader()
+                }}
+              >
+                <M3eLoadingIndicator slot="loading-indicator" />
+                保存
+              </M3eButton>
+            </>
+          }
+        </div>
+      </M3eDialog>
 
-      <M3Dialog
+      <M3eDialog
         open={cookieModalOpen}
-        onClose={() => setCookieModalOpen(false)}
-        headline="填入 Cookie"
-        size="md"
-        zIndex={2650}
-        actions={
-          <>
-            <M3Button variant="outlined" tone="neutral" onClick={() => setCookieModalOpen(false)}>取消</M3Button>
-            <M3Button variant="filled" loading={executing} onClick={() => void handleSaveCookie()}>保存</M3Button>
-          </>
-        }
+        className="m3-dialog m3-dialog-md  "
+        onClosed={() => {
+          if (cookieModalOpen) (() => setCookieModalOpen(false))()
+        }}
       >
-        <M3TextField
-          rows={5}
-          value={cookieInputText}
-          placeholder="token=xxxx; uid=12345; session=yyyy"
-          onChange={setCookieInputText}
-          className="m3-mono"
-        />
-      </M3Dialog>
+        <div slot="header" className="m3-dialog-header-slot">
+          {'填入 Cookie'}
+        </div>
+        <div className="m3-dialog-body">
+          <M3eTextarea
+            rows={5}
+            minRows={5}
+            value={cookieInputText}
+            placeholder="token=xxxx; uid=12345; session=yyyy"
+            onInput={e => {
+              const value = (e.currentTarget as M3eTextareaElement).value
+              setCookieInputText(value)
+            }}
+            className="m3-text-field m3-text-field-multiline m3-mono"
+            style={{ width: '100%', fontFamily: 'var(--font-mono)' } as CSSProperties}
+          ></M3eTextarea>
+        </div>
+        <div slot="actions" className="m3-dialog-actions m3-dialog-actions-end">
+          {
+            <>
+              <M3eButton
+                variant="outlined"
+                size="small"
+                type="button"
+                data-tone="neutral"
+                className="m3-btn"
+                onClick={e => {
+                  if (e.defaultPrevented) return
+                  setCookieModalOpen(false)
+                }}
+              >
+                取消
+              </M3eButton>
+              <M3eButton
+                variant="filled"
+                size="small"
+                type="button"
+                loading={executing}
+                className="m3-btn"
+                onClick={e => {
+                  if (e.defaultPrevented || executing) return
+                  void handleSaveCookie()
+                }}
+              >
+                <M3eLoadingIndicator slot="loading-indicator" />
+                保存
+              </M3eButton>
+            </>
+          }
+        </div>
+      </M3eDialog>
 
       {webViewOpen && (
         <SourceWebViewModal

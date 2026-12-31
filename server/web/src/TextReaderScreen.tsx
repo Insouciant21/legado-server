@@ -1,4 +1,11 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, Fragment } from 'react'
+import type { ReactNode, CSSProperties } from 'react'
+import { M3eButton } from '@m3e/react/button'
+import { M3eIcon } from '@m3e/react/icon'
+import { M3eIconButton } from '@m3e/react/icon-button'
+import { M3eLoadingIndicator } from '@m3e/react/loading-indicator'
+import { M3eMenu, M3eMenuGap, M3eMenuItem } from '@m3e/react/menu'
+import { M3eLinearProgressIndicator } from '@m3e/react/progress-indicator'
 import { useTranslation } from 'react-i18next'
 import { api, ApiRequestError, BookRequestContext, SourceLoginBookRefresh, SourceLoginContext, SourceSummary } from './api'
 import { APP_THEMES } from './AppHeader'
@@ -9,18 +16,6 @@ import { clearReaderSessionIfMatches, READER_SESSION_STORAGE_KEY, type ReaderThe
 import { sanitizeImageUrl } from './sourceImport'
 import { SourceLoginModal } from './SourceLoginModal'
 import { toast } from './Toast'
-import {
-  M3Alert,
-  M3Button,
-  M3Drawer,
-  M3DropdownMenu,
-  M3IconButton,
-  M3List,
-  M3ListItem,
-  M3Progress,
-  M3Spinner,
-  M3Tag,
-} from './ui/m3'
 
 type Props = {
   openBook: OpenBook
@@ -343,7 +338,7 @@ export function TextReaderScreen({ openBook, startIndex, onClose, onBookChange, 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || loginOpen || tocOpen || event.defaultPrevented) return
-      if (event.target instanceof Element && event.target.closest('m-dialog, dialog, [role="dialog"]')) return
+      if (event.target instanceof Element && event.target.closest('m3e-dialog, dialog, [role="dialog"]')) return
       closeReader()
     }
     window.addEventListener('keydown', handleKeyDown, true)
@@ -437,71 +432,228 @@ export function TextReaderScreen({ openBook, startIndex, onClose, onBookChange, 
     >
       <header className="legado-reader-header">
         <div className="m3-between" style={{ maxWidth: 960, margin: '0 auto' }}>
-          <M3IconButton onClick={closeReader} title="返回" aria-label="返回">
+          <M3eIconButton
+            variant="standard"
+            size="small"
+            title="返回"
+            aria-label="返回"
+            className="m3-icon-btn"
+            onClick={e => {
+              if (e.defaultPrevented) return
+              closeReader?.()
+            }}
+          >
             <Icon name="arrowLeft" size={19} />
-          </M3IconButton>
+          </M3eIconButton>
           <div className="m3-stack" style={{ flex: 1, alignItems: 'center', gap: 1 }}>
-            <span className="m3-title-sm m3-truncate" style={{ maxWidth: '100%' }}>{openBook.details.name}</span>
-            <span className="m3-body-xs m3-muted m3-truncate" style={{ maxWidth: '100%' }}>{title}</span>
+            <span className="m3-title-sm m3-truncate" style={{ maxWidth: '100%' }}>
+              {openBook.details.name}
+            </span>
+            <span className="m3-body-xs m3-muted m3-truncate" style={{ maxWidth: '100%' }}>
+              {title}
+            </span>
           </div>
           <div className="m3-row m3-gap-0-5">
             {onThemeChange && (
-              <M3DropdownMenu
-                trigger={
-                  <M3IconButton title="主题" aria-label="切换主题">
-                    <Icon name="sliders" size={18} />
-                  </M3IconButton>
-                }
-                items={APP_THEMES.map(item => ({
-                  key: item.id,
-                  label: `${t(item.key, item.name)}${theme === item.id ? ' ✓' : ''}`,
-                  icon: <Icon name={item.icon} size={16} />,
-                  onClick: () => onThemeChange(item.id),
-                }))}
-              />
+              <span className="m3-dropdown-root" style={{ display: 'inline-flex', position: 'relative' }}>
+                <span
+                  className="m3-dropdown-trigger"
+                  style={{ display: 'inline-flex' }}
+                  onClick={e => {
+                    if (e.defaultPrevented) return
+                    const t = e.currentTarget as HTMLElement | null
+                    if (!t) return
+                    const root = t.parentElement as HTMLElement
+                    const menu = root.querySelector(':scope > m3e-menu') as
+                      (HTMLElement & { toggle?: (t: HTMLElement) => Promise<void> }) | null
+                    if (menu && menu.toggle) void menu.toggle(t)
+                  }}
+                  onKeyDown={e => {
+                    if (e.key === 'ArrowDown' || e.key === 'Enter' || e.key === ' ') {
+                      const t = e.currentTarget as HTMLElement | null
+                      if (!t) return
+                      const menu = (t.parentElement as HTMLElement).querySelector(':scope > m3e-menu') as
+                        (HTMLElement & { isOpen?: boolean; show?: (t: HTMLElement) => Promise<void> }) | null
+                      if (menu && !menu.isOpen && menu.show) {
+                        e.preventDefault()
+                        void menu.show(t)
+                      }
+                    }
+                  }}
+                >
+                  {
+                    <M3eIconButton
+                      variant="standard"
+                      size="small"
+                      title="主题"
+                      aria-label="切换主题"
+                      className="m3-icon-btn"
+                    >
+                      <Icon name="sliders" size={18} />
+                    </M3eIconButton>
+                  }
+                </span>
+                <M3eMenu positionX="before" positionY="below">
+                  {(
+                    APP_THEMES.map(item => ({
+                      key: item.id,
+                      label: `${t(item.key, item.name)}${theme === item.id ? ' ✓' : ''}`,
+                      icon: <Icon name={item.icon} size={16} />,
+                      onClick: () => onThemeChange(item.id),
+                    })) as Array<{
+                      key: string
+                      label: string
+                      icon?: ReactNode
+                      danger?: boolean
+                      disabled?: boolean
+                      dividerBefore?: boolean
+                      onClick: () => void
+                    }>
+                  ).map(item => (
+                    <Fragment key={item.key}>
+                      {item.dividerBefore ? <M3eMenuGap /> : null}
+                      <M3eMenuItem
+                        disabled={item.disabled}
+                        className={item.danger ? 'm3-menu-item-danger' : undefined}
+                        onClick={() => {
+                          if (!item.disabled) item.onClick()
+                        }}
+                      >
+                        {item.icon ? (
+                          <span slot="icon" className="m3-menu-item-icon">
+                            {item.icon}
+                          </span>
+                        ) : null}
+                        {item.label}
+                      </M3eMenuItem>
+                    </Fragment>
+                  ))}
+                </M3eMenu>
+              </span>
             )}
             {canLogin && (
-              <M3IconButton onClick={() => setLoginOpen(true)} title="登录" aria-label="登录">
+              <M3eIconButton
+                variant="standard"
+                size="small"
+                title="登录"
+                aria-label="登录"
+                className="m3-icon-btn"
+                onClick={e => {
+                  if (e.defaultPrevented) return
+                  setLoginOpen(true)
+                }}
+              >
                 <Icon name="key" size={18} />
-              </M3IconButton>
+              </M3eIconButton>
             )}
-            <M3IconButton onClick={() => setTocOpen(true)} title="目录" aria-label="目录">
+            <M3eIconButton
+              variant="standard"
+              size="small"
+              title="目录"
+              aria-label="目录"
+              className="m3-icon-btn"
+              onClick={e => {
+                if (e.defaultPrevented) return
+                setTocOpen(true)
+              }}
+            >
               <Icon name="list" size={19} />
-            </M3IconButton>
+            </M3eIconButton>
           </div>
         </div>
       </header>
 
-      <M3Drawer
-        open={tocOpen}
-        onClose={() => setTocOpen(false)}
-        placement="right"
-        aria-label="章节目录"
-        headline={
-          <div className="m3-row">
-            <span className="m3-title-md">章节目录</span>
-            <M3Tag tone="primary" size="xs">{openBook.chapters.length} 章</M3Tag>
-          </div>
-        }
+      <dialog
+        ref={(el: HTMLDialogElement | null) => {
+          if (!el) return
+          if (Boolean(tocOpen) && !el.open) el.showModal()
+          else if (!Boolean(tocOpen) && el.open) el.close()
+        }}
+        onCancel={e => {
+          e.preventDefault()
+          {
+            setTocOpen(false)
+          }
+        }}
+        onClick={e => {
+          if (e.target === e.currentTarget) {
+            {
+              setTocOpen(false)
+            }
+          }
+        }}
+        className="m3-drawer"
+        data-placement={'right'}
+        aria-label={'章节目录'}
       >
-        <M3List>
-          {openBook.chapters.map((item, itemIndex) => (
-            <M3ListItem
-              key={`${item.index}:${item.url}`}
-              rounded
-              clickable
-              active={itemIndex === index}
+        <div className="m3-drawer-inner" onClick={e => e.stopPropagation()}>
+          <div className="m3-drawer-header">
+            <div className="m3-drawer-title">
+              {
+                <div className="m3-row">
+                  <span className="m3-title-md">章节目录</span>
+                  <span className="m3-tag m3-tag-tonal m3-tag-primary m3-tag-xs">
+                    <span className="m3-tag-label">{openBook.chapters.length} 章</span>
+                  </span>
+                </div>
+              }
+            </div>
+            <M3eIconButton
+              variant="standard"
+              size="small"
+              aria-label="关闭"
               onClick={() => {
-                selectChapter(itemIndex)
-                setTocOpen(false)
+                {
+                  setTocOpen(false)
+                }
               }}
-              endIcon={item.isVolume ? <M3Tag tone="neutral" variant="outlined" size="xs">卷</M3Tag> : undefined}
             >
-              <span className="m3-truncate m3-block">{item.title}</span>
-            </M3ListItem>
-          ))}
-        </M3List>
-      </M3Drawer>
+              <M3eIcon variant="rounded" name="close" />
+            </M3eIconButton>
+          </div>
+          <div className="m3-drawer-body">
+            <div role="list" className="m3-list">
+              {openBook.chapters.map((item, itemIndex) => (
+                <div
+                  key={`${item.index}:${item.url}`}
+                  role="listitem"
+                  className={[
+                    'm3-list-item',
+                    itemIndex === index && 'm3-list-item-active',
+                    'm3-list-item-rounded',
+                    'm3-list-item-clickable',
+                  ]
+                    .filter(Boolean)
+                    .join(' ')}
+                >
+                  <button
+                    type="button"
+                    className="m3-list-item-trigger"
+                    onClick={e => {
+                      if (e.defaultPrevented) return
+                      selectChapter(itemIndex)
+                      setTocOpen(false)
+                    }}
+                  >
+                    <span className="m3-list-item-content">
+                      <span className="m3-list-item-headline">
+                        <span className="m3-truncate m3-block">{item.title}</span>
+                      </span>
+                    </span>
+                  </button>
+                  <span className="m3-list-item-end">
+                    {item.isVolume ? (
+                      <span className="m3-tag m3-tag-outlined m3-tag-neutral m3-tag-xs">
+                        <span className="m3-tag-label">卷</span>
+                      </span>
+                    ) : undefined}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </dialog>
 
       {loginOpen && (
         <SourceLoginModal
@@ -518,58 +670,107 @@ export function TextReaderScreen({ openBook, startIndex, onClose, onBookChange, 
         <h1>{title}</h1>
         {loading && (
           <div className="m3-row" style={{ justifyContent: 'center', padding: '32px 0' }}>
-            <M3Spinner size={22} />
+            <M3eLoadingIndicator
+              variant="uncontained"
+              aria-label="Loading"
+              className="m3-loading-indicator"
+              style={
+                {
+                  '--m3e-loading-indicator-active-indicator-size': '22px',
+                  '--m3e-loading-indicator-container-size': '22px',
+                  width: '22px',
+                  height: '22px',
+                  flexShrink: 0,
+                } as CSSProperties
+              }
+            />
             <span className="m3-body-sm m3-muted">正在获取正文…</span>
           </div>
         )}
         {error && (
-          <M3Alert tone="error" icon={<Icon name="alert" size={18} />}>
-            {error}
-          </M3Alert>
+          <div className="m3-card m3-alert-card m3-alert-error">
+            <div role="alert" className="m3-alert">
+              <span className="m3-alert-icon">{<Icon name="alert" size={18} />}</span>
+              <div className="m3-alert-body">
+                <div className="m3-alert-content">{error}</div>
+              </div>
+            </div>
+          </div>
         )}
         {!loading && !error && chapter?.isVolume && (
           <div className="m3-body-sm m3-muted" style={{ textAlign: 'center', padding: '32px 0' }}>
             这是卷标题
           </div>
         )}
-        {!loading && !error && lines.map((line, lineIndex) =>
-          line.type === 'image'
-            ? <img key={lineIndex} className="text-reader-image" src={line.src} alt={line.alt} referrerPolicy="no-referrer" loading="lazy" />
-            : <p key={lineIndex}>{line.value}</p>,
-        )}
+        {!loading &&
+          !error &&
+          lines.map((line, lineIndex) =>
+            line.type === 'image' ? (
+              <img
+                key={lineIndex}
+                className="text-reader-image"
+                src={line.src}
+                alt={line.alt}
+                referrerPolicy="no-referrer"
+                loading="lazy"
+              />
+            ) : (
+              <p key={lineIndex}>{line.value}</p>
+            ),
+          )}
       </article>
 
       <footer
         style={{
           backgroundColor: 'var(--legado-surface-elevated)',
-          borderTop: '1px solid var(--mtrl-sys-color-outline-variant)',
+          borderTop: '1px solid var(--md-sys-color-outline-variant)',
           paddingBottom: 'max(14px, var(--safe-bottom))',
         }}
       >
-        <M3Progress value={progressPct} />
+        <M3eLinearProgressIndicator
+          variant="wavy"
+          mode="determinate"
+          value={progressPct}
+          max={100}
+          style={{ width: '100%' }}
+        />
         <div className="m3-between" style={{ maxWidth: 740, margin: '0 auto', padding: '12px 16px 0' }}>
-          <M3Button
-            size="sm"
+          <M3eButton
             variant="outlined"
-            tone="neutral"
-            icon={<Icon name="arrowLeft" size={15} />}
-            onClick={() => move(-1)}
+            size="small"
+            type="button"
             disabled={index <= 0}
+            data-tone="neutral"
+            className="m3-btn m3-btn-sm"
+            onClick={e => {
+              if (e.defaultPrevented || index <= 0) return
+              move(-1)
+            }}
           >
+            <span slot="icon" className="m3-slot-icon">
+              {<Icon name="arrowLeft" size={15} />}
+            </span>
             上一章
-          </M3Button>
+          </M3eButton>
           <span className="m3-body-xs m3-muted" style={{ fontVariantNumeric: 'tabular-nums' }}>
             {index + 1} / {openBook.chapters.length} ({progressPct}%)
           </span>
-          <M3Button
-            size="sm"
+          <M3eButton
             variant="filled"
-            endIcon={<Icon name="arrowRight" size={15} />}
-            onClick={() => move(1)}
+            size="small"
+            type="button"
             disabled={index >= openBook.chapters.length - 1}
+            className="m3-btn m3-btn-sm"
+            onClick={e => {
+              if (e.defaultPrevented || index >= openBook.chapters.length - 1) return
+              move(1)
+            }}
           >
             下一章
-          </M3Button>
+            <span slot="trailing-icon" className="m3-slot-icon m3-btn-end-icon">
+              {<Icon name="arrowRight" size={15} />}
+            </span>
+          </M3eButton>
         </div>
       </footer>
     </main>

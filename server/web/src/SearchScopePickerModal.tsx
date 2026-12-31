@@ -1,8 +1,13 @@
 import { useEffect, useMemo, useState } from 'react'
+import type { CSSProperties } from 'react'
+import { M3eButton } from '@m3e/react/button'
+import { M3eCheckbox } from '@m3e/react/checkbox'
+import { M3eDialog } from '@m3e/react/dialog'
+import { M3eLoadingIndicator } from '@m3e/react/loading-indicator'
+import { M3eTextField, type M3eTextFieldElement } from '@m3e/react/text-field'
 import { useTranslation } from 'react-i18next'
 import { api, SourceSummary, UNGROUPED_SOURCE_GROUP } from './api'
 import { Icon } from './icons'
-import { M3Alert, M3Button, M3Checkbox, M3Dialog, M3List, M3ListItem, M3Spinner, M3Tag, M3TextField } from './ui/m3'
 
 export interface SearchScopePickerModalProps {
   selectedGroups: string[]
@@ -103,109 +108,201 @@ export function SearchScopePickerModal({
   }
 
   return (
-    <M3Dialog
-      open
-      onClose={onClose}
-      size="lg"
-      headline={t('search.scopePickerTitle', '选择搜索范围')}
-      actions={
-        <>
-          <span className="m3-body-xs m3-muted" style={{ marginRight: 'auto' }}>
-            {draftGroups.length} 分组 · {draftSourceIds.length} 书源
-          </span>
-          <M3Button size="sm" variant="text" tone="neutral" disabled={pendingSourceId !== null} onClick={clear}>
-            {t('common.clear', '清空')}
-          </M3Button>
-          <M3Button size="sm" variant="outlined" tone="neutral" onClick={onClose}>
-            {t('common.cancel', '取消')}
-          </M3Button>
-          <M3Button
-            size="sm"
-            variant="filled"
-            disabled={pendingSourceId !== null}
-            onClick={() => {
-              onApply(draftGroups, draftSourceIds)
-              onClose()
-            }}
-          >
-            {t('common.apply', '应用')}
-          </M3Button>
-        </>
-      }
-    >
-      <div className="m3-stack">
-        <M3TextField
-          autoFocus
-          clearable
-          icon={<Icon name="search" size={16} />}
-          value={query}
-          onChange={setQuery}
-          placeholder={t('search.scopePickerSearchPlaceholder', '筛选书源')}
-          aria-label={t('search.scopePickerSearchPlaceholder', '筛选书源')}
-        />
-
-        <div style={{ maxHeight: 360, overflowY: 'auto' }} aria-live="polite">
-          {loading && (
-            <div className="m3-row" style={{ justifyContent: 'center', padding: '32px 0' }}>
-              <M3Spinner size={24} />
-            </div>
-          )}
-          {!loading && error && (
-            <M3Alert
-              tone="error"
-              icon={<Icon name="alert" size={16} />}
-              action={
-                <M3Button size="xs" variant="tonal" tone="danger" onClick={() => setRetry(value => value + 1)}>
-                  {t('common.retry', '重试')}
-                </M3Button>
+    <M3eDialog open className="m3-dialog m3-dialog-lg  " onClosed={onClose}>
+      <div slot="header" className="m3-dialog-header-slot">
+        {t('search.scopePickerTitle', '选择搜索范围')}
+      </div>
+      <div className="m3-dialog-body">
+        <div className="m3-stack">
+          <M3eTextField
+            type="text"
+            value={query}
+            placeholder={t('search.scopePickerSearchPlaceholder', '筛选书源')}
+            clearable
+            aria-label={t('search.scopePickerSearchPlaceholder', '筛选书源')}
+            onInput={event => setQuery?.((event.currentTarget as M3eTextFieldElement).value)}
+            ref={(el: any) => {
+              if (el && Boolean(true)) {
+                window.setTimeout(() => {
+                  el.focus?.()
+                }, 60)
               }
-            >
-              {error}
-            </M3Alert>
-          )}
-          {!loading && !error && items.length === 0 && (
-            <div className="m3-body-sm m3-muted" style={{ textAlign: 'center', padding: '32px 0' }}>
-              {t('search.scopePickerNoSources', '没有匹配的书源')}
-            </div>
-          )}
-          {!loading && !error && items.length > 0 && (
-            <M3List>
-              {items.map(item => {
-                const checked = selectedSet.has(item.id) || selectedGroupForSource(item, draftGroups) !== undefined
-                return (
-                  <M3ListItem
-                    key={item.id}
-                    rounded
-                    clickable
-                    active={checked}
-                    description={item.url}
-                    onClick={() => {
-                      if (pendingSourceId === null) void toggleSource(item)
-                    }}
-                    icon={
-                      <span onClick={e => e.stopPropagation()}>
-                        <M3Checkbox
-                          checked={checked}
-                          disabled={pendingSourceId !== null}
-                          aria-label={`选择搜索书源 ${item.name}`}
-                          onChange={() => void toggleSource(item)}
-                        />
+            }}
+            className="m3-text-field"
+            style={{ width: '100%' } as CSSProperties}
+          >
+            <span slot="prefix" className="m3-field-prefix-icon">
+              {<Icon name="search" size={16} />}
+            </span>
+          </M3eTextField>
+
+          <div style={{ maxHeight: 360, overflowY: 'auto' }} aria-live="polite">
+            {loading && (
+              <div className="m3-row" style={{ justifyContent: 'center', padding: '32px 0' }}>
+                <M3eLoadingIndicator
+                  variant="uncontained"
+                  aria-label="Loading"
+                  className="m3-loading-indicator"
+                  style={
+                    {
+                      '--m3e-loading-indicator-active-indicator-size': '24px',
+                      '--m3e-loading-indicator-container-size': '24px',
+                      width: '24px',
+                      height: '24px',
+                      flexShrink: 0,
+                    } as CSSProperties
+                  }
+                />
+              </div>
+            )}
+            {!loading && error && (
+              <div className="m3-card m3-alert-card m3-alert-error">
+                <div role="alert" className="m3-alert">
+                  <span className="m3-alert-icon">{<Icon name="alert" size={16} />}</span>
+                  <div className="m3-alert-body">
+                    <div className="m3-alert-content">{error}</div>
+                  </div>
+                  <div className="m3-alert-action">
+                    {
+                      <M3eButton
+                        variant="tonal"
+                        size="extra-small"
+                        type="button"
+                        data-tone="danger"
+                        className="m3-btn m3-btn-xs"
+                        onClick={e => {
+                          if (e.defaultPrevented) return
+                          setRetry(value => value + 1)
+                        }}
+                      >
+                        {t('common.retry', '重试')}
+                      </M3eButton>
+                    }
+                  </div>
+                </div>
+              </div>
+            )}
+            {!loading && !error && items.length === 0 && (
+              <div className="m3-body-sm m3-muted" style={{ textAlign: 'center', padding: '32px 0' }}>
+                {t('search.scopePickerNoSources', '没有匹配的书源')}
+              </div>
+            )}
+            {!loading && !error && items.length > 0 && (
+              <div role="list" className="m3-list">
+                {items.map(item => {
+                  const checked =
+                    selectedSet.has(item.id) || selectedGroupForSource(item, draftGroups) !== undefined
+                  return (
+                    <div
+                      key={item.id}
+                      role="listitem"
+                      className={[
+                        'm3-list-item',
+                        checked && 'm3-list-item-active',
+                        'm3-list-item-rounded',
+                        'm3-list-item-clickable',
+                      ]
+                        .filter(Boolean)
+                        .join(' ')}
+                    >
+                      <span className="m3-list-item-icon">
+                        {
+                          <span onClick={e => e.stopPropagation()}>
+                            <M3eCheckbox
+                              checked={checked}
+                              onBeforeInput={e => e.preventDefault()}
+                              disabled={pendingSourceId !== null}
+                              aria-label={`选择搜索书源 ${item.name}`}
+                              onClick={e => {
+                                if (e.defaultPrevented || pendingSourceId !== null) return
+                                void toggleSource(item)
+                              }}
+                            />
+                          </span>
+                        }
                       </span>
-                    }
-                    endIcon={
-                      <M3Tag tone="neutral" size="xs">
-                        {item.group || t('search.scopeUngrouped', '未分组')}
-                      </M3Tag>
-                    }
-                  >
-                    <span className="m3-truncate m3-block">{item.name}</span>
-                  </M3ListItem>
-                )
-              })}
-            </M3List>
-          )}
+                      <button
+                        type="button"
+                        className="m3-list-item-trigger"
+                        onClick={e => {
+                          if (e.defaultPrevented) return
+                          if (pendingSourceId === null) void toggleSource(item)
+                        }}
+                      >
+                        <span className="m3-list-item-content">
+                          <span className="m3-list-item-headline">
+                            <span className="m3-truncate m3-block">{item.name}</span>
+                          </span>
+                          <span className="m3-list-item-desc">{item.url}</span>
+                        </span>
+                      </button>
+                      <span className="m3-list-item-end">
+                        {
+                          <span className="m3-tag m3-tag-tonal m3-tag-neutral m3-tag-xs">
+                            <span className="m3-tag-label">
+                              {item.group || t('search.scopeUngrouped', '未分组')}
+                            </span>
+                          </span>
+                        }
+                      </span>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+          </div>
         </div>
       </div>
-    </M3Dialog>
+      <div slot="actions" className="m3-dialog-actions m3-dialog-actions-end">
+        {
+          <>
+            <span className="m3-body-xs m3-muted" style={{ marginRight: 'auto' }}>
+              {draftGroups.length} 分组 · {draftSourceIds.length} 书源
+            </span>
+            <M3eButton
+              variant="text"
+              size="small"
+              type="button"
+              disabled={pendingSourceId !== null}
+              data-tone="neutral"
+              className="m3-btn m3-btn-sm"
+              onClick={e => {
+                if (e.defaultPrevented || pendingSourceId !== null) return
+                clear?.()
+              }}
+            >
+              {t('common.clear', '清空')}
+            </M3eButton>
+            <M3eButton
+              variant="outlined"
+              size="small"
+              type="button"
+              data-tone="neutral"
+              className="m3-btn m3-btn-sm"
+              onClick={e => {
+                if (e.defaultPrevented) return
+                onClose?.()
+              }}
+            >
+              {t('common.cancel', '取消')}
+            </M3eButton>
+            <M3eButton
+              variant="filled"
+              size="small"
+              type="button"
+              disabled={pendingSourceId !== null}
+              className="m3-btn m3-btn-sm"
+              onClick={e => {
+                if (e.defaultPrevented || pendingSourceId !== null) return
+                onApply(draftGroups, draftSourceIds)
+                onClose()
+              }}
+            >
+              {t('common.apply', '应用')}
+            </M3eButton>
+          </>
+        }
+      </div>
+    </M3eDialog>
   )
 }

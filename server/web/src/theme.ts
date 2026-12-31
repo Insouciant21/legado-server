@@ -1,17 +1,24 @@
-import { applyScheme, createScheme, tonalSpot } from 'material/theme/2025'
+import {
+  argbFromHex,
+  DynamicScheme,
+  hexFromArgb,
+  Hct,
+  MaterialDynamicColors,
+} from '@material/material-color-utilities'
 import type { ReaderTheme } from './readerSettings'
 
 const THEME_SEEDS: Record<ReaderTheme, string> = {
-  light: '#6750a4',
-  dark: '#6750a4',
-  // Warm editorial olive-bronze seed so material/theme/2025 natively generates
-  // warm parchment surfaces (#FFF8F3 -> #EFE0CE), sepia ink (#3A3125), and
-  // ochre-bronze accents without any hardcoded surface overrides.
+  light: '#6750A4',
+  dark: '#6750A4',
+  // Warm editorial seed for the paper (护眼) theme.
   paper: '#7E6338',
 }
 
-const HARMONIZED_STATUS_ROLES = ['success', 'warning', 'info'] as const
-const THEME_SPEC = '2025' as const
+const STATUS_SEEDS = {
+  success: '#1B8A4B',
+  warning: '#B26A00',
+  info: '#1769AA',
+} as const
 
 type MinimalStyleTarget = {
   style: {
@@ -19,89 +26,102 @@ type MinimalStyleTarget = {
   }
 }
 
-function deriveStatusContainerPair(
-  harmonizedStatusHex: string,
-  mode: 'light' | 'dark',
-): { container: string; onContainer: string } | null {
-  if (!harmonizedStatusHex) return null
-  const tokens: Record<string, string> = {}
-  const collector: MinimalStyleTarget = {
-    style: {
-      setProperty: (name, value) => {
-        tokens[name] = value
-      },
-    },
-  }
-  const statusScheme = createScheme(harmonizedStatusHex, {
-    variant: tonalSpot,
-    mode,
-    contrast: 0,
-    spec: THEME_SPEC,
+function buildScheme(seedHex: string, isDark: boolean): DynamicScheme {
+  return new DynamicScheme({
+    sourceColorHct: Hct.fromInt(argbFromHex(seedHex)),
+    // Variant 2 = tonal-spot (matches <m3e-theme variant="tonal-spot">).
+    variant: 2,
+    contrastLevel: 0,
+    isDark,
+    specVersion: '2025',
   })
-  applyScheme(statusScheme, collector as unknown as HTMLElement)
-  const container = tokens['--mtrl-sys-color-primary-container']
-  const onContainer = tokens['--mtrl-sys-color-on-primary-container']
-  return container && onContainer ? { container, onContainer } : null
+}
+
+function collectSchemeTokens(scheme: DynamicScheme): Record<string, string> {
+  const tokens: Record<string, string> = {}
+  const colors = new MaterialDynamicColors()
+  const allColors = [
+    ...colors.allColors,
+    colors.surfaceVariant(),
+    colors.shadow(),
+    colors.scrim(),
+    colors.surfaceTint(),
+  ]
+  for (const color of allColors) {
+    const token = `--md-sys-color-${color.name.replace(/_/g, '-').toLowerCase()}`
+    tokens[token] = hexFromArgb(color.getArgb(scheme))
+  }
+  return tokens
+}
+
+function applyStatusAndMediaTokens(tokens: Record<string, string>, isDark: boolean): void {
+  for (const role of ['success', 'warning', 'info'] as const) {
+    const statusTokens = collectSchemeTokens(buildScheme(STATUS_SEEDS[role], isDark))
+    const pairs: Array<[string, string]> = [
+      [`--md-sys-color-${role}`, '--md-sys-color-primary'],
+      [`--md-sys-color-on-${role}`, '--md-sys-color-on-primary'],
+      [`--md-sys-color-${role}-container`, '--md-sys-color-primary-container'],
+      [`--md-sys-color-on-${role}-container`, '--md-sys-color-on-primary-container'],
+    ]
+    for (const [target, source] of pairs) {
+      const value = statusTokens[source]
+      if (value) tokens[target] = value
+    }
+  }
+  // Semantic media roles map to MD3 tertiary/secondary pairs.
+  const mediaPairs: Array<[string, string]> = [
+    ['--md-sys-color-comic', '--md-sys-color-tertiary'],
+    ['--md-sys-color-on-comic', '--md-sys-color-on-tertiary'],
+    ['--md-sys-color-comic-container', '--md-sys-color-tertiary-container'],
+    ['--md-sys-color-on-comic-container', '--md-sys-color-on-tertiary-container'],
+    ['--md-sys-color-audio', '--md-sys-color-secondary'],
+    ['--md-sys-color-on-audio', '--md-sys-color-on-secondary'],
+    ['--md-sys-color-audio-container', '--md-sys-color-secondary-container'],
+    ['--md-sys-color-on-audio-container', '--md-sys-color-on-secondary-container'],
+  ]
+  for (const [target, source] of mediaPairs) {
+    const value = tokens[source]
+    if (value) tokens[target] = value
+  }
 }
 
 /**
- * Compute every --mtrl-sys-color-* token this app consumes, purely in memory.
+ * Compute MD3 Expressive (`--md-sys-color-*`) tokens for a theme in memory.
  * Shared by applyThemeClasses, scoped dark surfaces (comic reader), and the
- * pre-hydration bootstrap script so first paint already has the right colors.
- * Never read scheme.*-fixed or scheme.*Dim getters: under spec 2025 in
- * material@3.20.2 they either recurse infinitely or are undefined.
+ * pre-hydration bootstrap script so first paint already has exact colors.
  */
 export function computeThemeTokens(theme: ReaderTheme): Record<string, string> {
-  const mode = theme === 'dark' ? 'dark' : 'light'
-  const scheme = createScheme(THEME_SEEDS[theme], {
-    variant: tonalSpot,
-    mode,
-    contrast: 0,
-    spec: THEME_SPEC,
-  })
-  const tokens: Record<string, string> = {}
-  const collector: MinimalStyleTarget = {
-    style: {
-      setProperty: (name, value) => {
-        tokens[name] = value
-      },
-    },
-  }
-  applyScheme(scheme, collector as unknown as HTMLElement)
-
-  for (const role of HARMONIZED_STATUS_ROLES) {
-    const pair = deriveStatusContainerPair(tokens[`--mtrl-sys-color-${role}`], mode)
-    if (pair) {
-      tokens[`--mtrl-sys-color-${role}-container`] = pair.container
-      tokens[`--mtrl-sys-color-on-${role}-container`] = pair.onContainer
-    }
-  }
-
-  tokens['--mtrl-sys-color-background'] = tokens['--mtrl-sys-color-surface']
-  tokens['--mtrl-sys-color-on-background'] = tokens['--mtrl-sys-color-on-surface']
+  const isDark = theme === 'dark'
+  const tokens = collectSchemeTokens(buildScheme(THEME_SEEDS[theme], isDark))
+  applyStatusAndMediaTokens(tokens, isDark)
   return tokens
 }
 
 export type ThemeBootstrapEntry = {
+  color: string
+  scheme: 'light' | 'dark'
   mode: 'light' | 'dark'
   meta: string
   tokens: Record<string, string>
 }
 
 export function getThemeBootstrapMap(): Record<ReaderTheme, ThemeBootstrapEntry> {
-  const themes: ReaderTheme[] = ['light', 'paper', 'dark']
-  const entries = themes.map(theme => {
+  const list: ReaderTheme[] = ['light', 'paper', 'dark']
+  const entries = list.map(theme => {
+    const mode = (theme === 'dark' ? 'dark' : 'light') as 'light' | 'dark'
     const tokens = computeThemeTokens(theme)
     return [theme, {
-      mode: (theme === 'dark' ? 'dark' : 'light') as 'light' | 'dark',
-      meta: tokens['--mtrl-sys-color-surface'],
+      color: THEME_SEEDS[theme],
+      scheme: mode,
+      mode,
+      meta: tokens['--md-sys-color-surface'],
       tokens,
     }] as const
   })
   return Object.fromEntries(entries) as Record<ReaderTheme, ThemeBootstrapEntry>
 }
 
-let lastAppliedKey = ''
+let lastAppliedTheme: ReaderTheme | '' = ''
 
 export function applyThemeClasses(theme: ReaderTheme): void {
   if (typeof document === 'undefined') return
@@ -117,21 +137,27 @@ export function applyThemeClasses(theme: ReaderTheme): void {
   root.setAttribute('data-theme', theme === 'paper' ? 'paper' : 'legado')
   root.style.colorScheme = mode
 
-  const key = `${theme}:${mode}`
-  if (key !== lastAppliedKey) {
-    // MD3 Expressive 2025 (tonalSpot): primary/secondary/tertiary roles and
-    // harmonized status containers hold >= 6.02:1 contrast; errorContainer /
-    // onErrorContainer holds >= 4.54:1 (WCAG AA) across light, paper, and dark.
+  if (theme !== lastAppliedTheme) {
     const tokens = computeThemeTokens(theme)
+    const style = (root as unknown as MinimalStyleTarget).style
     for (const [name, value] of Object.entries(tokens)) {
-      root.style.setProperty(name, value)
+      style.setProperty(name, value)
     }
-    lastAppliedKey = key
+    lastAppliedTheme = theme
+  }
+
+  // Keep the app-level <m3e-theme> in sync so spring tokens and internal state agree.
+  const m3eTheme = document.querySelector('m3e-theme')
+  if (m3eTheme) {
+    m3eTheme.setAttribute('variant', 'tonal-spot')
+    m3eTheme.setAttribute('motion', 'expressive')
+    m3eTheme.setAttribute('scheme', mode)
+    m3eTheme.setAttribute('color', THEME_SEEDS[theme])
   }
 
   const meta = document.querySelector('meta[name="theme-color"]')
   if (meta) {
-    const surfaceColor = root.style.getPropertyValue('--mtrl-sys-color-surface').trim()
-    if (surfaceColor) meta.setAttribute('content', surfaceColor)
+    const surface = computeThemeTokens(theme)['--md-sys-color-surface']
+    if (surface) meta.setAttribute('content', surface)
   }
 }

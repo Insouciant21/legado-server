@@ -1,9 +1,12 @@
-import { FormEvent, useState } from 'react'
+import { useEffect, useRef, useState, type SubmitEvent } from 'react'
+import { M3eButton } from '@m3e/react/button'
+import { M3eCard } from '@m3e/react/card'
+import { M3eLoadingIndicator } from '@m3e/react/loading-indicator'
+import { M3eTextField, type M3eTextFieldElement } from '@m3e/react/text-field'
 import { useTranslation } from 'react-i18next'
 import { api, setCsrfToken } from './api'
 import { Icon } from './icons'
 import { Logo } from './Logo'
-import { M3Alert, M3Button, M3Card, M3TextField } from './ui/m3'
 
 export interface LoginProps {
   onLogin: () => void
@@ -14,9 +17,19 @@ export function Login({ onLogin }: LoginProps) {
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const passwordRef = useRef<M3eTextFieldElement>(null)
 
-  const submit = async (event: FormEvent) => {
+  useEffect(() => {
+    const field = passwordRef.current
+    if (!field) return
+    void field.updateComplete.then(() => {
+      if (field.isConnected) field.focus()
+    })
+  }, [])
+
+  const submit = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault()
+    if (busy) return
     setBusy(true)
     setError('')
     try {
@@ -32,48 +45,68 @@ export function Login({ onLogin }: LoginProps) {
 
   return (
     <main className="m3-center-page">
-      <M3Card variant="outlined" className="m3-auth-card">
-        <form onSubmit={submit} className="m3-stack" style={{ gap: 20 }}>
-          <div className="m3-stack" style={{ alignItems: 'center', textAlign: 'center', gap: 10 }}>
-            <div
-              style={{
-                width: 64,
-                height: 64,
-                borderRadius: 20,
-                backgroundColor: 'var(--mtrl-sys-color-primary-container)',
-                color: 'var(--mtrl-sys-color-on-primary-container)',
-                display: 'grid',
-                placeItems: 'center',
-              }}
-            >
-              <Logo size={36} />
+      <M3eCard variant="outlined" className="m3-card m3-card-outlined m3-auth-card">
+        <div className="m3-card-body">
+          <form onSubmit={submit} className="m3-stack" style={{ gap: 20 }}>
+            <div className="m3-stack" style={{ alignItems: 'center', textAlign: 'center', gap: 10 }}>
+              <div
+                style={{
+                  width: 64,
+                  height: 64,
+                  borderRadius: 20,
+                  backgroundColor: 'var(--md-sys-color-primary-container)',
+                  color: 'var(--md-sys-color-on-primary-container)',
+                  display: 'grid',
+                  placeItems: 'center',
+                }}
+              >
+                <Logo size={36} />
+              </div>
+              <h1 className="m3-title-lg">{t('login.brand')}</h1>
             </div>
-            <h1 className="m3-title-lg">{t('login.brand')}</h1>
-          </div>
 
-          <M3TextField
-            autoFocus
-            type="password"
-            togglePassword
-            label={t('login.password')}
-            placeholder={t('login.passwordPlaceholder')}
-            value={password}
-            onChange={setPassword}
-            icon={<Icon name="key" size={18} />}
-            required
-          />
+            <M3eTextField
+              ref={passwordRef}
+              className="m3-text-field"
+              type="password"
+              passwordToggle
+              showPasswordLabel="显示密码"
+              hidePasswordLabel="隐藏密码"
+              value={password}
+              label={t('login.password')}
+              placeholder={t('login.passwordPlaceholder')}
+              required
+              onInput={event => setPassword((event.currentTarget as M3eTextFieldElement).value)}
+            >
+              <Icon slot="prefix" name="key" size={18} />
+            </M3eTextField>
 
-          {error && (
-            <M3Alert tone="error" icon={<Icon name="alert" size={18} />}>
-              {error}
-            </M3Alert>
-          )}
+            {error && (
+              <div className="m3-card m3-alert-card m3-alert-error">
+                <div role="alert" className="m3-alert">
+                  <span className="m3-alert-icon">
+                    <Icon name="alert" size={18} />
+                  </span>
+                  <div className="m3-alert-body">
+                    <div className="m3-alert-content">{error}</div>
+                  </div>
+                </div>
+              </div>
+            )}
 
-          <M3Button type="submit" variant="filled" fullWidth loading={busy}>
-            {busy ? t('login.submitting') : t('login.submit')}
-          </M3Button>
-        </form>
-      </M3Card>
+            <M3eButton
+              variant="filled"
+              size="small"
+              type="submit"
+              loading={busy}
+              className="m3-btn m3-btn-full"
+            >
+              <M3eLoadingIndicator slot="loading-indicator" />
+              {busy ? t('login.submitting') : t('login.submit')}
+            </M3eButton>
+          </form>
+        </div>
+      </M3eCard>
     </main>
   )
 }

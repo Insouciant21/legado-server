@@ -1,10 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { CSSProperties } from 'react'
+import { M3eButton } from '@m3e/react/button'
+import { M3eIconButton } from '@m3e/react/icon-button'
+import { M3eLoadingIndicator } from '@m3e/react/loading-indicator'
 import { api, ApiRequestError, type LocalComicPage } from '../../api'
 import { Icon } from '../../icons'
 import type { OpenBook } from '../../openBook'
 import { computeThemeTokens } from '../../theme'
 import { toast } from '../../Toast'
-import { M3Alert, M3Button, M3IconButton, M3Spinner, M3Tag } from '../../ui/m3'
 
 const DARK_COMIC_TOKENS = computeThemeTokens('dark')
 const DARK_COMIC_STYLE = DARK_COMIC_TOKENS as CSSProperties
@@ -240,8 +243,8 @@ export function LocalComicViewer({ openBook, onClose, onBookChange }: Props) {
         display: 'flex',
         flexDirection: 'column',
         height: '100dvh',
-        background: 'var(--mtrl-sys-color-surface)',
-        color: 'var(--mtrl-sys-color-on-surface)',
+        background: 'var(--md-sys-color-surface)',
+        color: 'var(--md-sys-color-on-surface)',
         colorScheme: 'dark',
       }}
     >
@@ -250,56 +253,103 @@ export function LocalComicViewer({ openBook, onClose, onBookChange }: Props) {
         style={{
           padding: '8px 14px',
           gap: 10,
-          borderBottom: '1px solid var(--mtrl-sys-color-outline-variant)',
-          background: 'var(--mtrl-sys-color-surface-container)',
+          borderBottom: '1px solid var(--md-sys-color-outline-variant)',
+          background: 'var(--md-sys-color-surface-container)',
           flexShrink: 0,
         }}
       >
         <div className="m3-row m3-gap-2" style={{ minWidth: 0, flex: 1 }}>
-          <M3IconButton size="sm" onClick={handleClose} aria-label="返回书架">
+          <M3eIconButton
+            variant="standard"
+            size="extra-small"
+            aria-label="返回书架"
+            className="m3-icon-btn m3-icon-btn-sm"
+            onClick={e => {
+              if (e.defaultPrevented) return
+              handleClose?.()
+            }}
+          >
             <Icon name="arrowLeft" size={18} />
-          </M3IconButton>
+          </M3eIconButton>
           <span className="m3-title-sm m3-truncate">{openBook.details.name}</span>
-          <M3Tag tone="primary">{extLabel}</M3Tag>
+          <span className="m3-tag m3-tag-tonal m3-tag-primary">
+            <span className="m3-tag-label">{extLabel}</span>
+          </span>
         </div>
 
         <div className="m3-row m3-gap-2" style={{ flexShrink: 0 }}>
-          <M3Button
-            size="xs"
+          <M3eButton
             variant="outlined"
-            tone="neutral"
-            onClick={() => setViewMode(m => (m === 'single' ? 'scroll' : 'single'))}
+            size="extra-small"
+            type="button"
+            data-tone="neutral"
+            className="m3-btn m3-btn-xs"
+            onClick={e => {
+              if (e.defaultPrevented) return
+              setViewMode(m => (m === 'single' ? 'scroll' : 'single'))
+            }}
           >
             {viewMode === 'single' ? '切换下拉模式' : '切换翻页模式'}
-          </M3Button>
-          <M3Button
-            size="xs"
+          </M3eButton>
+          <M3eButton
             variant="tonal"
-            icon={<Icon name="download" size={14} />}
-            onClick={() => {
+            size="extra-small"
+            type="button"
+            className="m3-btn m3-btn-xs"
+            onClick={e => {
+              if (e.defaultPrevented) return
               const a = document.createElement('a')
               a.href = downloadUrl
               a.download = `${openBook.details.name}.${openBook.localFileExt || 'cbz'}`
               a.click()
             }}
           >
+            <span slot="icon" className="m3-slot-icon">
+              {<Icon name="download" size={14} />}
+            </span>
             下载原文件
-          </M3Button>
+          </M3eButton>
         </div>
       </header>
 
       <main
         ref={scrollContainerRef}
-        style={{ flex: 1, minHeight: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column', alignItems: 'center' }}
+        style={{
+          flex: 1,
+          minHeight: 0,
+          overflowY: 'auto',
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+        }}
       >
         {loading ? (
           <div className="m3-row m3-gap-2" style={{ margin: 'auto' }}>
-            <M3Spinner size={22} />
+            <M3eLoadingIndicator
+              variant="uncontained"
+              aria-label="Loading"
+              className="m3-loading-indicator"
+              style={
+                {
+                  '--m3e-loading-indicator-active-indicator-size': '22px',
+                  '--m3e-loading-indicator-container-size': '22px',
+                  width: '22px',
+                  height: '22px',
+                  flexShrink: 0,
+                } as CSSProperties
+              }
+            />
             <span>正在加载漫画页面…</span>
           </div>
         ) : error ? (
           <div style={{ margin: 'auto', maxWidth: 420, padding: 16 }}>
-            <M3Alert tone="error">{error}</M3Alert>
+            <div className="m3-card m3-alert-card m3-alert-error">
+              <div role="alert" className="m3-alert">
+                <div className="m3-alert-body">
+                  <div className="m3-alert-content">{error}</div>
+                </div>
+              </div>
+            </div>
           </div>
         ) : pages.length === 0 ? (
           <div style={{ margin: 'auto', opacity: 0.7 }}>未在漫画归档中找到图片</div>
@@ -340,7 +390,9 @@ export function LocalComicViewer({ openBook, onClose, onBookChange }: Props) {
               <div
                 key={p.index}
                 data-page-index={idx}
-                ref={el => { pageRefs.current[idx] = el }}
+                ref={el => {
+                  pageRefs.current[idx] = el
+                }}
                 onClick={() => {
                   setCurrentIndex(idx)
                   scheduleProgressSave(idx, pages.length)
@@ -365,14 +417,25 @@ export function LocalComicViewer({ openBook, onClose, onBookChange }: Props) {
           style={{
             padding: '8px 14px',
             gap: 12,
-            borderTop: '1px solid var(--mtrl-sys-color-outline-variant)',
-            background: 'var(--mtrl-sys-color-surface-container)',
+            borderTop: '1px solid var(--md-sys-color-outline-variant)',
+            background: 'var(--md-sys-color-surface-container)',
             flexShrink: 0,
           }}
         >
-          <M3Button size="xs" variant="outlined" tone="neutral" disabled={currentIndex <= 0} onClick={() => goToIndex(currentIndex - 1)}>
+          <M3eButton
+            variant="outlined"
+            size="extra-small"
+            type="button"
+            disabled={currentIndex <= 0}
+            data-tone="neutral"
+            className="m3-btn m3-btn-xs"
+            onClick={e => {
+              if (e.defaultPrevented || currentIndex <= 0) return
+              goToIndex(currentIndex - 1)
+            }}
+          >
             上一页
-          </M3Button>
+          </M3eButton>
           <div className="m3-row m3-gap-2" style={{ flex: 1, maxWidth: 420 }}>
             <input
               type="range"
@@ -386,9 +449,20 @@ export function LocalComicViewer({ openBook, onClose, onBookChange }: Props) {
               {currentIndex + 1} / {pages.length}
             </span>
           </div>
-          <M3Button size="xs" variant="outlined" tone="neutral" disabled={currentIndex >= pages.length - 1} onClick={() => goToIndex(currentIndex + 1)}>
+          <M3eButton
+            variant="outlined"
+            size="extra-small"
+            type="button"
+            disabled={currentIndex >= pages.length - 1}
+            data-tone="neutral"
+            className="m3-btn m3-btn-xs"
+            onClick={e => {
+              if (e.defaultPrevented || currentIndex >= pages.length - 1) return
+              goToIndex(currentIndex + 1)
+            }}
+          >
             下一页
-          </M3Button>
+          </M3eButton>
         </footer>
       )}
     </div>

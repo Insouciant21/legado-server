@@ -1,19 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import type { ReactNode, CSSProperties } from 'react'
+import { M3eButton } from '@m3e/react/button'
+import { M3eCard } from '@m3e/react/card'
+import { M3eDialog } from '@m3e/react/dialog'
+import { M3eIconButton } from '@m3e/react/icon-button'
+import { M3eLoadingIndicator } from '@m3e/react/loading-indicator'
+import { M3eLinearProgressIndicator } from '@m3e/react/progress-indicator'
+import { M3eTab, M3eTabs } from '@m3e/react/tabs'
+import { M3eTextField, type M3eTextFieldElement } from '@m3e/react/text-field'
 import { useTranslation } from 'react-i18next'
 import { api, SourceHealthCheckItem, SourceSummary } from './api'
 import { confirmDialog } from './ConfirmDialog'
 import { Icon } from './icons'
-import {
-  M3Button,
-  M3Card,
-  M3Dialog,
-  M3IconButton,
-  M3Progress,
-  M3Tabs,
-  M3Tag,
-  M3TextField,
-  type M3TagTone,
-} from './ui/m3'
 
 interface SourceHealthModalProps {
   sources: SourceSummary[]
@@ -163,144 +161,265 @@ export function SourceHealthModal({
   }
 
   return (
-    <M3Dialog
-      open
-      onClose={onClose}
-      size="xl"
-      headline={
-        <div className="m3-between">
-          <div className="m3-row">
-            <Icon name="activity" size={18} className={running ? 'spin' : undefined} />
-            <span>{t('source.healthCheckTitle', '书源体检')}</span>
-            <M3Tag tone="neutral" size="xs">
-              {running ? `${(durationMs / 1000).toFixed(1)}s` : `${stats.total} 源 · ${(durationMs / 1000).toFixed(1)}s`}
-            </M3Tag>
-          </div>
-          <M3IconButton size="sm" onClick={onClose} aria-label="关闭">
-            <Icon name="close" size={18} />
-          </M3IconButton>
-        </div>
-      }
-    >
-      <div className="m3-stack">
-        <M3Progress
-          indeterminate={running}
-          value={progress.total > 0 ? Math.round((progress.checked / progress.total) * 100) : 100}
-        />
-
-        <div className="m3-between m3-wrap m3-gap-2-5">
-          <div style={{ flex: '1 1 300px', minWidth: 0 }}>
-            <M3Tabs
-              value={activeTab}
-              onChange={value => setActiveTab((value as TabFilter) || 'all')}
-              variant="secondary"
-              tabs={[
-                { value: 'all', label: `全部 (${stats.total})` },
-                { value: 'valid', label: `正常 (${stats.valid})` },
-                { value: 'slow', label: `迟缓 (${stats.slow})` },
-                { value: 'failed', label: `失效 (${stats.failed})` },
-              ]}
-            />
-          </div>
-          <M3TextField
-            clearable
-            icon={<Icon name="search" size={15} />}
-            placeholder="筛选结果"
-            value={filterQuery}
-            onChange={setFilterQuery}
-            style={{ width: 220 }}
-          />
-        </div>
-
-        <div className="m3-between m3-wrap m3-gap-2">
-          <div className="m3-row-wrap">
-            <M3Button
-              size="xs"
-              variant="outlined"
-              tone="neutral"
-              icon={<Icon name="refresh" size={14} className={running ? 'spin' : ''} />}
-              onClick={() => void startCheck()}
-              disabled={running || busyAction !== null}
+    <M3eDialog open className="m3-dialog m3-dialog-xl  " onClosed={onClose}>
+      <div slot="header" className="m3-dialog-header-slot">
+        {
+          <div className="m3-between">
+            <div className="m3-row">
+              <Icon name="activity" size={18} className={running ? 'spin' : undefined} />
+              <span>{t('source.healthCheckTitle', '书源体检')}</span>
+              <span className="m3-tag m3-tag-tonal m3-tag-neutral m3-tag-xs">
+                <span className="m3-tag-label">
+                  {running
+                    ? `${(durationMs / 1000).toFixed(1)}s`
+                    : `${stats.total} 源 · ${(durationMs / 1000).toFixed(1)}s`}
+                </span>
+              </span>
+            </div>
+            <M3eIconButton
+              variant="standard"
+              size="extra-small"
+              aria-label="关闭"
+              className="m3-icon-btn m3-icon-btn-sm"
+              onClick={e => {
+                if (e.defaultPrevented) return
+                onClose?.()
+              }}
             >
-              {running ? '体检中…' : '重新全量体检'}
-            </M3Button>
-            {stats.failed > 0 && !running && (
-              <M3Button size="xs" variant="tonal" onClick={handleRetryFailed} disabled={busyAction !== null}>
-                重试失效项 ({stats.failed})
-              </M3Button>
+              <Icon name="close" size={18} />
+            </M3eIconButton>
+          </div>
+        }
+      </div>
+      <div className="m3-dialog-body">
+        <div className="m3-stack">
+          <M3eLinearProgressIndicator
+            variant="wavy"
+            mode={running ? 'indeterminate' : 'determinate'}
+            value={progress.total > 0 ? Math.round((progress.checked / progress.total) * 100) : 100}
+            max={100}
+            style={{ width: '100%' }}
+          />
+
+          <div className="m3-between m3-wrap m3-gap-2-5">
+            <div style={{ flex: '1 1 300px', minWidth: 0 }}>
+              <div className="m3-tabs-wrap">
+                <M3eTabs className="m3-tabs" variant="secondary" stretch={false}>
+                  {(
+                    [
+                      { value: 'all', label: `全部 (${stats.total})` },
+                      { value: 'valid', label: `正常 (${stats.valid})` },
+                      { value: 'slow', label: `迟缓 (${stats.slow})` },
+                      { value: 'failed', label: `失效 (${stats.failed})` },
+                    ] as ReadonlyArray<{ value: string; label: string; icon?: ReactNode; badge?: number }>
+                  ).map(tabItem => (
+                    <M3eTab
+                      key={tabItem.value}
+                      selected={tabItem.value === activeTab}
+                      onClick={() => {
+                        if (tabItem.value !== activeTab) {
+                          setActiveTab((tabItem.value as TabFilter) || 'all')
+                        }
+                      }}
+                    >
+                      {tabItem.icon ? (
+                        <span slot="icon" className="m3-tab-icon">
+                          {tabItem.icon}
+                        </span>
+                      ) : null}
+                      {tabItem.label}
+                      {typeof tabItem.badge === 'number' && tabItem.badge > 0 ? (
+                        <span className="m3-tab-badge">{tabItem.badge > 99 ? '99+' : tabItem.badge}</span>
+                      ) : null}
+                    </M3eTab>
+                  ))}
+                </M3eTabs>
+              </div>
+            </div>
+            <M3eTextField
+              type="text"
+              value={filterQuery}
+              placeholder="筛选结果"
+              clearable
+              onInput={event => setFilterQuery?.((event.currentTarget as M3eTextFieldElement).value)}
+              className="m3-text-field"
+              style={Object.assign({ width: '100%' } as CSSProperties, { width: 220 })}
+            >
+              <span slot="prefix" className="m3-field-prefix-icon">
+                {<Icon name="search" size={15} />}
+              </span>
+            </M3eTextField>
+          </div>
+
+          <div className="m3-between m3-wrap m3-gap-2">
+            <div className="m3-row-wrap">
+              <M3eButton
+                variant="outlined"
+                size="extra-small"
+                type="button"
+                disabled={running || busyAction !== null}
+                data-tone="neutral"
+                className="m3-btn m3-btn-xs"
+                onClick={e => {
+                  if (e.defaultPrevented || running || busyAction !== null) return
+                  void startCheck()
+                }}
+              >
+                <span slot="icon" className="m3-slot-icon">
+                  {<Icon name="refresh" size={14} className={running ? 'spin' : ''} />}
+                </span>
+                {running ? '体检中…' : '重新全量体检'}
+              </M3eButton>
+              {stats.failed > 0 && !running && (
+                <M3eButton
+                  variant="tonal"
+                  size="extra-small"
+                  type="button"
+                  disabled={busyAction !== null}
+                  className="m3-btn m3-btn-xs"
+                  onClick={e => {
+                    if (e.defaultPrevented || busyAction !== null) return
+                    handleRetryFailed?.()
+                  }}
+                >
+                  重试失效项 ({stats.failed})
+                </M3eButton>
+              )}
+            </div>
+            {stats.failed > 0 && (
+              <div className="m3-row-wrap">
+                <M3eButton
+                  variant="outlined"
+                  size="extra-small"
+                  type="button"
+                  loading={busyAction === 'disable_failed'}
+                  disabled={running || busyAction !== null}
+                  data-tone="neutral"
+                  className="m3-btn m3-btn-xs"
+                  onClick={e => {
+                    if (
+                      e.defaultPrevented ||
+                      running ||
+                      busyAction !== null ||
+                      busyAction === 'disable_failed'
+                    )
+                      return
+                    void handleBatchDisableFailed()
+                  }}
+                >
+                  <M3eLoadingIndicator slot="loading-indicator" />
+                  停用失效源 ({stats.failed})
+                </M3eButton>
+                <M3eButton
+                  variant="tonal"
+                  size="extra-small"
+                  type="button"
+                  loading={busyAction === 'delete_failed'}
+                  disabled={running || busyAction !== null}
+                  data-tone="danger"
+                  className="m3-btn m3-btn-xs"
+                  onClick={e => {
+                    if (
+                      e.defaultPrevented ||
+                      running ||
+                      busyAction !== null ||
+                      busyAction === 'delete_failed'
+                    )
+                      return
+                    void handleBatchDeleteFailed()
+                  }}
+                >
+                  <M3eLoadingIndicator slot="loading-indicator" />
+                  删除失效源 ({stats.failed})
+                </M3eButton>
+              </div>
             )}
           </div>
-          {stats.failed > 0 && (
-            <div className="m3-row-wrap">
-              <M3Button
-                size="xs"
-                variant="outlined"
-                tone="neutral"
-                loading={busyAction === 'disable_failed'}
-                onClick={() => void handleBatchDisableFailed()}
-                disabled={running || busyAction !== null}
-              >
-                停用失效源 ({stats.failed})
-              </M3Button>
-              <M3Button
-                size="xs"
-                variant="tonal"
-                tone="danger"
-                loading={busyAction === 'delete_failed'}
-                onClick={() => void handleBatchDeleteFailed()}
-                disabled={running || busyAction !== null}
-              >
-                删除失效源 ({stats.failed})
-              </M3Button>
-            </div>
-          )}
-        </div>
 
-        <div className="m3-stack" style={{ gap: 8, maxHeight: '48vh', overflowY: 'auto' }}>
-          {filteredResults.length === 0 ? (
-            <div className="m3-body-sm m3-muted" style={{ textAlign: 'center', padding: '28px 0' }}>
-              {running ? '检测中…' : '无匹配结果'}
-            </div>
-          ) : (
-            filteredResults.map(item => {
-              let tone: M3TagTone = 'success'
-              let badgeText = '连通正常'
-              if (item.statusCategory === 'slow') {
-                tone = 'warning'
-                badgeText = '响应较慢'
-              } else if (item.statusCategory === 'blocked') {
-                tone = 'warning'
-                badgeText = '访问受限'
-              } else if (item.statusCategory === 'failed') {
-                tone = 'error'
-                badgeText = '连接失效'
-              }
+          <div className="m3-stack" style={{ gap: 8, maxHeight: '48vh', overflowY: 'auto' }}>
+            {filteredResults.length === 0 ? (
+              <div className="m3-body-sm m3-muted" style={{ textAlign: 'center', padding: '28px 0' }}>
+                {running ? '检测中…' : '无匹配结果'}
+              </div>
+            ) : (
+              filteredResults.map(item => {
+                let tone: M3TagTone = 'success'
+                let badgeText = '连通正常'
+                if (item.statusCategory === 'slow') {
+                  tone = 'warning'
+                  badgeText = '响应较慢'
+                } else if (item.statusCategory === 'blocked') {
+                  tone = 'warning'
+                  badgeText = '访问受限'
+                } else if (item.statusCategory === 'failed') {
+                  tone = 'error'
+                  badgeText = '连接失效'
+                }
 
-              return (
-                <M3Card key={item.id} variant="outlined" style={{ padding: '10px 12px' }}>
-                  <div className="m3-between">
-                    <div className="m3-stack m3-flex-1 m3-gap-1">
-                      <div className="m3-row-wrap m3-gap-1-5">
-                        <span className="m3-title-sm m3-truncate">{item.name}</span>
-                        <M3Tag tone={tone} size="xs">{badgeText}</M3Tag>
-                        {item.latencyMs > 0 && <M3Tag tone="neutral" variant="outlined" size="xs">{item.latencyMs}ms</M3Tag>}
-                        {item.statusCode > 0 && <M3Tag tone="neutral" variant="outlined" size="xs">HTTP {item.statusCode}</M3Tag>}
+                return (
+                  <M3eCard
+                    key={item.id}
+                    variant="outlined"
+                    className="m3-card m3-card-outlined"
+                    style={{ '--legado-card-padding': '10px 12px' } as CSSProperties}
+                  >
+                    <div className="m3-card-body">
+                      <div className="m3-between">
+                        <div className="m3-stack m3-flex-1 m3-gap-1">
+                          <div className="m3-row-wrap m3-gap-1-5">
+                            <span className="m3-title-sm m3-truncate">{item.name}</span>
+                            <span
+                              className={['m3-tag', 'm3-tag-' + 'tonal', 'm3-tag-' + tone, 'm3-tag-xs']
+                                .filter(Boolean)
+                                .join(' ')}
+                            >
+                              <span className="m3-tag-label">{badgeText}</span>
+                            </span>
+                            {item.latencyMs > 0 && (
+                              <span className="m3-tag m3-tag-outlined m3-tag-neutral m3-tag-xs">
+                                <span className="m3-tag-label">{item.latencyMs}ms</span>
+                              </span>
+                            )}
+                            {item.statusCode > 0 && (
+                              <span className="m3-tag m3-tag-outlined m3-tag-neutral m3-tag-xs">
+                                <span className="m3-tag-label">HTTP {item.statusCode}</span>
+                              </span>
+                            )}
+                          </div>
+                          <span className="m3-body-xs m3-muted m3-mono m3-truncate" title={item.id}>
+                            {item.id}
+                          </span>
+                          {item.error && (
+                            <span className="m3-body-xs" style={{ color: 'var(--md-sys-color-error)' }}>
+                              {item.error}
+                            </span>
+                          )}
+                        </div>
+                        <M3eIconButton
+                          variant="standard"
+                          size="extra-small"
+                          disabled={running}
+                          title="单独重测"
+                          aria-label="单独重测"
+                          className="m3-icon-btn m3-icon-btn-sm"
+                          onClick={e => {
+                            if (e.defaultPrevented || running) return
+                            void startCheck([item.id])
+                          }}
+                        >
+                          <Icon name="refresh" size={15} />
+                        </M3eIconButton>
                       </div>
-                      <span className="m3-body-xs m3-muted m3-mono m3-truncate" title={item.id}>{item.id}</span>
-                      {item.error && (
-                        <span className="m3-body-xs" style={{ color: 'var(--mtrl-sys-color-error)' }}>{item.error}</span>
-                      )}
                     </div>
-                    <M3IconButton size="sm" onClick={() => void startCheck([item.id])} disabled={running} title="单独重测">
-                      <Icon name="refresh" size={15} />
-                    </M3IconButton>
-                  </div>
-                </M3Card>
-              )
-            })
-          )}
+                  </M3eCard>
+                )
+              })
+            )}
+          </div>
         </div>
       </div>
-    </M3Dialog>
+    </M3eDialog>
   )
 }
+
+type M3TagTone = 'primary' | 'secondary' | 'tertiary' | 'success' | 'warning' | 'error' | 'neutral' | 'comic' | 'audio'

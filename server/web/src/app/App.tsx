@@ -1,4 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import type { CSSProperties } from 'react'
+import { M3eLoadingIndicator } from '@m3e/react/loading-indicator'
 import { useTranslation } from 'react-i18next'
 import { api, ApiRequestError, BookDetails, BookshelfItem, buildOfflineFallbackBook, Chapter, ReadingProgress, setCsrfToken, SourceSummary } from '../api'
 import { AppHeader } from '../AppHeader'
@@ -29,7 +31,7 @@ import { applyThemeClasses } from '../theme'
 import { initAppHistory, pushHistoryUrl, replaceHistoryUrl } from '../appHistory'
 import { cancelAllConfirmDialogs, ConfirmDialogHost, isConfirmDialogOpen } from '../ConfirmDialog'
 import { toast, ToastContainer } from '../Toast'
-import { M3Spinner } from '../ui/m3'
+
 import { VerificationPanel } from '../VerificationPanel'
 import '../i18n'
 
@@ -724,7 +726,20 @@ export default function App() {
   const loadingFallback = (
     <main className="app-loading">
       <div className="m3-row m3-gap-2-5">
-        <M3Spinner size={22} />
+        <M3eLoadingIndicator
+          variant="uncontained"
+          aria-label="Loading"
+          className="m3-loading-indicator"
+          style={
+            {
+              '--m3e-loading-indicator-active-indicator-size': '22px',
+              '--m3e-loading-indicator-container-size': '22px',
+              width: '22px',
+              height: '22px',
+              flexShrink: 0,
+            } as CSSProperties
+          }
+        />
         <span>{t('common.loading', '正在载入…')}</span>
       </div>
     </main>

@@ -1,7 +1,9 @@
-import React, { Component, ErrorInfo, ReactNode } from 'react'
+import React from 'react'
+import { Component, ErrorInfo, type ReactNode } from 'react'
+import { M3eButton } from '@m3e/react/button'
+import { M3eCard } from '@m3e/react/card'
 import { i18n } from './i18n'
 import { Icon } from './icons'
-import { M3Alert, M3Button, M3Card } from './ui/m3'
 
 interface Props {
   children: ReactNode
@@ -48,25 +50,49 @@ export class ErrorBoundary extends Component<Props, State> {
       }
       return (
         <div className="m3-center-page">
-          <M3Card variant="outlined" className="m3-error-card">
-            <div className="m3-stack m3-gap-4">
-              <M3Alert
-                tone="error"
-                icon={<Icon name="alert" size={18} />}
-                title={i18n.t('errorBoundary.title')}
-              >
-                {this.state.error?.message || i18n.t('errorBoundary.desc')}
-              </M3Alert>
-              <div className="m3-row" style={{ justifyContent: 'center', gap: 10 }}>
-                <M3Button variant="filled" onClick={this.handleReset}>
-                  {i18n.t('errorBoundary.retry')}
-                </M3Button>
-                <M3Button variant="outlined" onClick={this.handleBackToShelf}>
-                  {i18n.t('errorBoundary.backHome')}
-                </M3Button>
+          <M3eCard variant="outlined" className="m3-card m3-card-outlined m3-error-card">
+            <div className="m3-card-body">
+              <div className="m3-stack m3-gap-4">
+                <div className="m3-card m3-alert-card m3-alert-error">
+                  <div role="alert" className="m3-alert">
+                    <span className="m3-alert-icon">{<Icon name="alert" size={18} />}</span>
+                    <div className="m3-alert-body">
+                      <div className="m3-alert-title">{i18n.t('errorBoundary.title')}</div>
+                      <div className="m3-alert-content">
+                        {this.state.error?.message || i18n.t('errorBoundary.desc')}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                <div className="m3-row" style={{ justifyContent: 'center', gap: 10 }}>
+                  <M3eButton
+                    variant="filled"
+                    size="small"
+                    type="button"
+                    className="m3-btn"
+                    onClick={e => {
+                      if (e.defaultPrevented) return
+                      this.handleReset?.()
+                    }}
+                  >
+                    {i18n.t('errorBoundary.retry')}
+                  </M3eButton>
+                  <M3eButton
+                    variant="outlined"
+                    size="small"
+                    type="button"
+                    className="m3-btn"
+                    onClick={e => {
+                      if (e.defaultPrevented) return
+                      this.handleBackToShelf?.()
+                    }}
+                  >
+                    {i18n.t('errorBoundary.backHome')}
+                  </M3eButton>
+                </div>
               </div>
             </div>
-          </M3Card>
+          </M3eCard>
         </div>
       )
     }
