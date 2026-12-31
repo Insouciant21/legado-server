@@ -4,13 +4,13 @@ import { M3eButton } from '@m3e/react/button'
 import { M3eCard } from '@m3e/react/card'
 import { M3eCheckbox } from '@m3e/react/checkbox'
 import { M3eDialog } from '@m3e/react/dialog'
-import { M3eDropdown, type M3eDropdownElement } from '@m3e/react/dropdown'
 import { M3eIconButton } from '@m3e/react/icon-button'
 import { M3eLoadingIndicator } from '@m3e/react/loading-indicator'
 import { M3eOption } from '@m3e/react/option'
 import { M3eLinearProgressIndicator } from '@m3e/react/progress-indicator'
 import { M3eTextField, type M3eTextFieldElement } from '@m3e/react/text-field'
 import { useTranslation } from 'react-i18next'
+import { M3eDropdown, type M3eDropdownElement } from '../../Dropdown'
 import { api, SourceGroupSummary, SourceSummary } from '../../api'
 import { BookCover } from '../../BookCover'
 import { CacheConcurrencyDialog } from '../../CacheConcurrencyDialog'
@@ -933,6 +933,7 @@ export default function LibraryPage({
                 type="text"
                 value={search.filters.query}
                 placeholder={t('library.filterPlaceholder', '筛选结果')}
+                hideSubscript="always"
                 clearable
                 onInput={event => {
                   const value = (event.currentTarget as M3eTextFieldElement).value
@@ -951,6 +952,7 @@ export default function LibraryPage({
               <M3eDropdown
                 value={search.filters.sortMode}
                 aria-label={t('library.sortLabel', '排序')}
+                hideSubscript="always"
                 className="m3-select-inner"
                 style={Object.assign({ width: '100%', '--md-sys-density-scale': '0' } as CSSProperties, {
                   width: 140,
@@ -982,6 +984,7 @@ export default function LibraryPage({
               <M3eDropdown
                 value={String(search.filters.minimumSources)}
                 aria-label={t('header.sources', '书源')}
+                hideSubscript="always"
                 className="m3-select-inner"
                 style={Object.assign({ width: '100%', '--md-sys-density-scale': '0' } as CSSProperties, {
                   width: 132,

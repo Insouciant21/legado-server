@@ -1019,6 +1019,7 @@ export function VerificationPanel() {
                             type="text"
                             value={keyInput}
                             placeholder="Enter"
+                            hideSubscript="always"
                             disabled={!canInteract}
                             onInput={event =>
                               setKeyInput?.((event.currentTarget as M3eTextFieldElement).value)

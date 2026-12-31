@@ -584,17 +584,33 @@ m3e-tab {
   display: none;
 }
 
-m3e-nav-rail.m3-nav-rail {
-  --m3e-nav-rail-top-space: 4px;
-  --m3e-nav-rail-bottom-space: 12px;
+.m3-nav-rail {
   flex: 1 1 auto;
   min-height: 0;
-  position: relative;
+}
+
+m3e-nav-rail.m3-nav-rail {
+  --m3e-nav-rail-top-space: 4px;
+  --m3e-nav-rail-inline-padding: var(--legado-rail-inline-padding);
+  --m3e-nav-rail-bottom-space: 12px;
   background-color: transparent;
 }
 
+m3e-nav-menu.m3-nav-rail {
+  /* The menu item offsets its leading icon by 8px inside its padding. */
+  --m3e-nav-menu-item-padding: calc(var(--legado-rail-item-padding) + 8px);
+  --m3e-nav-menu-item-spacing: var(--legado-rail-item-gap);
+  --m3e-nav-menu-item-height: 48px;
+  --m3e-nav-menu-item-font-size: 0.875rem;
+  --m3e-nav-menu-item-line-height: 20px;
+  --m3e-nav-menu-padding-top: 4px;
+  --m3e-nav-menu-padding-bottom: 12px;
+  --m3e-nav-menu-padding-left: var(--legado-rail-inline-padding);
+  --m3e-nav-menu-padding-right: var(--legado-rail-inline-padding);
+}
+
 .m3-desktop-rail .m3-rail-header {
-  padding: 14px 12px 12px;
+  padding: 14px var(--legado-rail-inline-padding) 12px;
   justify-content: space-between;
   gap: 6px;
   flex-shrink: 0;
@@ -612,30 +628,51 @@ m3e-nav-rail.m3-nav-rail {
   min-width: 0;
 }
 
-.m3-rail-brand-btn {
-  display: inline-flex;
+.m3-rail-brand-btn,
+.m3-rail-footer-btn {
+  display: flex;
   align-items: center;
-  gap: 10px;
-  min-height: 48px;
-  padding: 6px 12px;
-  margin-inline-start: 0;
+  gap: var(--legado-rail-item-gap);
+  min-width: 0;
+  padding: 0 var(--legado-rail-item-padding);
   border: none;
   border-radius: 9999px;
   background: transparent;
   color: var(--md-sys-color-on-surface);
+  font: inherit;
+  text-align: start;
   cursor: pointer;
-  max-width: 176px;
 }
 
-.m3-rail-brand-btn:hover {
-  background-color: color-mix(in srgb, var(--md-sys-color-on-surface) 8%, transparent);
+.m3-rail-brand-btn {
+  min-height: 48px;
 }
 
-.m3-rail-brand-btn:active {
-  background-color: color-mix(in srgb, var(--md-sys-color-on-surface) 12%, transparent);
+.m3-rail-brand-btn > svg,
+.m3-rail-footer-btn > m3e-icon {
+  flex: none;
 }
 
-.m3-rail-brand-btn:focus-visible {
+.m3-rail-footer-btn {
+  min-height: 44px;
+  font-size: 0.875rem;
+  font-weight: 500;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.m3-rail-footer-btn[data-tone="danger"] {
+  color: var(--md-sys-color-error);
+}
+
+:is(.m3-rail-brand-btn, .m3-rail-footer-btn):hover {
+  background-color: color-mix(in srgb, currentColor 8%, transparent);
+}
+
+:is(.m3-rail-brand-btn, .m3-rail-footer-btn):active {
+  background-color: color-mix(in srgb, currentColor 12%, transparent);
+}
+
+:is(.m3-rail-brand-btn, .m3-rail-footer-btn):focus-visible {
   outline: 3px solid var(--md-sys-color-secondary);
   outline-offset: 2px;
 }
@@ -651,12 +688,8 @@ m3e-nav-rail.m3-nav-rail {
 
 .m3-desktop-rail[data-expanded='true'] .m3-rail-footer {
   align-items: stretch;
-  gap: 14px;
-  padding: 10px 16px 14px;
-}
-
-.m3-rail-footer-btn {
-  justify-content: flex-start;
+  gap: 6px;
+  padding-inline: var(--legado-rail-inline-padding);
 }
 
 m3e-app-bar.m3-mobile-app-bar {
@@ -738,6 +771,9 @@ m3e-nav-bar.m3-mobile-nav-bar {
   }
 
   .m3-desktop-rail {
+    --legado-rail-inline-padding: 12px;
+    --legado-rail-item-padding: 12px;
+    --legado-rail-item-gap: 10px;
     --m3e-nav-rail-compact-width: 88px;
     --m3e-nav-rail-expanded-width: 212px;
     display: flex;
@@ -3035,6 +3071,7 @@ m3e-tabs.m3-tabs {
 .m3-tab-icon {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
 }
 
 .m3-tab-badge {
@@ -3154,17 +3191,6 @@ m3e-loading-indicator.m3-loading-indicator {
   border-radius: 9999px;
   background-color: var(--md-sys-color-error);
   flex-shrink: 0;
-}
-
-/* Vertical (compact rail / bottom bar) label spacing */
-.m3-desktop-rail m3e-nav-item .m3-nav-item-label {
-  flex-direction: row;
-}
-
-/* Rail footer buttons align icon + text left */
-.m3-rail-footer m3e-button.m3-rail-footer-btn {
-  width: 100%;
-  justify-content: flex-start;
 }
 
 /* Dialog overlay & content tweaks: body breathing room inside m3e scroll-container */

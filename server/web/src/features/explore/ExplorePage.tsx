@@ -4,7 +4,6 @@ import type { ReactNode, CSSProperties } from 'react'
 import { M3eButton } from '@m3e/react/button'
 import { M3eCard } from '@m3e/react/card'
 import { M3eDialog } from '@m3e/react/dialog'
-import { M3eDropdown, type M3eDropdownElement } from '@m3e/react/dropdown'
 import { M3eIconButton } from '@m3e/react/icon-button'
 import { M3eLoadingIndicator } from '@m3e/react/loading-indicator'
 import { M3eMenu, M3eMenuGap, M3eMenuItem } from '@m3e/react/menu'
@@ -17,6 +16,7 @@ import {
   SourceSummary,
   UNGROUPED_SOURCE_GROUP,
 } from '../../api'
+import { M3eDropdown, type M3eDropdownElement } from '../../Dropdown'
 import { BookCover } from '../../BookCover'
 import { pushHistoryUrl, replaceHistoryUrl } from '../../appHistory'
 import { confirmDialog } from '../../ConfirmDialog'

@@ -1,8 +1,8 @@
 import { M3eAssistChip, M3eFilterChip } from '@m3e/react/chips'
-import { M3eDropdown, type M3eDropdownElement } from '@m3e/react/dropdown'
 import { M3eOption } from '@m3e/react/option'
 
 import { useTranslation } from 'react-i18next'
+import { M3eDropdown, type M3eDropdownElement } from './Dropdown'
 import { SourceGroupSummary, SourceSummary, UNGROUPED_SOURCE_GROUP } from './api'
 import { decodeDropdownValue, encodeDropdownValue } from './dropdownValue'
 import { Icon } from './icons'

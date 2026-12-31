@@ -4,7 +4,6 @@ import { M3eButton } from '@m3e/react/button'
 import { M3eCard } from '@m3e/react/card'
 import { M3eDialog } from '@m3e/react/dialog'
 import { M3eDivider } from '@m3e/react/divider'
-import { M3eDropdown, type M3eDropdownElement } from '@m3e/react/dropdown'
 import { M3eIconButton } from '@m3e/react/icon-button'
 import { M3eLoadingIndicator } from '@m3e/react/loading-indicator'
 import { M3eOption } from '@m3e/react/option'
@@ -21,6 +20,7 @@ import {
   SourceSummary,
   streamSearch,
 } from '../../api'
+import { M3eDropdown, type M3eDropdownElement } from '../../Dropdown'
 import { confirmDialog } from '../../ConfirmDialog'
 import { BookCover } from '../../BookCover'
 import { CacheConcurrencyDialog } from '../../CacheConcurrencyDialog'
@@ -323,6 +323,7 @@ export function BookInfoEditModal({
                     type="text"
                     value={searchKeyword}
                     placeholder={t('shelf.metaSearchPlaceholder', '输入书名搜索书源')}
+                    hideSubscript="always"
                     onInput={event => setSearchKeyword?.((event.currentTarget as M3eTextFieldElement).value)}
                     onKeyDown={e => {
                       if (e.defaultPrevented) return
@@ -1029,6 +1030,7 @@ export function BookManageModal({
               <M3eDropdown
                 value={encodeDropdownValue(item.groupName ?? '')}
                 aria-label={t('shelf.modifyGroup', '修改所属分组')}
+                hideSubscript="always"
                 className="m3-select-inner"
                 style={Object.assign({ width: '100%', '--md-sys-density-scale': '0' } as CSSProperties, {
                   width: 150,
@@ -1560,6 +1562,7 @@ export function GroupManageModal({
               type="text"
               value={newGroupName}
               placeholder={t('shelf.groupNamePlaceholder', '输入新分组名称')}
+              hideSubscript="always"
               disabled={adding || busy}
               onInput={event => setNewGroupName?.((event.currentTarget as M3eTextFieldElement).value)}
               className="m3-text-field"
@@ -1607,6 +1610,7 @@ export function GroupManageModal({
                         <M3eTextField
                           type="text"
                           value={editingName}
+                          hideSubscript="always"
                           onInput={event =>
                             setEditingName?.((event.currentTarget as M3eTextFieldElement).value)
                           }

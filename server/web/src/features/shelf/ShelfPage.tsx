@@ -4,7 +4,6 @@ import { M3eButton } from '@m3e/react/button'
 import { M3eCard } from '@m3e/react/card'
 import { M3eCheckbox } from '@m3e/react/checkbox'
 import { M3eFilterChip } from '@m3e/react/chips'
-import { M3eDropdown, type M3eDropdownElement } from '@m3e/react/dropdown'
 import { M3eIcon } from '@m3e/react/icon'
 import { M3eIconButton } from '@m3e/react/icon-button'
 import { M3eLoadingIndicator } from '@m3e/react/loading-indicator'
@@ -25,6 +24,7 @@ import {
   SearchResult,
   SourceSummary,
 } from '../../api'
+import { M3eDropdown, type M3eDropdownElement } from '../../Dropdown'
 import { confirmDialog } from '../../ConfirmDialog'
 import { AutomationCenter } from '../../AutomationCenter'
 import { BookCover } from '../../BookCover'
