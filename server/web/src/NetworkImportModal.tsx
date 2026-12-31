@@ -17,6 +17,7 @@ import { useTranslation } from 'react-i18next'
 import { M3eDropdown, type M3eDropdownElement } from '@m3e/react/dropdown'
 import { api, type ImportResponse, type NetworkImportPreview } from './api'
 import './icons'
+import { openMenuOnArrowDown } from './ui/menuKeyboard'
 
 const NO_GROUP = ''
 const NEW_GROUP = '\u0000new'
@@ -164,6 +165,7 @@ export const NetworkImportModal: React.FC<NetworkImportModalProps> = ({
                 size="extra-small"
                 aria-label={t('common.more', '更多')}
                 className="m3-icon-btn m3-icon-btn-sm"
+                onKeyDown={openMenuOnArrowDown}
               >
                 <M3eIcon variant="rounded" name="more_horiz" />
                 <M3eMenuTrigger htmlFor={menuId} />

@@ -26,6 +26,7 @@ import { SourceLoginModal } from '../../SourceLoginModal'
 import { toast } from '../../Toast'
 
 import { SourceEditor } from './SourceEditor'
+import { openMenuOnArrowDown } from '../../ui/menuKeyboard'
 
 type StatusFilter = 'all' | 'enabled' | 'disabled' | 'login'
 
@@ -350,6 +351,7 @@ export default function SourcesPage({
             type="button"
             loading={importing}
             className="m3-btn m3-btn-sm"
+            onKeyDown={openMenuOnArrowDown}
           >
             <M3eLoadingIndicator slot="loading-indicator" />
             <span slot="icon" className="m3-slot-icon">

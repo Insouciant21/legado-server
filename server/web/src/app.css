@@ -1128,12 +1128,13 @@ mark.legado-highlight {
 }
 
 m3e-list-item > m3e-button {
+  width: 100%;
   min-width: 0;
-  max-width: 100%;
 }
 
 .m3-source-row-label {
   display: block;
+  width: 100%;
   min-width: 0;
   text-align: start;
 }

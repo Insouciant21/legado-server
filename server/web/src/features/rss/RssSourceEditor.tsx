@@ -22,6 +22,7 @@ import { SourceLoginModal } from '../../SourceLoginModal'
 import { toast } from '../../Toast'
 
 import { RssDebugModal } from './RssDebugModal'
+import { openMenuOnArrowDown } from '../../ui/menuKeyboard'
 
 type Props = {
   detail: RssSourceDetail | null
@@ -383,6 +384,7 @@ export function RssSourceEditor({
                     size="extra-small"
                     aria-label="更多操作"
                     className="m3-icon-btn m3-icon-btn-sm"
+                    onKeyDown={openMenuOnArrowDown}
                   >
                     <M3eIcon variant="rounded" name="more_horiz" />
                     <M3eMenuTrigger htmlFor={menuId} />

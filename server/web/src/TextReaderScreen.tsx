@@ -19,6 +19,7 @@ import { clearReaderSessionIfMatches, READER_SESSION_STORAGE_KEY, type ReaderThe
 import { sanitizeImageUrl } from './sourceImport'
 import { SourceLoginModal } from './SourceLoginModal'
 import { toast } from './Toast'
+import { openMenuOnArrowDown } from './ui/menuKeyboard'
 
 type Props = {
   openBook: OpenBook
@@ -467,6 +468,7 @@ export function TextReaderScreen({ openBook, startIndex, onClose, onBookChange, 
                   title="主题"
                   aria-label="切换主题"
                   className="m3-icon-btn"
+                  onKeyDown={openMenuOnArrowDown}
                 >
                   <M3eIcon variant="rounded" name="tune" />
                   <M3eMenuTrigger htmlFor={menuId} />

@@ -41,6 +41,7 @@ import {
 } from '../../ui/flexRowUi'
 
 import { ExploreBookDetailModal } from './ExploreBookDetailModal'
+import { openMenuOnArrowDown } from '../../ui/menuKeyboard'
 
 const isHttpUrl = (val?: string | null) => Boolean(val && /^https?:\/\//i.test(val.trim()))
 
@@ -916,6 +917,7 @@ export default function ExplorePage({
                                 title="书源操作"
                                 aria-label="书源操作"
                                 className="m3-icon-btn m3-icon-btn-sm"
+                                onKeyDown={openMenuOnArrowDown}
                               >
                                 <M3eIcon variant="rounded" name="more_horiz" />
                                 <M3eMenuTrigger htmlFor={sourceMenuId} />
@@ -1090,6 +1092,7 @@ export default function ExplorePage({
                         title="更多操作"
                         aria-label="更多操作"
                         className="m3-icon-btn m3-icon-btn-sm"
+                        onKeyDown={openMenuOnArrowDown}
                       >
                         <M3eIcon variant="rounded" name="more_horiz" />
                         <M3eMenuTrigger htmlFor={`${menuId}-active-source`} />

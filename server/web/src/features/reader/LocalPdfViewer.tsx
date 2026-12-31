@@ -49,7 +49,7 @@ export function LocalPdfViewer({ openBook, onClose, onBookChange }: Props) {
   }, [openBook.bookUrl, openBook.localFileSha256, totalPages])
 
   const [page, setPage] = useState(initialPage)
-  const [pageInput, setPageInput] = useState(String(initialPage))
+  const [pageInput, setPageInput] = useState<number | null>(initialPage)
   const mountedRef = useRef(true)
   const openBookRef = useRef(openBook)
   openBookRef.current = openBook
@@ -125,7 +125,7 @@ export function LocalPdfViewer({ openBook, onClose, onBookChange }: Props) {
     const safeMin = Math.max(1, nextPage)
     const clamped = totalPages !== null ? Math.min(totalPages, safeMin) : safeMin
     setPage(clamped)
-    setPageInput(String(clamped))
+    setPageInput(clamped)
     if (totalPages === null) return
     const book = openBookRef.current
     pendingPageRef.current = {
@@ -146,9 +146,14 @@ export function LocalPdfViewer({ openBook, onClose, onBookChange }: Props) {
     }, 300)
   }
 
+  const commitPageInput = (value: number | null) => {
+    if (value === null) setPageInput(page)
+    else persistPage(Math.trunc(value))
+  }
+
   useEffect(() => {
     setPage(initialPage)
-    setPageInput(String(initialPage))
+    setPageInput(initialPage)
     return () => {
       flushPage()
     }
@@ -226,8 +231,7 @@ export function LocalPdfViewer({ openBook, onClose, onBookChange }: Props) {
           <form
             onSubmit={e => {
               e.preventDefault()
-              const parsed = Number.parseInt(pageInput, 10)
-              if (Number.isFinite(parsed)) persistPage(parsed)
+              commitPageInput(pageInput)
             }}
             className="m3-row m3-gap-1"
           >
@@ -236,16 +240,9 @@ export function LocalPdfViewer({ openBook, onClose, onBookChange }: Props) {
               hideLabel
               min={1}
               max={totalPages ?? undefined}
-              value={pageInput === '' ? null : Number(pageInput)}
-              onInput={event => {
-                const next = (event.currentTarget as M3eNumberFieldElement).value
-                setPageInput(next === null ? '' : String(next))
-              }}
-              onBlur={() => {
-                const parsed = Number.parseInt(pageInput, 10)
-                if (Number.isFinite(parsed)) persistPage(parsed)
-                else setPageInput(String(page))
-              }}
+              value={pageInput}
+              onInput={event => setPageInput((event.currentTarget as M3eNumberFieldElement).value)}
+              onChange={event => commitPageInput((event.currentTarget as M3eNumberFieldElement).value)}
               className="m3-pdf-page-number"
             />
             <span className="m3-body-xs m3-muted">{totalPages !== null ? `/ ${totalPages} 页` : '页'}</span>

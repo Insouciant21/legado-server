@@ -221,6 +221,7 @@ export function LocalComicViewer({ openBook, onClose, onBookChange }: Props) {
   useEffect(() => {
     if (viewMode !== 'single') return
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return
       if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ') {
         e.preventDefault()
         goToIndex(currentIndex + 1)

@@ -32,6 +32,7 @@ import { SourceLoginModal } from '../../SourceLoginModal'
 import { toast } from '../../Toast'
 
 import { RssSourceEditor } from './RssSourceEditor'
+import { openMenuOnArrowDown } from '../../ui/menuKeyboard'
 
 type Props = {
   selectedId?: string | null
@@ -334,6 +335,7 @@ export default function RssSourcesPanel({ selectedId, onSelectId }: Props) {
                 type="button"
                 data-tone="neutral"
                 className="m3-btn m3-btn-xs"
+                onKeyDown={openMenuOnArrowDown}
               >
                 <span slot="icon" className="m3-slot-icon">
                   {<M3eIcon variant="rounded" name="more_horiz" />}

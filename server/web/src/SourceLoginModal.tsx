@@ -24,6 +24,7 @@ import {
   getFlexRowItemStyle,
   mapFlexTextAlign,
 } from './ui/flexRowUi'
+import { openMenuOnArrowDown } from './ui/menuKeyboard'
 
 const isBrowserCancellation = (error?: string) =>
   Boolean(error && /(浏览器.*取消|取消.*浏览器)/.test(error))
@@ -691,6 +692,7 @@ export const SourceLoginModal: React.FC<SourceLoginModalProps> = ({
                   title="更多选项"
                   aria-label="更多选项"
                   className="m3-icon-btn m3-icon-btn-sm"
+                  onKeyDown={openMenuOnArrowDown}
                 >
                   <M3eIcon variant="rounded" name="more_horiz" />
                   <M3eMenuTrigger htmlFor={menuId} />

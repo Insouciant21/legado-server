@@ -44,6 +44,7 @@ import {
   SourceJsonObject,
   SourceTabId,
 } from './sourceSchema'
+import { openMenuOnArrowDown } from '../../ui/menuKeyboard'
 
 type EditorMode = 'form' | 'json'
 
@@ -633,6 +634,7 @@ export function SourceEditor({
                     title="更多操作"
                     aria-label="更多操作"
                     className="m3-icon-btn m3-icon-btn-sm"
+                    onKeyDown={openMenuOnArrowDown}
                   >
                     <M3eIcon variant="rounded" name="more_horiz" />
                     <M3eMenuTrigger htmlFor={menuId} />
