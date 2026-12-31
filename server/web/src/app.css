@@ -92,6 +92,8 @@
 html,
 body {
   margin: 0;
+  /* Override material reset's `body { min-height: 100vh }` to match .m3-app-shell's 100dvh. */
+  min-height: 100dvh;
   min-width: 320px;
   font-family: var(--font-sans);
   background-color: var(--mtrl-sys-color-surface);
