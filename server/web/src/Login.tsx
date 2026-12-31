@@ -1,3 +1,5 @@
+import { M3eIcon } from '@m3e/react/icon'
+import { M3eCallout } from '@m3e/react/callout'
 import { useEffect, useRef, useState, type SubmitEvent } from 'react'
 import { M3eButton } from '@m3e/react/button'
 import { M3eCard } from '@m3e/react/card'
@@ -6,7 +8,7 @@ import { M3eLoadingIndicator } from '@m3e/react/loading-indicator'
 import { M3eTextField, type M3eTextFieldElement } from '@m3e/react/text-field'
 import { useTranslation } from 'react-i18next'
 import { api, setCsrfToken } from './api'
-import { Icon } from './icons'
+import './icons'
 import { Logo } from './Logo'
 
 export interface LoginProps {
@@ -47,7 +49,7 @@ export function Login({ onLogin }: LoginProps) {
   return (
     <main className="m3-center-page m3-auth-page">
       <M3eCard variant="outlined" className="m3-card m3-card-outlined m3-auth-card">
-        <div className="m3-card-body">
+        <div slot="content" className="m3-card-body">
           <form onSubmit={submit} className="m3-stack" style={{ gap: 20 }}>
             <div className="m3-stack" style={{ alignItems: 'center', textAlign: 'center', gap: 10 }}>
               <div
@@ -81,20 +83,14 @@ export function Login({ onLogin }: LoginProps) {
               required
               onInput={event => setPassword((event.currentTarget as M3eTextFieldElement).value)}
             >
-              <Icon slot="prefix" name="key" size={18} />
+              <M3eIcon variant="rounded" name="key" slot="prefix" />
             </M3eTextField>
 
             {error && (
-              <div className="m3-card m3-alert-card m3-alert-error">
-                <div role="alert" className="m3-alert">
-                  <span className="m3-alert-icon">
-                    <Icon name="alert" size={18} />
-                  </span>
-                  <div className="m3-alert-body">
-                    <div className="m3-alert-content">{error}</div>
-                  </div>
-                </div>
-              </div>
+              <M3eCallout variant="error" role="alert">
+                <span slot="icon"><M3eIcon variant="rounded" name="warning" /></span>
+                {error}
+              </M3eCallout>
             )}
 
             <M3eButton

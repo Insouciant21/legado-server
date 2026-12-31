@@ -1,6 +1,11 @@
+import { M3eAvatar } from '@m3e/react/avatar'
+import { M3eBadge } from '@m3e/react/badge'
+import { M3eCallout } from '@m3e/react/callout'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
 import { M3eButton } from '@m3e/react/button'
+import { M3eSearchBar } from '@m3e/react/search'
+import { M3eIcon } from '@m3e/react/icon'
 import { M3eCard } from '@m3e/react/card'
 import { M3eFilterChip } from '@m3e/react/chips'
 import { M3eIconButton } from '@m3e/react/icon-button'
@@ -16,11 +21,10 @@ import {
   splitSourceGroups,
   UNGROUPED_SOURCE_GROUP,
 } from '../../api'
-import { M3eDropdown, type M3eDropdownElement } from '../../Dropdown'
+import { M3eDropdown, type M3eDropdownElement } from '@m3e/react/dropdown'
 import { replaceHistoryUrl } from '../../appHistory'
 import { decodeDropdownValue, encodeDropdownValue } from '../../dropdownValue'
-import { Icon } from '../../icons'
-import { FilterSearch } from '../../SearchBox'
+import '../../icons'
 import { SourceLoginModal } from '../../SourceLoginModal'
 import { toast } from '../../Toast'
 
@@ -60,21 +64,14 @@ function safeHttpUrl(url?: string | null): string | null {
 function RssSourceAvatar({ src }: { src?: string }) {
   const [failed, setFailed] = useState(false)
   const valid = safeHttpUrl(src)
-  if (!valid || failed) {
-    return (
-      <span className="m3-rss-avatar-fallback" aria-hidden="true">
-        <Icon name="rss" size={16} />
-      </span>
-    )
-  }
   return (
-    <img
-      src={valid}
-      alt=""
-      className="m3-rss-avatar"
-      referrerPolicy="no-referrer"
-      onError={() => setFailed(true)}
-    />
+    <M3eAvatar className="m3-rss-avatar" aria-hidden="true">
+      {valid && !failed ? (
+        <img src={valid} alt="" referrerPolicy="no-referrer" onError={() => setFailed(true)} />
+      ) : (
+        <M3eIcon variant="rounded" name="rss_feed" />
+      )}
+    </M3eAvatar>
   )
 }
 
@@ -340,222 +337,231 @@ export default function RssPage({ onManageRssSources }: Props) {
         data-list-collapsed={listCollapsed ? 'true' : 'false'}
       >
         {/* 左侧已启用订阅源栏 */}
-        <aside className="m3-explore-sources-pane m3-surface-box m3-stack m3-gap-2-5">
-          <div className="m3-between m3-wrap m3-gap-2">
-            <div className="m3-row">
-              <Icon name="rss" size={18} />
-              <span className="m3-title-sm">订阅源</span>
-              <span className="m3-tag m3-tag-tonal m3-tag-primary">
-                <span className="m3-tag-label">{sources.length}</span>
-              </span>
-            </div>
-            <div className="m3-row m3-gap-0-5">
-              <M3eIconButton
-                variant="standard"
-                size="extra-small"
-                title="收藏夹"
-                aria-label="收藏夹"
-                className="m3-icon-btn m3-icon-btn-sm"
-                onClick={e => {
-                  if (e.defaultPrevented) return
-                  setStarsOpen(true)
-                }}
-              >
-                <Icon name="star" size={17} />
-              </M3eIconButton>
-              <M3eIconButton
-                variant="standard"
-                size="extra-small"
-                title="阅读历史"
-                aria-label="阅读历史"
-                className="m3-icon-btn m3-icon-btn-sm"
-                onClick={e => {
-                  if (e.defaultPrevented) return
-                  setHistoryOpen(true)
-                }}
-              >
-                <Icon name="history" size={17} />
-              </M3eIconButton>
-              <M3eIconButton
-                variant="standard"
-                size="extra-small"
-                title="管理订阅源"
-                aria-label="管理订阅源"
-                className="m3-icon-btn m3-icon-btn-sm"
-                onClick={e => {
-                  if (e.defaultPrevented) return
-                  onManageRssSources(activeSource?.id)
-                }}
-              >
-                <Icon name="settings" size={17} />
-              </M3eIconButton>
-            </div>
-          </div>
-
-          <FilterSearch
-            value={query}
-            placeholder="搜索已启用订阅源…"
-            label="搜索已启用订阅源"
-            onChange={setQuery}
-          />
-
-          <M3eDropdown
-            label="分组"
-            value={encodeDropdownValue(groupFilter)}
-            aria-label="筛选订阅分组"
-            hideSubscript="always"
-            className="m3-filter-field"
-            onChange={e => {
-              const nextValue = decodeDropdownValue((e.currentTarget as M3eDropdownElement).value)
-              if (nextValue !== groupFilter) {
-                setGroupFilter(nextValue)
-              }
-            }}
-          >
-            {(
-              [
-                { value: '', label: `全部分组 (${sources.length})` },
-                ...(ungroupedCount > 0
-                  ? [
-                      {
-                        value: UNGROUPED_SOURCE_GROUP,
-                        label: `${UNGROUPED_SOURCE_GROUP} (${ungroupedCount})`,
-                      },
-                    ]
-                  : []),
-                ...allGroups.map(name => ({ value: name, label: name })),
-              ] as Array<{ value: string; label: string; disabled?: boolean }>
-            ).map(opt => (
-              <M3eOption key={opt.value} value={encodeDropdownValue(opt.value)} disabled={opt.disabled}>
-                {opt.label}
-              </M3eOption>
-            ))}
-          </M3eDropdown>
-
-          <div className="m3-sources-list-scroll m3-stack m3-gap-2">
-            {sourcesLoading ? (
-              <div className="m3-empty-state" style={{ minHeight: 180 }}>
-                <M3eLoadingIndicator
-                  variant="uncontained"
-                  aria-label="Loading"
-                  className="m3-loading-indicator"
-                  style={
-                    {
-                      '--m3e-loading-indicator-active-indicator-size': '20px',
-                      '--m3e-loading-indicator-container-size': '20px',
-                      width: '20px',
-                      height: '20px',
-                      flexShrink: 0,
-                    } as CSSProperties
-                  }
-                />
+        <M3eCard variant="outlined" className="m3-card m3-explore-sources-pane">
+          <aside slot="content" className="m3-stack m3-gap-2-5">
+            <div className="m3-between m3-wrap m3-gap-2">
+              <div className="m3-row">
+                <M3eIcon variant="rounded" name="rss_feed" />
+                <span className="m3-title-sm">订阅源</span>
+                <M3eBadge className="m3-tag m3-tag-tonal m3-tag-primary">{sources.length}</M3eBadge>
               </div>
-            ) : filteredSources.length === 0 ? (
-              <M3eCard variant="filled" className="m3-card m3-empty-card">
-                <div className="m3-card-body m3-empty-card-body">
-                  <div className="m3-empty">
-                    <div className="m3-empty-icon">{<Icon name="rss" size={26} />}</div>
-                    <div className="m3-empty-title">
+              <div className="m3-row m3-gap-0-5">
+                <M3eIconButton
+                  variant="standard"
+                  size="extra-small"
+                  title="收藏夹"
+                  aria-label="收藏夹"
+                  className="m3-icon-btn m3-icon-btn-sm"
+                  onClick={e => {
+                    if (e.defaultPrevented) return
+                    setStarsOpen(true)
+                  }}
+                >
+                  <M3eIcon variant="rounded" name="star" />
+                </M3eIconButton>
+                <M3eIconButton
+                  variant="standard"
+                  size="extra-small"
+                  title="阅读历史"
+                  aria-label="阅读历史"
+                  className="m3-icon-btn m3-icon-btn-sm"
+                  onClick={e => {
+                    if (e.defaultPrevented) return
+                    setHistoryOpen(true)
+                  }}
+                >
+                  <M3eIcon variant="rounded" name="history" />
+                </M3eIconButton>
+                <M3eIconButton
+                  variant="standard"
+                  size="extra-small"
+                  title="管理订阅源"
+                  aria-label="管理订阅源"
+                  className="m3-icon-btn m3-icon-btn-sm"
+                  onClick={e => {
+                    if (e.defaultPrevented) return
+                    onManageRssSources(activeSource?.id)
+                  }}
+                >
+                  <M3eIcon variant="rounded" name="settings" />
+                </M3eIconButton>
+              </div>
+            </div>
+
+            <M3eSearchBar
+              className="m3-filter-search"
+              clearable
+              clearLabel="清空"
+              onClear={() => setQuery('')}
+            >
+              <M3eIcon slot="leading" variant="rounded" name="search" />
+              <input
+                slot="input"
+                type="search"
+                aria-label="搜索已启用订阅源"
+                placeholder="搜索已启用订阅源…"
+                value={query}
+                autoComplete="off"
+                onChange={event => setQuery(event.currentTarget.value)}
+              />
+            </M3eSearchBar>
+
+            <M3eDropdown
+              label="分组"
+              value={encodeDropdownValue(groupFilter)}
+              aria-label="筛选订阅分组"
+              hideSubscript="always"
+              className="m3-filter-field"
+              onChange={e => {
+                const nextValue = decodeDropdownValue((e.currentTarget as M3eDropdownElement).value)
+                if (nextValue !== groupFilter) {
+                  setGroupFilter(nextValue)
+                }
+              }}
+            >
+              {(
+                [
+                  { value: '', label: `全部分组 (${sources.length})` },
+                  ...(ungroupedCount > 0
+                    ? [
+                        {
+                          value: UNGROUPED_SOURCE_GROUP,
+                          label: `${UNGROUPED_SOURCE_GROUP} (${ungroupedCount})`,
+                        },
+                      ]
+                    : []),
+                  ...allGroups.map(name => ({ value: name, label: name })),
+                ] as Array<{ value: string; label: string; disabled?: boolean }>
+              ).map(opt => (
+                <M3eOption key={opt.value} value={encodeDropdownValue(opt.value)} disabled={opt.disabled}>
+                  {opt.label}
+                </M3eOption>
+              ))}
+            </M3eDropdown>
+
+            <div className="m3-sources-list-scroll m3-stack m3-gap-2">
+              {sourcesLoading ? (
+                <div className="m3-empty-state" style={{ minHeight: 180 }}>
+                  <M3eLoadingIndicator
+                    variant="uncontained"
+                    aria-label="Loading"
+                    className="m3-loading-indicator"
+                    style={
                       {
-                        <div className="m3-stack m3-gap-1">
-                          <span>{sources.length === 0 ? '暂无已启用订阅源' : '没有匹配的订阅源'}</span>
-                          <span className="m3-body-xs m3-muted">
-                            {sources.length === 0
-                              ? '点击右上角设置按钮导入或新建 RSS / 规则订阅源。'
-                              : '可尝试清空搜索关键词或切换分组。'}
-                          </span>
-                        </div>
-                      }
-                    </div>
-                    <div className="m3-empty-action">
-                      {sources.length === 0 ? (
-                        <M3eButton
-                          variant="filled"
-                          size="small"
-                          type="button"
-                          className="m3-btn m3-btn-sm"
-                          onClick={e => {
-                            if (e.defaultPrevented) return
-                            onManageRssSources()
-                          }}
-                        >
-                          去管理订阅源
-                        </M3eButton>
-                      ) : undefined}
-                    </div>
-                  </div>
+                        '--m3e-loading-indicator-active-indicator-size': '20px',
+                        '--m3e-loading-indicator-container-size': '20px',
+                        width: '20px',
+                        height: '20px',
+                        flexShrink: 0,
+                      } as CSSProperties
+                    }
+                  />
                 </div>
-              </M3eCard>
-            ) : (
-              filteredSources.map(source => {
-                const active = source.id === activeSourceId
-                return (
-                  <M3eCard
-                    key={source.id}
-                    variant="outlined"
-                    actionable={true}
-                    className={[
-                      'm3-card',
-                      'm3-card-' + 'outlined',
-                      `m3-rss-source-card${active ? ' m3-rss-row-active' : ''}` || '',
-                    ]
-                      .filter(Boolean)
-                      .join(' ')}
-                    style={{ '--legado-card-padding': '10px 12px', cursor: 'pointer' } as CSSProperties}
-                    onClick={e => {
-                      const path = e.composedPath ? e.composedPath() : [e.target]
-                      for (const n of path) {
-                        if (n === e.currentTarget) break
-                        if (n instanceof HTMLElement) {
-                          if (
-                            n.closest(
-                              'm3e-button, m3e-icon-button, m3e-switch, m3e-checkbox, m3e-dropdown, m3e-menu, m3e-slider, m3e-filter-chip, m3e-assist-chip',
-                            ) ||
-                            n.tagName === 'BUTTON' ||
-                            n.tagName === 'INPUT' ||
-                            (n.tagName === 'A' && n.getAttribute('href'))
-                          )
-                            return
-                        }
-                      }
-                      selectSource(source)
-                    }}
-                  >
-                    <div className="m3-card-body">
-                      <div className="m3-between m3-gap-2">
-                        <div className="m3-row m3-flex-1 m3-gap-2-5">
-                          <RssSourceAvatar src={source.sourceIcon} />
-                          <div className="m3-stack m3-flex-1 m3-gap-0-5">
-                            <div className="m3-row m3-gap-1-5">
-                              <span className="m3-title-sm m3-truncate">{source.sourceName}</span>
-                              {source.singleUrl && (
-                                <span className="m3-tag m3-tag-tonal m3-tag-primary">
-                                  <span className="m3-tag-label">单源</span>
-                                </span>
-                              )}
-                            </div>
-                            <span className="m3-body-xs m3-muted m3-truncate">
-                              {source.group || '未分组'}
+              ) : filteredSources.length === 0 ? (
+                <M3eCard variant="filled" className="m3-card m3-empty-card">
+                  <div slot="content" className="m3-card-body m3-empty-card-body">
+                    <div className="m3-empty">
+                      <div className="m3-empty-icon">{<M3eIcon variant="rounded" name="rss_feed" />}</div>
+                      <div className="m3-empty-title">
+                        {
+                          <div className="m3-stack m3-gap-1">
+                            <span>{sources.length === 0 ? '暂无已启用订阅源' : '没有匹配的订阅源'}</span>
+                            <span className="m3-body-xs m3-muted">
+                              {sources.length === 0
+                                ? '点击右上角设置按钮导入或新建 RSS / 规则订阅源。'
+                                : '可尝试清空搜索关键词或切换分组。'}
                             </span>
                           </div>
-                        </div>
-                        <Icon name="chevronRight" size={16} className="m3-muted" />
+                        }
+                      </div>
+                      <div className="m3-empty-action">
+                        {sources.length === 0 ? (
+                          <M3eButton
+                            variant="filled"
+                            size="small"
+                            type="button"
+                            className="m3-btn m3-btn-sm"
+                            onClick={e => {
+                              if (e.defaultPrevented) return
+                              onManageRssSources()
+                            }}
+                          >
+                            去管理订阅源
+                          </M3eButton>
+                        ) : undefined}
                       </div>
                     </div>
-                  </M3eCard>
-                )
-              })
-            )}
-          </div>
-        </aside>
+                  </div>
+                </M3eCard>
+              ) : (
+                filteredSources.map(source => {
+                  const active = source.id === activeSourceId
+                  return (
+                    <M3eCard
+                      key={source.id}
+                      variant="outlined"
+                      actionable={true}
+                      className={[
+                        'm3-card',
+                        'm3-card-' + 'outlined',
+                        `m3-rss-source-card${active ? ' m3-rss-row-active' : ''}` || '',
+                      ]
+                        .filter(Boolean)
+                        .join(' ')}
+                      style={{ cursor: 'pointer' } as CSSProperties}
+                      onClick={e => {
+                        const path = e.composedPath ? e.composedPath() : [e.target]
+                        for (const n of path) {
+                          if (n === e.currentTarget) break
+                          if (n instanceof HTMLElement) {
+                            if (
+                              n.closest(
+                                'm3e-button, m3e-icon-button, m3e-switch, m3e-checkbox, m3e-dropdown, m3e-menu, m3e-slider, m3e-filter-chip, m3e-assist-chip',
+                              ) ||
+                              n.tagName === 'BUTTON' ||
+                              n.tagName === 'INPUT' ||
+                              (n.tagName === 'A' && n.getAttribute('href'))
+                            )
+                              return
+                          }
+                        }
+                        selectSource(source)
+                      }}
+                    >
+                      <div slot="content" className="m3-card-body">
+                        <div className="m3-between m3-gap-2">
+                          <div className="m3-row m3-flex-1 m3-gap-2-5">
+                            <RssSourceAvatar src={source.sourceIcon} />
+                            <div className="m3-stack m3-flex-1 m3-gap-0-5">
+                              <div className="m3-row m3-gap-1-5">
+                                <span className="m3-title-sm m3-truncate">{source.sourceName}</span>
+                                {source.singleUrl && (
+                                  <M3eBadge className="m3-tag m3-tag-tonal m3-tag-primary">单源</M3eBadge>
+                                )}
+                              </div>
+                              <span className="m3-body-xs m3-muted m3-truncate">
+                                {source.group || '未分组'}
+                              </span>
+                            </div>
+                          </div>
+                          <M3eIcon variant="rounded" name="chevron_right" className="m3-muted" />
+                        </div>
+                      </div>
+                    </M3eCard>
+                  )
+                })
+              )}
+            </div>
+          </aside>
+        </M3eCard>
 
         {/* 右侧文章流 */}
         <section className="m3-explore-content-pane m3-stack" style={{ gap: 12, minWidth: 0 }}>
           {!activeSource ? (
             <M3eCard variant="filled" className="m3-card m3-empty-card m3-sources-empty">
-              <div className="m3-card-body m3-empty-card-body">
+              <div slot="content" className="m3-card-body m3-empty-card-body">
                 <div className="m3-empty">
-                  <div className="m3-empty-icon">{<Icon name="rss" size={32} />}</div>
+                  <div className="m3-empty-icon">{<M3eIcon variant="rounded" name="rss_feed" />}</div>
                   <div className="m3-empty-title">
                     {
                       <div className="m3-stack m3-gap-1">
@@ -580,7 +586,7 @@ export default function RssPage({ onManageRssSources }: Props) {
                           }}
                         >
                           <span slot="icon" className="m3-slot-icon">
-                            {<Icon name="star" size={15} />}
+                            {<M3eIcon variant="rounded" name="star" />}
                           </span>
                           打开收藏夹
                         </M3eButton>
@@ -595,7 +601,7 @@ export default function RssPage({ onManageRssSources }: Props) {
                           }}
                         >
                           <span slot="icon" className="m3-slot-icon">
-                            {<Icon name="settings" size={15} />}
+                            {<M3eIcon variant="rounded" name="settings" />}
                           </span>
                           管理订阅源
                         </M3eButton>
@@ -608,7 +614,7 @@ export default function RssPage({ onManageRssSources }: Props) {
           ) : (
             <>
               <M3eCard variant="outlined" className="m3-card m3-card-outlined m3-explore-header-card">
-                <div className="m3-card-body">
+                <div slot="content" className="m3-card-body">
                   <div className="m3-stack m3-gap-2-5">
                     <div className="m3-between m3-wrap m3-gap-2-5">
                       <div className="m3-row m3-explore-heading">
@@ -622,7 +628,7 @@ export default function RssPage({ onManageRssSources }: Props) {
                             setMobileStep('sources')
                           }}
                         >
-                          <Icon name="arrowLeft" size={18} />
+                          <M3eIcon variant="rounded" name="arrow_back" />
                         </M3eIconButton>
                         <M3eIconButton
                           variant="standard"
@@ -635,21 +641,17 @@ export default function RssPage({ onManageRssSources }: Props) {
                             setListCollapsed(prev => !prev)
                           }}
                         >
-                          <Icon name="panelLeft" size={17} />
+                          <M3eIcon variant="rounded" name="view_sidebar" />
                         </M3eIconButton>
                         <RssSourceAvatar src={activeSource.sourceIcon} />
                         <div className="m3-stack m3-flex-1 m3-gap-0-5">
                           <div className="m3-row m3-wrap m3-gap-1-5">
                             <span className="m3-title-md m3-truncate">{activeSource.sourceName}</span>
                             {activeSource.group && (
-                              <span className="m3-tag m3-tag-tonal m3-tag-neutral">
-                                <span className="m3-tag-label">{activeSource.group}</span>
-                              </span>
+                              <M3eBadge className="m3-tag m3-tag-tonal m3-tag-neutral">{activeSource.group}</M3eBadge>
                             )}
                             {activeSource.singleUrl && (
-                              <span className="m3-tag m3-tag-tonal m3-tag-primary">
-                                <span className="m3-tag-label">单源</span>
-                              </span>
+                              <M3eBadge className="m3-tag m3-tag-tonal m3-tag-primary">单源</M3eBadge>
                             )}
                           </div>
                           <span className="m3-body-xs m3-muted m3-mono m3-truncate">
@@ -701,7 +703,7 @@ export default function RssPage({ onManageRssSources }: Props) {
                             }}
                           >
                             <span slot="icon" className="m3-slot-icon">
-                              {<Icon name="key" size={14} />}
+                              {<M3eIcon variant="rounded" name="key" />}
                             </span>
                             登录
                           </M3eButton>
@@ -718,7 +720,7 @@ export default function RssPage({ onManageRssSources }: Props) {
                           }}
                         >
                           <span slot="icon" className="m3-slot-icon">
-                            {<Icon name="bug" size={14} />}
+                            {<M3eIcon variant="rounded" name="bug_report" />}
                           </span>
                           调试
                         </M3eButton>
@@ -743,7 +745,7 @@ export default function RssPage({ onManageRssSources }: Props) {
                             }
                           }}
                         >
-                          <Icon name="refresh" size={17} />
+                          <M3eIcon variant="rounded" name="refresh" />
                         </M3eIconButton>
                         <M3eIconButton
                           variant="standard"
@@ -756,7 +758,7 @@ export default function RssPage({ onManageRssSources }: Props) {
                             onManageRssSources(activeSource.id)
                           }}
                         >
-                          <Icon name="edit" size={16} />
+                          <M3eIcon variant="rounded" name="edit" />
                         </M3eIconButton>
                       </div>
                     </div>
@@ -823,7 +825,7 @@ export default function RssPage({ onManageRssSources }: Props) {
                           }}
                         >
                           <span slot="icon" className="m3-slot-icon">
-                            {<Icon name="search" size={15} />}
+                            {<M3eIcon variant="rounded" name="search" />}
                           </span>
                           搜索
                         </M3eButton>
@@ -834,14 +836,10 @@ export default function RssPage({ onManageRssSources }: Props) {
               </M3eCard>
 
               {sortsError && (
-                <div className="m3-card m3-alert-card m3-alert-error">
-                  <div role="alert" className="m3-alert">
-                    <span className="m3-alert-icon">{<Icon name="alert" size={18} />}</span>
-                    <div className="m3-alert-body">
-                      <div className="m3-alert-content">{sortsError}</div>
-                    </div>
-                  </div>
-                </div>
+                <M3eCallout variant="error" role="alert">
+                  <span slot="icon">{<M3eIcon variant="rounded" name="warning" />}</span>
+                  {sortsError}
+                </M3eCallout>
               )}
 
               {sortsLoading ? (
@@ -868,14 +866,11 @@ export default function RssPage({ onManageRssSources }: Props) {
                 <M3eCard
                   variant="outlined"
                   className="m3-card m3-card-outlined"
-                  style={{ '--legado-card-padding': '20px' } as CSSProperties}
                 >
-                  <div className="m3-card-body">
+                  <div slot="content" className="m3-card-body">
                     <div className="m3-stack">
                       <div className="m3-row">
-                        <span className="m3-tag m3-tag-tonal m3-tag-primary">
-                          <span className="m3-tag-label">单源模式 (singleUrl)</span>
-                        </span>
+                        <M3eBadge className="m3-tag m3-tag-tonal m3-tag-primary">单源模式 (singleUrl)</M3eBadge>
                         <span className="m3-body-sm m3-muted">该订阅源直接指向单一网页地址</span>
                       </div>
                       <div className="m3-body-sm m3-mono" style={{ wordBreak: 'break-all' }}>
@@ -894,7 +889,7 @@ export default function RssPage({ onManageRssSources }: Props) {
                             }}
                           >
                             <span slot="icon" className="m3-slot-icon">
-                              {<Icon name="externalLink" size={15} />}
+                              {<M3eIcon variant="rounded" name="open_in_new" />}
                             </span>
                             打开目标页面
                           </M3eButton>
@@ -911,7 +906,7 @@ export default function RssPage({ onManageRssSources }: Props) {
                           }}
                         >
                           <span slot="icon" className="m3-slot-icon">
-                            {<Icon name="refresh" size={15} />}
+                            {<M3eIcon variant="rounded" name="refresh" />}
                           </span>
                           重新解析地址
                         </M3eButton>
@@ -940,12 +935,9 @@ export default function RssPage({ onManageRssSources }: Props) {
                   </div>
                 </div>
               ) : articlesError ? (
-                <div className="m3-card m3-alert-card m3-alert-error">
-                  <div role="alert" className="m3-alert">
-                    <span className="m3-alert-icon">{<Icon name="alert" size={18} />}</span>
-                    <div className="m3-alert-body">
-                      <div className="m3-alert-content">
-                        <div className="m3-stack m3-gap-2">
+                <M3eCallout variant="error" role="alert">
+                  <span slot="icon">{<M3eIcon variant="rounded" name="warning" />}</span>
+                  <div className="m3-stack m3-gap-2">
                           <span>{articlesError}</span>
                           {activeSort && (
                             <div>
@@ -964,15 +956,12 @@ export default function RssPage({ onManageRssSources }: Props) {
                             </div>
                           )}
                         </div>
-                      </div>
-                    </div>
-                  </div>
-                </div>
+                </M3eCallout>
               ) : articles.length === 0 ? (
                 <M3eCard variant="filled" className="m3-card m3-empty-card">
-                  <div className="m3-card-body m3-empty-card-body">
+                  <div slot="content" className="m3-card-body m3-empty-card-body">
                     <div className="m3-empty">
-                      <div className="m3-empty-icon">{<Icon name="rss" size={28} />}</div>
+                      <div className="m3-empty-icon">{<M3eIcon variant="rounded" name="rss_feed" />}</div>
                       <div className="m3-empty-title">
                         {
                           <div className="m3-stack m3-gap-1">
@@ -996,7 +985,7 @@ export default function RssPage({ onManageRssSources }: Props) {
                             }}
                           >
                             <span slot="icon" className="m3-slot-icon">
-                              {<Icon name="refresh" size={15} />}
+                              {<M3eIcon variant="rounded" name="refresh" />}
                             </span>
                             立即刷新
                           </M3eButton>
@@ -1008,15 +997,9 @@ export default function RssPage({ onManageRssSources }: Props) {
               ) : (
                 <div className="m3-stack">
                   {capped && (
-                    <div className="m3-card m3-alert-card m3-alert-info">
-                      <div role="status" className="m3-alert">
-                        <div className="m3-alert-body">
-                          <div className="m3-alert-content">
-                            该分类已达本地缓存上限，展示最近抓取的文章列表。
-                          </div>
-                        </div>
-                      </div>
-                    </div>
+                    <M3eCallout variant="primary" role="status">
+                      该分类已达本地缓存上限，展示最近抓取的文章列表。
+                    </M3eCallout>
                   )}
 
                   <div className={`m3-rss-articles m3-rss-style-${articleStyle}`}>
@@ -1054,7 +1037,7 @@ export default function RssPage({ onManageRssSources }: Props) {
                             setReadingIndex(idx)
                           }}
                         >
-                          <div className="m3-card-body">
+                          <div slot="content" className="m3-card-body">
                             {showImage && (
                               <div className="m3-rss-article-thumb-wrap">
                                 <img
@@ -1073,12 +1056,10 @@ export default function RssPage({ onManageRssSources }: Props) {
                               )}
                               <div className="m3-rss-article-meta">
                                 {article.sort && (
-                                  <span className="m3-tag m3-tag-tonal m3-tag-neutral">
-                                    <span className="m3-tag-label">{article.sort}</span>
-                                  </span>
+                                  <M3eBadge className="m3-tag m3-tag-tonal m3-tag-neutral">{article.sort}</M3eBadge>
                                 )}
                                 {article.pubDate && <span>{article.pubDate}</span>}
-                                {article.read && <span className="m3-rss-read-pill">已读</span>}
+                                {article.read && <M3eBadge className="m3-tag m3-tag-neutral">已读</M3eBadge>}
                               </div>
                             </div>
                           </div>

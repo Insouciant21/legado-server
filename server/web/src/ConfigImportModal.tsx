@@ -1,3 +1,6 @@
+import { M3eIcon } from '@m3e/react/icon'
+import { M3eBadge } from '@m3e/react/badge'
+import { M3eCallout } from '@m3e/react/callout'
 import { useRef, useState } from 'react'
 import type { ReactNode, CSSProperties } from 'react'
 import { M3eButton } from '@m3e/react/button'
@@ -14,7 +17,7 @@ import {
   type ExternalWebDavConfig,
 } from './api'
 import { confirmDialog } from './ConfirmDialog'
-import { Icon } from './icons'
+import './icons'
 
 type Props = {
   onClose: () => void
@@ -176,8 +179,8 @@ export function ConfigImportModal({ onClose, onImported }: Props) {
             <M3eTabs className="m3-tabs" variant="primary" stretch={false}>
               {(
                 [
-                  { value: 'file', label: '本地 ZIP', icon: <Icon name="importFile" size={15} /> },
-                  { value: 'webdav', label: '外部 WebDAV', icon: <Icon name="cloudDownload" size={15} /> },
+                  { value: 'file', label: '本地 ZIP', icon: <M3eIcon variant="rounded" name="file_open" /> },
+                  { value: 'webdav', label: '外部 WebDAV', icon: <M3eIcon variant="rounded" name="cloud_download" /> },
                 ] as ReadonlyArray<{ value: string; label: string; icon?: ReactNode; badge?: number }>
               ).map(tabItem => (
                 <M3eTab
@@ -198,7 +201,7 @@ export function ConfigImportModal({ onClose, onImported }: Props) {
                   ) : null}
                   {tabItem.label}
                   {typeof tabItem.badge === 'number' && tabItem.badge > 0 ? (
-                    <span className="m3-tab-badge">{tabItem.badge > 99 ? '99+' : tabItem.badge}</span>
+                    <M3eBadge className="m3-tab-badge">{tabItem.badge > 99 ? '99+' : tabItem.badge}</M3eBadge>
                   ) : null}
                 </M3eTab>
               ))}
@@ -219,36 +222,38 @@ export function ConfigImportModal({ onClose, onImported }: Props) {
                   setSummary(null)
                 }}
               />
-              <div className="m3-surface-box m3-between m3-wrap">
-                <div className="m3-row m3-flex-1 m3-gap-2-5">
-                  <Icon name="file" size={20} />
-                  <div className="m3-stack m3-gap-0-5">
-                    <span className="m3-title-sm m3-truncate">
-                      {selectedFile?.name ?? '选择 Android 备份 ZIP'}
-                    </span>
-                    {selectedFile && (
-                      <span className="m3-body-xs m3-muted">{formatBytes(selectedFile.size)}</span>
-                    )}
+              <M3eCard variant="outlined" className="m3-card">
+                <div slot="content" className="m3-between m3-wrap">
+                  <div className="m3-row m3-flex-1 m3-gap-2-5">
+                    <M3eIcon variant="rounded" name="description" />
+                    <div className="m3-stack m3-gap-0-5">
+                      <span className="m3-title-sm m3-truncate">
+                        {selectedFile?.name ?? '选择 Android 备份 ZIP'}
+                      </span>
+                      {selectedFile && (
+                        <span className="m3-body-xs m3-muted">{formatBytes(selectedFile.size)}</span>
+                      )}
+                    </div>
                   </div>
+                  <M3eButton
+                    variant="outlined"
+                    size="small"
+                    type="button"
+                    disabled={Boolean(busy)}
+                    data-tone="neutral"
+                    className="m3-btn m3-btn-sm"
+                    onClick={e => {
+                      if (e.defaultPrevented || Boolean(busy)) return
+                      fileInputRef.current?.click()
+                    }}
+                  >
+                    <span slot="icon" className="m3-slot-icon">
+                      {<M3eIcon variant="rounded" name="upload" />}
+                    </span>
+                    选择文件
+                  </M3eButton>
                 </div>
-                <M3eButton
-                  variant="outlined"
-                  size="small"
-                  type="button"
-                  disabled={Boolean(busy)}
-                  data-tone="neutral"
-                  className="m3-btn m3-btn-sm"
-                  onClick={e => {
-                    if (e.defaultPrevented || Boolean(busy)) return
-                    fileInputRef.current?.click()
-                  }}
-                >
-                  <span slot="icon" className="m3-slot-icon">
-                    {<Icon name="upload" size={15} />}
-                  </span>
-                  选择文件
-                </M3eButton>
-              </div>
+              </M3eCard>
 
               <M3eButton
                 variant="filled"
@@ -265,7 +270,7 @@ export function ConfigImportModal({ onClose, onImported }: Props) {
               >
                 <M3eLoadingIndicator slot="loading-indicator" />
                 <span slot="icon" className="m3-slot-icon">
-                  {<Icon name="importFile" size={16} />}
+                  {<M3eIcon variant="rounded" name="file_open" />}
                 </span>
                 {busy === 'file' ? '导入中…' : '开始导入'}
               </M3eButton>
@@ -341,7 +346,7 @@ export function ConfigImportModal({ onClose, onImported }: Props) {
               >
                 <M3eLoadingIndicator slot="loading-indicator" />
                 <span slot="icon" className="m3-slot-icon">
-                  {<Icon name="refresh" size={15} />}
+                  {<M3eIcon variant="rounded" name="refresh" />}
                 </span>
                 {busy === 'list' ? '读取中…' : '读取备份列表'}
               </M3eButton>
@@ -360,9 +365,8 @@ export function ConfigImportModal({ onClose, onImported }: Props) {
                       key={file.href}
                       variant="outlined"
                       className="m3-card m3-card-outlined"
-                      style={{ '--legado-card-padding': '10px 12px' } as CSSProperties}
                     >
-                      <div className="m3-card-body">
+                      <div slot="content" className="m3-card-body">
                         <div className="m3-between">
                           <div className="m3-stack m3-flex-1 m3-gap-0-5">
                             <span className="m3-title-sm m3-truncate">{file.name}</span>
@@ -385,7 +389,7 @@ export function ConfigImportModal({ onClose, onImported }: Props) {
                           >
                             <M3eLoadingIndicator slot="loading-indicator" />
                             <span slot="icon" className="m3-slot-icon">
-                              {<Icon name="importFile" size={14} />}
+                              {<M3eIcon variant="rounded" name="file_open" />}
                             </span>
                             {busy === file.href ? '导入中…' : '导入'}
                           </M3eButton>
@@ -404,61 +408,33 @@ export function ConfigImportModal({ onClose, onImported }: Props) {
           )}
 
           {error && (
-            <div className="m3-card m3-alert-card m3-alert-error">
-              <div role="alert" className="m3-alert">
-                <span className="m3-alert-icon">{<Icon name="alert" size={18} />}</span>
-                <div className="m3-alert-body">
-                  <div className="m3-alert-content">{error}</div>
-                </div>
-              </div>
-            </div>
+            <M3eCallout variant="error" role="alert">
+              <span slot="icon">{<M3eIcon variant="rounded" name="warning" />}</span>
+              {error}
+            </M3eCallout>
           )}
 
           {summary && (
-            <div className="m3-card m3-alert-card m3-alert-success">
-              <div role="status" className="m3-alert">
-                <span className="m3-alert-icon">{<Icon name="checkCircle" size={18} />}</span>
-                <div className="m3-alert-body">
-                  <div className="m3-alert-title">{'导入完成'}</div>
-                  <div className="m3-alert-content">
-                    <div className="m3-row-wrap" style={{ marginTop: 6, gap: 6 }}>
-                      <span className="m3-tag m3-tag-tonal m3-tag-primary">
-                        <span className="m3-tag-label">书源 {summary.sources + summary.sourcesUpdated}</span>
-                      </span>
+            <M3eCallout variant="secondary" role="status">
+              <span slot="icon">{<M3eIcon variant="rounded" name="check_circle" />}</span>
+              <span slot="label">{'导入完成'}</span>
+              <div className="m3-row-wrap" style={{ marginTop: 6, gap: 6 }}>
+                      <M3eBadge className="m3-tag m3-tag-tonal m3-tag-primary">书源 {summary.sources + summary.sourcesUpdated}</M3eBadge>
                       {(summary.rssSources ?? 0) + (summary.rssSourcesUpdated ?? 0) > 0 && (
-                        <span className="m3-tag m3-tag-tonal m3-tag-primary">
-                          <span className="m3-tag-label">
-                            订阅源 {(summary.rssSources ?? 0) + (summary.rssSourcesUpdated ?? 0)}
-                          </span>
-                        </span>
+                        <M3eBadge className="m3-tag m3-tag-tonal m3-tag-primary">订阅源 {(summary.rssSources ?? 0) + (summary.rssSourcesUpdated ?? 0)}</M3eBadge>
                       )}
                       {(summary.rssStars ?? 0) > 0 && (
-                        <span className="m3-tag m3-tag-tonal m3-tag-success">
-                          <span className="m3-tag-label">订阅收藏 {summary.rssStars}</span>
-                        </span>
+                        <M3eBadge className="m3-tag m3-tag-tonal m3-tag-success">订阅收藏 {summary.rssStars}</M3eBadge>
                       )}
-                      <span className="m3-tag m3-tag-tonal m3-tag-neutral">
-                        <span className="m3-tag-label">替换规则 {summary.rules + summary.rulesUpdated}</span>
-                      </span>
-                      <span className="m3-tag m3-tag-tonal m3-tag-success">
-                        <span className="m3-tag-label">书籍 {summary.books + summary.booksUpdated}</span>
-                      </span>
-                      <span className="m3-tag m3-tag-tonal m3-tag-neutral">
-                        <span className="m3-tag-label">进度 {summary.progress}</span>
-                      </span>
-                      <span className="m3-tag m3-tag-tonal m3-tag-neutral">
-                        <span className="m3-tag-label">书签 {summary.bookmarks}</span>
-                      </span>
+                      <M3eBadge className="m3-tag m3-tag-tonal m3-tag-neutral">替换规则 {summary.rules + summary.rulesUpdated}</M3eBadge>
+                      <M3eBadge className="m3-tag m3-tag-tonal m3-tag-success">书籍 {summary.books + summary.booksUpdated}</M3eBadge>
+                      <M3eBadge className="m3-tag m3-tag-tonal m3-tag-neutral">进度 {summary.progress}</M3eBadge>
+                      <M3eBadge className="m3-tag m3-tag-tonal m3-tag-neutral">书签 {summary.bookmarks}</M3eBadge>
                       {summary.skippedLocal > 0 && (
-                        <span className="m3-tag m3-tag-tonal m3-tag-warning">
-                          <span className="m3-tag-label">跳过本地 {summary.skippedLocal}</span>
-                        </span>
+                        <M3eBadge className="m3-tag m3-tag-tonal m3-tag-warning">跳过本地 {summary.skippedLocal}</M3eBadge>
                       )}
                     </div>
-                  </div>
-                </div>
-              </div>
-            </div>
+            </M3eCallout>
           )}
         </div>
       </div>

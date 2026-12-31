@@ -1,9 +1,11 @@
+import { M3eIcon } from '@m3e/react/icon'
+import { M3eCallout } from '@m3e/react/callout'
 import React from 'react'
 import { Component, ErrorInfo, type ReactNode } from 'react'
 import { M3eButton } from '@m3e/react/button'
 import { M3eCard } from '@m3e/react/card'
 import { i18n } from './i18n'
-import { Icon } from './icons'
+import './icons'
 
 interface Props {
   children: ReactNode
@@ -51,19 +53,13 @@ export class ErrorBoundary extends Component<Props, State> {
       return (
         <div className="m3-center-page">
           <M3eCard variant="outlined" className="m3-card m3-card-outlined m3-error-card">
-            <div className="m3-card-body">
+            <div slot="content" className="m3-card-body">
               <div className="m3-stack m3-gap-4">
-                <div className="m3-card m3-alert-card m3-alert-error">
-                  <div role="alert" className="m3-alert">
-                    <span className="m3-alert-icon">{<Icon name="alert" size={18} />}</span>
-                    <div className="m3-alert-body">
-                      <div className="m3-alert-title">{i18n.t('errorBoundary.title')}</div>
-                      <div className="m3-alert-content">
-                        {this.state.error?.message || i18n.t('errorBoundary.desc')}
-                      </div>
-                    </div>
-                  </div>
-                </div>
+                <M3eCallout variant="error" role="alert">
+                  <span slot="icon">{<M3eIcon variant="rounded" name="warning" />}</span>
+                  <span slot="label">{i18n.t('errorBoundary.title')}</span>
+                  {this.state.error?.message || i18n.t('errorBoundary.desc')}
+                </M3eCallout>
                 <div className="m3-row" style={{ justifyContent: 'center', gap: 10 }}>
                   <M3eButton
                     variant="filled"

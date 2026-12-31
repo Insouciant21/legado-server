@@ -1,3 +1,5 @@
+import { M3eIcon } from '@m3e/react/icon'
+import { M3eBadge } from '@m3e/react/badge'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
 import { M3eButton } from '@m3e/react/button'
@@ -9,7 +11,7 @@ import { M3eLoadingIndicator } from '@m3e/react/loading-indicator'
 import { M3eLinearProgressIndicator } from '@m3e/react/progress-indicator'
 import { useTranslation } from 'react-i18next'
 import { api, BookDetails, Chapter, SearchResult, SearchStreamEvent, streamSearch } from './api'
-import { Icon } from './icons'
+import './icons'
 import { isSourceSwitchBookMatch } from './searchFilters'
 import { matchBestChapter } from './sourceSwitchRemap'
 import { toast } from './Toast'
@@ -449,54 +451,58 @@ export function SourceSwitchModal({
                 onClose?.()
               }}
             >
-              <Icon name="close" size={18} />
+              <M3eIcon variant="rounded" name="close" />
             </M3eIconButton>
           </div>
         }
       </div>
       <div className="m3-dialog-body">
         <div className="m3-stack">
-          <div className="m3-surface-box">
-            <div className="m3-row-wrap m3-gap-3-5">
-              {optionItems.map(item => (
-                <label key={item.key} className="m3-control-label">
-                  <M3eCheckbox
-                    checked={options[item.key]}
-                    onBeforeInput={e => e.preventDefault()}
-                    onClick={e => {
-                      if (e.defaultPrevented) return
-                      consumeOptionChange(item.key, !options[item.key])
-                    }}
-                  />
-                  <span>{item.label}</span>
-                </label>
-              ))}
+          <M3eCard variant="outlined" className="m3-card">
+            <div slot="content">
+              <div className="m3-row-wrap m3-gap-3-5">
+                {optionItems.map(item => (
+                  <label key={item.key} className="m3-control-label">
+                    <M3eCheckbox
+                      checked={options[item.key]}
+                      onBeforeInput={e => e.preventDefault()}
+                      onClick={e => {
+                        if (e.defaultPrevented) return
+                        consumeOptionChange(item.key, !options[item.key])
+                      }}
+                    />
+                    <span>{item.label}</span>
+                  </label>
+                ))}
+              </div>
             </div>
-          </div>
+          </M3eCard>
 
-          <div className="m3-surface-box m3-stack m3-gap-2">
-            <div className="m3-between">
-              <span className="m3-body-sm m3-medium">
-                {searching
-                  ? `检索中 · ${visibleCandidates.length} 源`
-                  : `共 ${visibleCandidates.length} 个书源`}
-              </span>
-              {searchProgress && (
-                <span className="m3-body-xs m3-muted">
-                  {searchProgress.completedSources}/{searchProgress.totalSources}
+          <M3eCard variant="outlined" className="m3-card">
+            <div slot="content" className="m3-stack m3-gap-2">
+              <div className="m3-between">
+                <span className="m3-body-sm m3-medium">
+                  {searching
+                    ? `检索中 · ${visibleCandidates.length} 源`
+                    : `共 ${visibleCandidates.length} 个书源`}
                 </span>
+                {searchProgress && (
+                  <span className="m3-body-xs m3-muted">
+                    {searchProgress.completedSources}/{searchProgress.totalSources}
+                  </span>
+                )}
+              </div>
+              {searching && (
+                <M3eLinearProgressIndicator
+                  variant="wavy"
+                  mode="determinate"
+                  value={Math.max(5, progressPercent)}
+                  max={100}
+                  style={{ width: '100%' }}
+                />
               )}
             </div>
-            {searching && (
-              <M3eLinearProgressIndicator
-                variant="wavy"
-                mode="determinate"
-                value={Math.max(5, progressPercent)}
-                max={100}
-                style={{ width: '100%' }}
-              />
-            )}
-          </div>
+          </M3eCard>
 
           <div className="m3-stack" style={{ gap: 8, maxHeight: '48vh', overflowY: 'auto' }}>
             {sortedCandidates.map(c => {
@@ -531,7 +537,6 @@ export function SourceSwitchModal({
                     .join(' ')}
                   style={
                     {
-                      '--legado-card-padding': '10px 14px',
                       '--legado-card-border-color':
                         !isCurrent && isError ? 'var(--md-sys-color-error)' : undefined,
                       '--m3e-outlined-card-outline-color':
@@ -539,20 +544,16 @@ export function SourceSwitchModal({
                     } as CSSProperties
                   }
                 >
-                  <div className="m3-card-body">
+                  <div slot="content" className="m3-card-body">
                     <div className="m3-between">
                       <div className="m3-stack m3-flex-1 m3-gap-1">
                         <div className="m3-row-wrap m3-gap-1-5">
                           <span className="m3-title-sm m3-truncate">{c.result.sourceId}</span>
                           {isCurrent && (
-                            <span className="m3-tag m3-tag-filled m3-tag-primary m3-tag-xs">
-                              <span className="m3-tag-label">{t('source.currentSourceBadge', '当前')}</span>
-                            </span>
+                            <M3eBadge className="m3-tag m3-tag-filled m3-tag-primary">{t('source.currentSourceBadge', '当前')}</M3eBadge>
                           )}
                           {c.isKnownAlternate && !isCurrent && (
-                            <span className="m3-tag m3-tag-tonal m3-tag-warning m3-tag-xs">
-                              <span className="m3-tag-label">{t('source.candidateBadge', '备选')}</span>
-                            </span>
+                            <M3eBadge className="m3-tag m3-tag-tonal m3-tag-warning">{t('source.candidateBadge', '备选')}</M3eBadge>
                           )}
                         </div>
                         {metaText && (
@@ -584,9 +585,7 @@ export function SourceSwitchModal({
                       </div>
 
                       {isCurrent ? (
-                        <span className="m3-tag m3-tag-tonal m3-tag-primary">
-                          <span className="m3-tag-label">{t('source.inUse', '当前')}</span>
-                        </span>
+                        <M3eBadge className="m3-tag m3-tag-tonal m3-tag-primary">{t('source.inUse', '当前')}</M3eBadge>
                       ) : (
                         <M3eButton
                           variant="filled"
@@ -618,9 +617,9 @@ export function SourceSwitchModal({
 
             {sortedCandidates.length === 0 && !searching && (
               <M3eCard variant="filled" className="m3-card m3-empty-card">
-                <div className="m3-card-body m3-empty-card-body">
+                <div slot="content" className="m3-card-body m3-empty-card-body">
                   <div className="m3-empty">
-                    <div className="m3-empty-icon">{<Icon name="book" size={22} />}</div>
+                    <div className="m3-empty-icon">{<M3eIcon variant="rounded" name="menu_book" />}</div>
                     <div className="m3-empty-title">
                       {t('source.noMatchingBookFound', {
                         bookName,

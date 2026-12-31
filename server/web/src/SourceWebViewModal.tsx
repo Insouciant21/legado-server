@@ -1,3 +1,6 @@
+import { M3eIcon } from '@m3e/react/icon'
+import { M3eBadge } from '@m3e/react/badge'
+import { M3eCallout } from '@m3e/react/callout'
 import React from 'react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
@@ -8,7 +11,7 @@ import { M3eLoadingIndicator } from '@m3e/react/loading-indicator'
 import { M3eTextField, type M3eTextFieldElement } from '@m3e/react/text-field'
 import { useTranslation } from 'react-i18next'
 import { api } from './api'
-import { Icon } from './icons'
+import './icons'
 import {
   isBubbleResult,
   mergeBubbleResult,
@@ -240,7 +243,7 @@ export const SourceWebViewModal: React.FC<SourceWebViewModalProps> = ({
                 canGoBack && navigate(nav.list[nav.index - 1])
               }}
             >
-              <Icon name="arrowLeft" size={16} />
+              <M3eIcon variant="rounded" name="arrow_back" />
             </M3eIconButton>
             <M3eIconButton
               variant="standard"
@@ -254,7 +257,7 @@ export const SourceWebViewModal: React.FC<SourceWebViewModalProps> = ({
                 canGoForward && navigate(nav.list[nav.index + 1])
               }}
             >
-              <Icon name="arrowRight" size={16} />
+              <M3eIcon variant="rounded" name="arrow_forward" />
             </M3eIconButton>
             <M3eIconButton
               variant="standard"
@@ -269,7 +272,7 @@ export const SourceWebViewModal: React.FC<SourceWebViewModalProps> = ({
                 setNavSeq(seq => seq + 1)
               }}
             >
-              <Icon name="refresh" size={15} />
+              <M3eIcon variant="rounded" name="refresh" />
             </M3eIconButton>
             <M3eIconButton
               variant="standard"
@@ -283,7 +286,7 @@ export const SourceWebViewModal: React.FC<SourceWebViewModalProps> = ({
                 navigate(startUrl)
               }}
             >
-              <Icon name="home" size={15} />
+              <M3eIcon variant="rounded" name="home" />
             </M3eIconButton>
             <form onSubmit={submitAddress} style={{ flex: '1 1 200px', minWidth: 160 }}>
               <M3eTextField
@@ -296,15 +299,15 @@ export const SourceWebViewModal: React.FC<SourceWebViewModalProps> = ({
                 {...({ spellcheck: String(false) } as Record<string, string | undefined>)}
               >
                 <span slot="prefix" className="m3-field-prefix-icon">
-                  {<Icon name="globe" size={14} />}
+                  {<M3eIcon variant="rounded" name="language" />}
                 </span>
               </M3eTextField>
             </form>
             {cookieCount !== null && (
-              <span className="m3-tag m3-tag-tonal m3-tag-primary">
-                <span className="m3-tag-icon">{<Icon name="cookie" size={12} />}</span>
-                <span className="m3-tag-label">{cookieCount}</span>
-              </span>
+              <M3eBadge className="m3-tag m3-tag-tonal m3-tag-primary">
+                <span className="m3-tag-icon">{<M3eIcon variant="rounded" name="cookie" />}</span>
+                {cookieCount}
+              </M3eBadge>
             )}
             <M3eIconButton
               variant="standard"
@@ -318,7 +321,7 @@ export const SourceWebViewModal: React.FC<SourceWebViewModalProps> = ({
                 pageSrc && window.open(pageSrc, '_blank', 'noopener,noreferrer')
               }}
             >
-              <Icon name="externalLink" size={15} />
+              <M3eIcon variant="rounded" name="open_in_new" />
             </M3eIconButton>
             <M3eButton
               variant="filled"
@@ -334,7 +337,7 @@ export const SourceWebViewModal: React.FC<SourceWebViewModalProps> = ({
             >
               <M3eLoadingIndicator slot="loading-indicator" />
               <span slot="icon" className="m3-slot-icon">
-                {<Icon name="check" size={14} />}
+                {<M3eIcon variant="rounded" name="check" />}
               </span>
               {busy ? '检测中…' : '登录完成'}
             </M3eButton>
@@ -349,7 +352,7 @@ export const SourceWebViewModal: React.FC<SourceWebViewModalProps> = ({
                 onClose?.()
               }}
             >
-              <Icon name="close" size={18} />
+              <M3eIcon variant="rounded" name="close" />
             </M3eIconButton>
           </div>
         }
@@ -366,15 +369,11 @@ export const SourceWebViewModal: React.FC<SourceWebViewModalProps> = ({
         >
           {error ? (
             <div style={{ padding: 24 }}>
-              <div className="m3-card m3-alert-card m3-alert-error">
-                <div role="alert" className="m3-alert">
-                  <span className="m3-alert-icon">{<Icon name="alert" size={18} />}</span>
-                  <div className="m3-alert-body">
-                    <div className="m3-alert-title">{'无法打开内置浏览器'}</div>
-                    <div className="m3-alert-content">{error}</div>
-                  </div>
-                </div>
-              </div>
+              <M3eCallout variant="error" role="alert">
+                <span slot="icon">{<M3eIcon variant="rounded" name="warning" />}</span>
+                <span slot="label">{'无法打开内置浏览器'}</span>
+                {error}
+              </M3eCallout>
             </div>
           ) : (
             <>

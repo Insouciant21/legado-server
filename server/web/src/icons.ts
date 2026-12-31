@@ -1,5 +1,3 @@
-import type { CSSProperties, MouseEventHandler } from 'react'
-import { M3eIcon } from '@m3e/react/icon'
 import '@m3e/icons/rounded/add'
 import '@m3e/icons/rounded/arrow_back'
 import '@m3e/icons/rounded/arrow_downward'
@@ -137,7 +135,7 @@ export type IconName =
   | 'stop'
   | 'wifi'
 
-const ICON_SYMBOLS: Record<IconName, string> = {
+export const iconSymbols: Record<IconName, string> = {
   activity: 'monitor_heart',
   alert: 'warning',
   arrowDown: 'arrow_downward',
@@ -205,42 +203,4 @@ const ICON_SYMBOLS: Record<IconName, string> = {
   pause: 'pause',
   stop: 'stop',
   wifi: 'wifi',
-}
-
-export function Icon({
-  name,
-  size = 16,
-  className,
-  style,
-  title,
-  onClick,
-  slot,
-  filled,
-  'aria-label': ariaLabel,
-}: {
-  name: IconName
-  size?: number | string
-  className?: string
-  style?: CSSProperties
-  title?: string
-  onClick?: MouseEventHandler<HTMLElement>
-  slot?: string
-  filled?: boolean
-  'aria-label'?: string
-}) {
-  const pxSize = typeof size === 'number' ? `${size}px` : size
-  return (
-    <M3eIcon
-      slot={slot}
-      variant="rounded"
-      name={ICON_SYMBOLS[name]}
-      filled={filled}
-      className={className}
-      style={{ '--m3e-icon-size': pxSize, flexShrink: 0, ...style } as CSSProperties}
-      title={title}
-      onClick={onClick}
-      aria-label={ariaLabel}
-      aria-hidden={ariaLabel ? undefined : true}
-    />
-  )
 }

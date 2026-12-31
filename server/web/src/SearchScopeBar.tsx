@@ -1,11 +1,12 @@
+import { M3eIcon } from '@m3e/react/icon'
 import { M3eAssistChip, M3eFilterChip } from '@m3e/react/chips'
 import { M3eOption } from '@m3e/react/option'
 
 import { useTranslation } from 'react-i18next'
-import { M3eDropdown, type M3eDropdownElement } from './Dropdown'
+import { M3eDropdown, type M3eDropdownElement } from '@m3e/react/dropdown'
 import { SourceGroupSummary, SourceSummary, UNGROUPED_SOURCE_GROUP } from './api'
 import { decodeDropdownValue, encodeDropdownValue } from './dropdownValue'
-import { Icon } from './icons'
+import './icons'
 
 export function removeGroupSourceOverrides(selectedSourceIds: string[], groupMemberIds: string[]) {
   const members = new Set(groupMemberIds)
@@ -88,7 +89,7 @@ export function SearchScopeBar({
       <div role="group" className="m3-chip-set-inline" aria-label={t('search.scopeLabel')}>
         {onOpenPicker && (
           <M3eAssistChip title={t('search.scopePickerAria', '打开搜索范围选择器')} onClick={onOpenPicker}>
-            <Icon slot="icon" name="sliders" size={14} />
+            <M3eIcon variant="rounded" name="tune" slot="icon" />
             {pickerLabel}
           </M3eAssistChip>
         )}

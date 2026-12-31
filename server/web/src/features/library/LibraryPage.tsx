@@ -1,6 +1,11 @@
+import { M3eExpansionPanel } from '@m3e/react/expansion-panel'
+import { M3eBadge } from '@m3e/react/badge'
+import { M3eCallout } from '@m3e/react/callout'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
 import { M3eButton } from '@m3e/react/button'
+import { M3eSearchBar } from '@m3e/react/search'
+import { M3eIcon } from '@m3e/react/icon'
 import { M3eCard } from '@m3e/react/card'
 import { M3eCheckbox } from '@m3e/react/checkbox'
 import { M3eDialog } from '@m3e/react/dialog'
@@ -9,14 +14,14 @@ import { M3eLoadingIndicator } from '@m3e/react/loading-indicator'
 import { M3eOption } from '@m3e/react/option'
 import { M3eLinearProgressIndicator } from '@m3e/react/progress-indicator'
 import { useTranslation } from 'react-i18next'
-import { M3eDropdown, type M3eDropdownElement } from '../../Dropdown'
+import { M3eDropdown, type M3eDropdownElement } from '@m3e/react/dropdown'
 import { api, SourceGroupSummary, SourceSummary } from '../../api'
 import { BookCover } from '../../BookCover'
 import { CacheConcurrencyDialog } from '../../CacheConcurrencyDialog'
-import { Icon } from '../../icons'
+import '../../icons'
 import { isLocalBook } from '../../localBook'
 import { sourceLoginContext, type OpenBook } from '../../openBook'
-import { FilterSearch, SearchBox } from '../../SearchBox'
+import { SearchBox } from '../../SearchBox'
 import { cleanAuthor, cleanTitle, filterSearchGroups, isExactMatch, isPopularMatch, SearchFilters, SortMode } from '../../searchFilters'
 import { removeGroupSourceOverrides, SearchScopeBar } from '../../SearchScopeBar'
 import { SearchScopePickerModal } from '../../SearchScopePickerModal'
@@ -65,151 +70,142 @@ function SourceChoiceList({
   }, [choices, inspections])
 
   return (
-    <div className="m3-surface-box m3-stack" aria-label={t('source.sourceChoicesList', '可用书源切换列表')}>
-      <div className="m3-between">
-        <div className="m3-row">
-          <span className="m3-title-sm">
-            {t('source.availableSources', '可用书源 ({{count}})', { count: choices.length })}
-          </span>
-          {checking && (
-            <span className="m3-body-xs m3-muted">
-              {completedCount}/{choices.length}
+    <M3eCard variant="outlined" className="m3-card">
+      <div slot="content" className="m3-stack" aria-label={t('source.sourceChoicesList', '可用书源切换列表')}>
+        <div className="m3-between">
+          <div className="m3-row">
+            <span className="m3-title-sm">
+              {t('source.availableSources', '可用书源 ({{count}})', { count: choices.length })}
             </span>
-          )}
+            {checking && (
+              <span className="m3-body-xs m3-muted">
+                {completedCount}/{choices.length}
+              </span>
+            )}
+          </div>
+          <M3eButton
+            variant="outlined"
+            size="extra-small"
+            type="button"
+            disabled={checking}
+            data-tone="neutral"
+            className="m3-btn m3-btn-xs"
+            onClick={e => {
+              if (e.defaultPrevented || checking) return
+              onRecheck?.()
+            }}
+          >
+            <span slot="icon" className="m3-slot-icon">
+              {<M3eIcon variant="rounded" name="refresh" className={checking ? 'spin' : ''} />}
+            </span>
+            {checking ? t('source.probing', '探测中') : t('source.recheck', '重新校验')}
+          </M3eButton>
         </div>
-        <M3eButton
-          variant="outlined"
-          size="extra-small"
-          type="button"
-          disabled={checking}
-          data-tone="neutral"
-          className="m3-btn m3-btn-xs"
-          onClick={e => {
-            if (e.defaultPrevented || checking) return
-            onRecheck?.()
-          }}
-        >
-          <span slot="icon" className="m3-slot-icon">
-            {<Icon name="refresh" size={14} className={checking ? 'spin' : ''} />}
-          </span>
-          {checking ? t('source.probing', '探测中') : t('source.recheck', '重新校验')}
-        </M3eButton>
-      </div>
 
-      <div className="m3-grid-2">
-        {sortedChoices.map(choice => {
-          const key = `${choice.result.sourceId}\u0000${choice.result.bookUrl}`
-          const isSelected = active === choice.result.bookUrl
-          const isLoading = choice.status === 'loading'
-          const inspection = inspections.get(key)
+        <div className="m3-grid-2">
+          {sortedChoices.map(choice => {
+            const key = `${choice.result.sourceId}\u0000${choice.result.bookUrl}`
+            const isSelected = active === choice.result.bookUrl
+            const isLoading = choice.status === 'loading'
+            const inspection = inspections.get(key)
 
-          let badge = null
-          let statusText = ''
+            let badge = null
+            let statusText = ''
 
-          if (inspection) {
-            if (inspection.status === 'checking') {
-              badge = (
-                <span className="m3-tag m3-tag-tonal m3-tag-neutral m3-tag-xs">
-                  <span className="m3-tag-label">{t('source.probingWithDots', '探测中')}</span>
-                </span>
-              )
-            } else if (inspection.status === 'valid') {
-              badge = (
-                <span className="m3-tag m3-tag-tonal m3-tag-success m3-tag-xs">
-                  <span className="m3-tag-label">{t('source.healthBadgeValid', '可读')}</span>
-                </span>
-              )
-              statusText = `${inspection.totalChapters ?? 0} 章 · 均 ${inspection.avgLateChapterLength ?? 0} 字`
-            } else if (inspection.status === 'vip_restricted') {
-              badge = (
-                <span className="m3-tag m3-tag-tonal m3-tag-warning m3-tag-xs">
-                  <span className="m3-tag-label">{t('source.healthBadgeVip', 'VIP')}</span>
-                </span>
-              )
-              statusText = `${inspection.totalChapters ?? 0} 章 · 均 ${inspection.avgLateChapterLength ?? 0} 字`
-            } else if (inspection.status === 'incomplete') {
-              badge = (
-                <span className="m3-tag m3-tag-tonal m3-tag-warning m3-tag-xs">
-                  <span className="m3-tag-label">{t('source.healthBadgeIncomplete', '残卷')}</span>
-                </span>
-              )
-              statusText = `${inspection.totalChapters ?? 0} 章`
-            } else if (inspection.status === 'error') {
-              badge = (
-                <span className="m3-tag m3-tag-tonal m3-tag-error m3-tag-xs">
-                  <span className="m3-tag-label">{t('source.healthBadgeError', '异常')}</span>
-                </span>
-              )
-              statusText =
-                inspection.error === '目录为空'
-                  ? t('source.emptyToc', '目录为空')
-                  : inspection.error === '书源连接失败'
-                    ? t('source.connectFailed', '连接失败')
-                    : inspection.error || ''
-            }
-          } else if (isLoading) {
-            statusText = t('source.readingToc', '读取中...')
-          } else if (choice.status === 'error') {
-            statusText = t('source.failedToLoadToc', '目录读取失败')
-          } else if (choice.status === 'loaded' && choice.book) {
-            statusText = `${choice.book.chapters.length} 章`
-          }
-
-          return (
-            <M3eCard
-              key={key}
-              variant={isSelected ? 'outlined' : 'outlined'}
-              actionable={!isLoading}
-              className={[
-                'm3-card',
-                'm3-card-' + (isSelected ? 'outlined' : 'outlined'),
-                isSelected && 'm3-card-selected',
-              ]
-                .filter(Boolean)
-                .join(' ')}
-              style={
-                {
-                  '--legado-card-padding': '10px 12px',
-                  cursor: isLoading ? 'wait' : 'pointer',
-                } as CSSProperties
+            if (inspection) {
+              if (inspection.status === 'checking') {
+                badge = (
+                  <M3eBadge className="m3-tag m3-tag-tonal m3-tag-neutral">{t('source.probingWithDots', '探测中')}</M3eBadge>
+                )
+              } else if (inspection.status === 'valid') {
+                badge = (
+                  <M3eBadge className="m3-tag m3-tag-tonal m3-tag-success">{t('source.healthBadgeValid', '可读')}</M3eBadge>
+                )
+                statusText = `${inspection.totalChapters ?? 0} 章 · 均 ${inspection.avgLateChapterLength ?? 0} 字`
+              } else if (inspection.status === 'vip_restricted') {
+                badge = (
+                  <M3eBadge className="m3-tag m3-tag-tonal m3-tag-warning">{t('source.healthBadgeVip', 'VIP')}</M3eBadge>
+                )
+                statusText = `${inspection.totalChapters ?? 0} 章 · 均 ${inspection.avgLateChapterLength ?? 0} 字`
+              } else if (inspection.status === 'incomplete') {
+                badge = (
+                  <M3eBadge className="m3-tag m3-tag-tonal m3-tag-warning">{t('source.healthBadgeIncomplete', '残卷')}</M3eBadge>
+                )
+                statusText = `${inspection.totalChapters ?? 0} 章`
+              } else if (inspection.status === 'error') {
+                badge = (
+                  <M3eBadge className="m3-tag m3-tag-tonal m3-tag-error">{t('source.healthBadgeError', '异常')}</M3eBadge>
+                )
+                statusText =
+                  inspection.error === '目录为空'
+                    ? t('source.emptyToc', '目录为空')
+                    : inspection.error === '书源连接失败'
+                      ? t('source.connectFailed', '连接失败')
+                      : inspection.error || ''
               }
-              onClick={e => {
-                const path = e.composedPath ? e.composedPath() : [e.target]
-                for (const n of path) {
-                  if (n === e.currentTarget) break
-                  if (n instanceof HTMLElement) {
-                    if (
-                      n.closest(
-                        'm3e-button, m3e-icon-button, m3e-switch, m3e-checkbox, m3e-dropdown, m3e-menu, m3e-slider, m3e-filter-chip, m3e-assist-chip',
-                      ) ||
-                      n.tagName === 'BUTTON' ||
-                      n.tagName === 'INPUT' ||
-                      (n.tagName === 'A' && n.getAttribute('href'))
-                    )
-                      return
-                  }
+            } else if (isLoading) {
+              statusText = t('source.readingToc', '读取中...')
+            } else if (choice.status === 'error') {
+              statusText = t('source.failedToLoadToc', '目录读取失败')
+            } else if (choice.status === 'loaded' && choice.book) {
+              statusText = `${choice.book.chapters.length} 章`
+            }
+
+            return (
+              <M3eCard
+                key={key}
+                variant={isSelected ? 'outlined' : 'outlined'}
+                actionable={!isLoading}
+                className={[
+                  'm3-card',
+                  'm3-card-' + (isSelected ? 'outlined' : 'outlined'),
+                  isSelected && 'm3-card-selected',
+                ]
+                  .filter(Boolean)
+                  .join(' ')}
+                style={
+                  {
+                    cursor: isLoading ? 'wait' : 'pointer',
+                  } as CSSProperties
                 }
-                if (!isLoading) onChoose(choice)
-              }}
-            >
-              <div className="m3-card-body">
-                <div className="m3-stack m3-gap-1">
-                  <div className="m3-between m3-gap-2">
-                    <span className="m3-body-sm m3-truncate m3-strong">{choice.result.sourceId}</span>
-                    {badge}
+                onClick={e => {
+                  const path = e.composedPath ? e.composedPath() : [e.target]
+                  for (const n of path) {
+                    if (n === e.currentTarget) break
+                    if (n instanceof HTMLElement) {
+                      if (
+                        n.closest(
+                          'm3e-button, m3e-icon-button, m3e-switch, m3e-checkbox, m3e-dropdown, m3e-menu, m3e-slider, m3e-filter-chip, m3e-assist-chip',
+                        ) ||
+                        n.tagName === 'BUTTON' ||
+                        n.tagName === 'INPUT' ||
+                        (n.tagName === 'A' && n.getAttribute('href'))
+                      )
+                        return
+                    }
+                  }
+                  if (!isLoading) onChoose(choice)
+                }}
+              >
+                <div slot="content" className="m3-card-body">
+                  <div className="m3-stack m3-gap-1">
+                    <div className="m3-between m3-gap-2">
+                      <span className="m3-body-sm m3-truncate m3-strong">{choice.result.sourceId}</span>
+                      {badge}
+                    </div>
+                    {statusText && (
+                      <span className="m3-body-xs m3-truncate" style={{ opacity: isSelected ? 1 : 0.8 }}>
+                        {statusText}
+                      </span>
+                    )}
                   </div>
-                  {statusText && (
-                    <span className="m3-body-xs m3-truncate" style={{ opacity: isSelected ? 1 : 0.8 }}>
-                      {statusText}
-                    </span>
-                  )}
                 </div>
-              </div>
-            </M3eCard>
-          )
-        })}
+              </M3eCard>
+            )
+          })}
+        </div>
       </div>
-    </div>
+    </M3eCard>
   )
 }
 
@@ -428,7 +424,7 @@ function BookDetailModal({
                     }}
                   >
                     <span slot="icon" className="m3-slot-icon">
-                      {<Icon name="key" size={14} />}
+                      {<M3eIcon variant="rounded" name="key" />}
                     </span>
                     {t('source.loginButton', '登录')}
                   </M3eButton>
@@ -443,7 +439,7 @@ function BookDetailModal({
                     handleClose?.()
                   }}
                 >
-                  <Icon name="close" size={18} />
+                  <M3eIcon variant="rounded" name="close" />
                 </M3eIconButton>
               </div>
             </div>
@@ -461,27 +457,17 @@ function BookDetailModal({
                 </span>
                 <div className="m3-row-wrap m3-gap-1-5">
                   {book.details.kind && (
-                    <span className="m3-tag m3-tag-tonal m3-tag-neutral">
-                      <span className="m3-tag-label">{book.details.kind}</span>
-                    </span>
+                    <M3eBadge className="m3-tag m3-tag-tonal m3-tag-neutral">{book.details.kind}</M3eBadge>
                   )}
                   {book.details.wordCount && (
-                    <span className="m3-tag m3-tag-tonal m3-tag-neutral">
-                      <span className="m3-tag-label">{book.details.wordCount}</span>
-                    </span>
+                    <M3eBadge className="m3-tag m3-tag-tonal m3-tag-neutral">{book.details.wordCount}</M3eBadge>
                   )}
-                  <span className="m3-tag m3-tag-tonal m3-tag-primary">
-                    <span className="m3-tag-label">
-                      {t('reader.totalChapters', {
+                  <M3eBadge className="m3-tag m3-tag-tonal m3-tag-primary">{t('reader.totalChapters', {
                         count: book.chapters.length,
                         defaultValue: `${book.chapters.length} 章`,
-                      })}
-                    </span>
-                  </span>
+                      })}</M3eBadge>
                   {availableSources > 1 && (
-                    <span className="m3-tag m3-tag-tonal m3-tag-warning">
-                      <span className="m3-tag-label">{availableSources} 源</span>
-                    </span>
+                    <M3eBadge className="m3-tag m3-tag-tonal m3-tag-warning">{availableSources} 源</M3eBadge>
                   )}
                 </div>
                 {(book.details.lastChapter || latestChapter) && (
@@ -514,7 +500,7 @@ function BookDetailModal({
                     }}
                   >
                     <span slot="icon" className="m3-slot-icon">
-                      {<Icon name={inShelf ? 'check' : 'plus'} size={15} />}
+                      {<M3eIcon variant="rounded" name={inShelf ? 'check' : 'add'} />}
                     </span>
                     {inShelf ? '在书架中' : '加入书架'}
                   </M3eButton>
@@ -542,7 +528,7 @@ function BookDetailModal({
                   >
                     <M3eLoadingIndicator slot="loading-indicator" />
                     <span slot="icon" className="m3-slot-icon">
-                      {<Icon name="cloudDownload" size={15} />}
+                      {<M3eIcon variant="rounded" name="cloud_download" />}
                     </span>
                     {cacheBusy ? t('shelf.startingCache', '启动中...') : '缓存全本'}
                   </M3eButton>
@@ -559,7 +545,7 @@ function BookDetailModal({
                     }}
                   >
                     <span slot="icon" className="m3-slot-icon">
-                      {<Icon name="bookOpen" size={15} />}
+                      {<M3eIcon variant="rounded" name="auto_stories" />}
                     </span>
                     阅读
                   </M3eButton>
@@ -588,14 +574,10 @@ function BookDetailModal({
                 </span>
               </div>
             ) : error ? (
-              <div className="m3-card m3-alert-card m3-alert-error">
-                <div role="alert" className="m3-alert">
-                  <span className="m3-alert-icon">{<Icon name="alert" size={18} />}</span>
-                  <div className="m3-alert-body">
-                    <div className="m3-alert-content">{error}</div>
-                  </div>
-                </div>
-              </div>
+              <M3eCallout variant="error" role="alert">
+                <span slot="icon">{<M3eIcon variant="rounded" name="warning" />}</span>
+                {error}
+              </M3eCallout>
             ) : (
               <div className="m3-stack m3-gap-3-5">
                 {choices.length > 1 && (
@@ -610,32 +592,34 @@ function BookDetailModal({
                 )}
 
                 {book.details.intro && (
-                  <div className="m3-surface-box m3-stack m3-gap-1-5">
-                    <span className="m3-body-xs m3-muted m3-strong">{t('shelf.bookIntro', '书籍简介')}</span>
-                    <div
-                      className={introExpanded ? 'm3-body-sm' : 'm3-body-sm m3-clamp-2'}
-                      style={{ whiteSpace: 'pre-line', WebkitLineClamp: introExpanded ? undefined : 4 }}
-                    >
-                      {book.details.intro}
-                    </div>
-                    {book.details.intro.length > 120 && (
-                      <M3eButton
-                        variant="text"
-                        size="extra-small"
-                        type="button"
-                        className="m3-btn m3-btn-xs"
-                        style={{ alignSelf: 'flex-start' }}
-                        onClick={e => {
-                          if (e.defaultPrevented) return
-                          setIntroExpanded(v => !v)
-                        }}
+                  <M3eCard variant="outlined" className="m3-card">
+                    <div slot="content" className="m3-stack m3-gap-1-5">
+                      <span className="m3-body-xs m3-muted m3-strong">{t('shelf.bookIntro', '书籍简介')}</span>
+                      <div
+                        className={introExpanded ? 'm3-body-sm' : 'm3-body-sm m3-clamp-2'}
+                        style={{ whiteSpace: 'pre-line', WebkitLineClamp: introExpanded ? undefined : 4 }}
                       >
-                        {introExpanded
-                          ? t('shelf.collapseIntro', '收起简介')
-                          : t('shelf.expandIntro', '展开简介')}
-                      </M3eButton>
-                    )}
-                  </div>
+                        {book.details.intro}
+                      </div>
+                      {book.details.intro.length > 120 && (
+                        <M3eButton
+                          variant="text"
+                          size="extra-small"
+                          type="button"
+                          className="m3-btn m3-btn-xs"
+                          style={{ alignSelf: 'flex-start' }}
+                          onClick={e => {
+                            if (e.defaultPrevented) return
+                            setIntroExpanded(v => !v)
+                          }}
+                        >
+                          {introExpanded
+                            ? t('shelf.collapseIntro', '收起简介')
+                            : t('shelf.expandIntro', '展开简介')}
+                        </M3eButton>
+                      )}
+                    </div>
+                  </M3eCard>
                 )}
 
                 <div className="m3-stack m3-gap-2">
@@ -792,14 +776,10 @@ export default function LibraryPage({
             onSubmit={() => search.startSearch()}
             onStop={search.stopSearch}
           />
-          <span className="m3-tag m3-tag-tonal m3-tag-neutral">
-            <span className="m3-tag-label">
-              {t('library.enabledSourceTag', '{{enabled}} / {{total}} 已启用', {
+          <M3eBadge className="m3-tag m3-tag-tonal m3-tag-neutral">{t('library.enabledSourceTag', '{{enabled}} / {{total}} 已启用', {
                 enabled: enabledSources,
                 total: scopeSources.length,
-              })}
-            </span>
-          </span>
+              })}</M3eBadge>
         </div>
 
         <SearchScopeBar
@@ -841,31 +821,33 @@ export default function LibraryPage({
       )}
 
       {(search.loading || search.stopped) && (
-        <div className="m3-surface-box m3-stack m3-gap-2">
-          <span className="m3-body-xs m3-muted">
-            {search.stopped
-              ? `已停止 · ${groups.length} 本`
-              : `${groups.length} 本 · ${completed}/${total} 书源` +
-                (failures ? ` · ${failures} 失败` : '') +
-                (empty ? ` · ${empty} 无结果` : '')}
-          </span>
-          {search.loading && total > 0 && (
-            <M3eLinearProgressIndicator
-              variant="wavy"
-              mode="determinate"
-              value={Math.max(4, Math.round((completed / total) * 100))}
-              max={100}
-              style={{ width: '100%' }}
-            />
-          )}
-        </div>
+        <M3eCard variant="outlined" className="m3-card">
+          <div slot="content" className="m3-stack m3-gap-2">
+            <span className="m3-body-xs m3-muted">
+              {search.stopped
+                ? `已停止 · ${groups.length} 本`
+                : `${groups.length} 本 · ${completed}/${total} 书源` +
+                  (failures ? ` · ${failures} 失败` : '') +
+                  (empty ? ` · ${empty} 无结果` : '')}
+            </span>
+            {search.loading && total > 0 && (
+              <M3eLinearProgressIndicator
+                variant="wavy"
+                mode="determinate"
+                value={Math.max(4, Math.round((completed / total) * 100))}
+                max={100}
+                style={{ width: '100%' }}
+              />
+            )}
+          </div>
+        </M3eCard>
       )}
 
       {searchFinished && groups.length === 0 && (
         <M3eCard variant="filled" className="m3-card m3-empty-card">
-          <div className="m3-card-body m3-empty-card-body">
+          <div slot="content" className="m3-card-body m3-empty-card-body">
             <div className="m3-empty">
-              <div className="m3-empty-icon">{<Icon name="search" size={22} />}</div>
+              <div className="m3-empty-icon">{<M3eIcon variant="rounded" name="search" />}</div>
               <div className="m3-empty-title">{t('library.noMatches', '没有匹配结果')}</div>
             </div>
           </div>
@@ -873,168 +855,166 @@ export default function LibraryPage({
       )}
 
       {search.sourceFailures.length > 0 && (
-        <div className="m3-card m3-collapse-card">
-          <details className="m3-collapse">
-            <summary className="m3-collapse-summary">
-              <span className="m3-collapse-label">
-                {t('library.searchFailureDetails', {
+        <M3eExpansionPanel>
+          <span slot="header">{t('library.searchFailureDetails', {
                   count: search.sourceFailures.length,
                   defaultValue: `失败书源（${search.sourceFailures.length}）`,
-                })}
-              </span>
-              <span className="m3-collapse-chevron" aria-hidden="true">
-                <Icon name="chevronDown" size={18} />
-              </span>
-            </summary>
-            <hr className="m3-divider-hr" />
-            <div className="m3-collapse-body">
-              <div className="m3-stack" style={{ gap: 6, maxHeight: 220, overflowY: 'auto' }}>
-                {search.sourceFailures.map(failure => (
-                  <div key={failure.sourceId} className="m3-between">
-                    <div className="m3-row m3-gap-1-5">
-                      <span className="m3-body-xs m3-strong">{failure.sourceId}</span>
-                      <span className="m3-tag m3-tag-tonal m3-tag-error m3-tag-xs">
-                        <span className="m3-tag-label">{failureCategoryLabels[failure.category]}</span>
-                      </span>
-                    </div>
-                    {failure.reason && (
-                      <span className="m3-body-xs m3-muted m3-truncate">{failure.reason}</span>
-                    )}
-                  </div>
-                ))}
+                })}</span>
+          <div className="m3-stack" style={{ gap: 6, maxHeight: 220, overflowY: 'auto' }}>
+            {search.sourceFailures.map(failure => (
+              <div key={failure.sourceId} className="m3-between">
+                <div className="m3-row m3-gap-1-5">
+                  <span className="m3-body-xs m3-strong">{failure.sourceId}</span>
+                  <M3eBadge className="m3-tag m3-tag-tonal m3-tag-error">{failureCategoryLabels[failure.category]}</M3eBadge>
+                </div>
+                {failure.reason && (
+                  <span className="m3-body-xs m3-muted m3-truncate">{failure.reason}</span>
+                )}
               </div>
-            </div>
-          </details>
-        </div>
+            ))}
+          </div>
+        </M3eExpansionPanel>
       )}
 
       {search.message && (
-        <div className="m3-card m3-alert-card m3-alert-error">
-          <div role="alert" className="m3-alert">
-            <span className="m3-alert-icon">{<Icon name="alert" size={18} />}</span>
-            <div className="m3-alert-body">
-              <div className="m3-alert-content">{search.message}</div>
-            </div>
-          </div>
-        </div>
+        <M3eCallout variant="error" role="alert">
+          <span slot="icon">{<M3eIcon variant="rounded" name="warning" />}</span>
+          {search.message}
+        </M3eCallout>
       )}
 
       {groups.length > 0 && (
         <div className="m3-stack m3-gap-3-5">
-          <div className="m3-surface-box" aria-label={t('library.filterResults', '筛选搜索结果')}>
-            <div className="m3-row-wrap m3-gap-2-5">
-              <FilterSearch
-                value={search.filters.query}
-                placeholder={t('library.filterPlaceholder', '筛选结果')}
-                onChange={query => search.setFilters(current => ({ ...current, query }))}
-                className="m3-results-search"
-              />
-              <M3eDropdown
-                label={t('library.sortLabel', '排序')}
-                value={search.filters.sortMode}
-                aria-label={t('library.sortLabel', '排序')}
-                hideSubscript="always"
-                className="m3-filter-field"
-                style={{ width: 140 }}
-                onChange={e => {
-                  const value = (e.currentTarget as M3eDropdownElement).value
-                  const nextValue = typeof value === 'string' ? value : ''
-                  if (nextValue !== search.filters.sortMode) {
-                    search.setFilters(current => ({
-                      ...current,
-                      sortMode: (nextValue as SortMode) || 'smart',
-                    }))
-                  }
-                }}
-              >
-                {(
-                  [
-                    { value: 'smart', label: t('library.sortSmart', '智能排序') },
-                    { value: 'sources', label: t('library.sortSources', '书源最多') },
-                    { value: 'exact', label: t('library.sortExact', '精准优先') },
-                    { value: 'name', label: t('library.sortName', '书名 A-Z') },
-                  ] as Array<{ value: string; label: string; disabled?: boolean }>
-                ).map(opt => (
-                  <M3eOption key={opt.value} value={opt.value} disabled={opt.disabled}>
-                    {opt.label}
-                  </M3eOption>
-                ))}
-              </M3eDropdown>
-              <M3eDropdown
-                label={t('library.minSourcesLabel', '最少书源')}
-                value={String(search.filters.minimumSources)}
-                aria-label={t('header.sources', '书源')}
-                hideSubscript="always"
-                className="m3-filter-field"
-                style={{ width: 132 }}
-                onChange={e => {
-                  const value = (e.currentTarget as M3eDropdownElement).value
-                  const nextValue = typeof value === 'string' ? value : ''
-                  if (nextValue !== String(search.filters.minimumSources)) {
-                    search.setFilters(current => ({
-                      ...current,
-                      minimumSources: Number(nextValue || 1) as SearchFilters['minimumSources'],
-                    }))
-                  }
-                }}
-              >
-                {(
-                  [
-                    { value: '1', label: t('common.all', '全部书源数') },
-                    { value: '2', label: t('library.minSources2', '≥ 2 源') },
-                    { value: '3', label: t('library.minSources3', '≥ 3 源') },
-                  ] as Array<{ value: string; label: string; disabled?: boolean }>
-                ).map(opt => (
-                  <M3eOption key={opt.value} value={opt.value} disabled={opt.disabled}>
-                    {opt.label}
-                  </M3eOption>
-                ))}
-              </M3eDropdown>
-              <label className="m3-control-label">
-                <M3eCheckbox
-                  checked={search.filters.withIntro}
-                  onBeforeInput={e => e.preventDefault()}
-                  onClick={e => {
-                    if (e.defaultPrevented) return
-                    search.setFilters(current => ({ ...current, withIntro: !search.filters.withIntro }))
-                  }}
-                />
-                <span>{t('library.withIntro', '有简介')}</span>
-              </label>
-              <label className="m3-control-label">
-                <M3eCheckbox
-                  checked={search.filters.withCover}
-                  onBeforeInput={e => e.preventDefault()}
-                  onClick={e => {
-                    if (e.defaultPrevented) return
-                    search.setFilters(current => ({ ...current, withCover: !search.filters.withCover }))
-                  }}
-                />
-                <span>{t('library.withCover', '有封面')}</span>
-              </label>
-              {hasFilters && (
-                <M3eButton
-                  variant="text"
-                  size="extra-small"
-                  type="button"
-                  data-tone="neutral"
-                  className="m3-btn m3-btn-xs"
-                  onClick={e => {
-                    if (e.defaultPrevented) return
-                    search.setFilters({
-                      query: '',
-                      minimumSources: 1,
-                      withIntro: false,
-                      withCover: false,
-                      sortMode: 'smart',
-                    })
+          <M3eCard variant="outlined" className="m3-card">
+            <div slot="content" aria-label={t('library.filterResults', '筛选搜索结果')}>
+              <div className="m3-row-wrap m3-gap-2-5">
+                <M3eSearchBar
+                  className="m3-filter-search m3-results-search"
+                  clearable
+                  clearLabel="清空"
+                  onClear={() => search.setFilters(current => ({ ...current, query: '' }))}
+                >
+                  <M3eIcon slot="leading" variant="rounded" name="search" />
+                  <input
+                    slot="input"
+                    type="search"
+                    aria-label={t('library.filterPlaceholder', '筛选结果')}
+                    placeholder={t('library.filterPlaceholder', '筛选结果')}
+                    value={search.filters.query}
+                    autoComplete="off"
+                    onChange={event => {
+                      const query = event.currentTarget.value
+                      search.setFilters(current => ({ ...current, query }))
+                    }}
+                  />
+                </M3eSearchBar>
+                <M3eDropdown
+                  label={t('library.sortLabel', '排序')}
+                  value={search.filters.sortMode}
+                  aria-label={t('library.sortLabel', '排序')}
+                  hideSubscript="always"
+                  className="m3-filter-field"
+                  style={{ width: 140 }}
+                  onChange={e => {
+                    const value = (e.currentTarget as M3eDropdownElement).value
+                    const nextValue = typeof value === 'string' ? value : ''
+                    if (nextValue !== search.filters.sortMode) {
+                      search.setFilters(current => ({
+                        ...current,
+                        sortMode: (nextValue as SortMode) || 'smart',
+                      }))
+                    }
                   }}
                 >
-                  重置
-                </M3eButton>
-              )}
+                  {(
+                    [
+                      { value: 'smart', label: t('library.sortSmart', '智能排序') },
+                      { value: 'sources', label: t('library.sortSources', '书源最多') },
+                      { value: 'exact', label: t('library.sortExact', '精准优先') },
+                      { value: 'name', label: t('library.sortName', '书名 A-Z') },
+                    ] as Array<{ value: string; label: string; disabled?: boolean }>
+                  ).map(opt => (
+                    <M3eOption key={opt.value} value={opt.value} disabled={opt.disabled}>
+                      {opt.label}
+                    </M3eOption>
+                  ))}
+                </M3eDropdown>
+                <M3eDropdown
+                  label={t('library.minSourcesLabel', '最少书源')}
+                  value={String(search.filters.minimumSources)}
+                  aria-label={t('header.sources', '书源')}
+                  hideSubscript="always"
+                  className="m3-filter-field"
+                  style={{ width: 132 }}
+                  onChange={e => {
+                    const value = (e.currentTarget as M3eDropdownElement).value
+                    const nextValue = typeof value === 'string' ? value : ''
+                    if (nextValue !== String(search.filters.minimumSources)) {
+                      search.setFilters(current => ({
+                        ...current,
+                        minimumSources: Number(nextValue || 1) as SearchFilters['minimumSources'],
+                      }))
+                    }
+                  }}
+                >
+                  {(
+                    [
+                      { value: '1', label: t('common.all', '全部书源数') },
+                      { value: '2', label: t('library.minSources2', '≥ 2 源') },
+                      { value: '3', label: t('library.minSources3', '≥ 3 源') },
+                    ] as Array<{ value: string; label: string; disabled?: boolean }>
+                  ).map(opt => (
+                    <M3eOption key={opt.value} value={opt.value} disabled={opt.disabled}>
+                      {opt.label}
+                    </M3eOption>
+                  ))}
+                </M3eDropdown>
+                <label className="m3-control-label">
+                  <M3eCheckbox
+                    checked={search.filters.withIntro}
+                    onBeforeInput={e => e.preventDefault()}
+                    onClick={e => {
+                      if (e.defaultPrevented) return
+                      search.setFilters(current => ({ ...current, withIntro: !search.filters.withIntro }))
+                    }}
+                  />
+                  <span>{t('library.withIntro', '有简介')}</span>
+                </label>
+                <label className="m3-control-label">
+                  <M3eCheckbox
+                    checked={search.filters.withCover}
+                    onBeforeInput={e => e.preventDefault()}
+                    onClick={e => {
+                      if (e.defaultPrevented) return
+                      search.setFilters(current => ({ ...current, withCover: !search.filters.withCover }))
+                    }}
+                  />
+                  <span>{t('library.withCover', '有封面')}</span>
+                </label>
+                {hasFilters && (
+                  <M3eButton
+                    variant="text"
+                    size="extra-small"
+                    type="button"
+                    data-tone="neutral"
+                    className="m3-btn m3-btn-xs"
+                    onClick={e => {
+                      if (e.defaultPrevented) return
+                      search.setFilters({
+                        query: '',
+                        minimumSources: 1,
+                        withIntro: false,
+                        withCover: false,
+                        sortMode: 'smart',
+                      })
+                    }}
+                  >
+                    重置
+                  </M3eButton>
+                )}
+              </div>
             </div>
-          </div>
+          </M3eCard>
 
           <div className="m3-between">
             <span className="m3-body-sm m3-muted">
@@ -1066,7 +1046,6 @@ export default function LibraryPage({
                   className="m3-card m3-card-outlined"
                   style={
                     {
-                      '--legado-card-padding': '12px',
                       '--legado-card-border-color': isExact ? 'var(--md-sys-color-primary)' : undefined,
                       '--m3e-outlined-card-outline-color': isExact
                         ? 'var(--md-sys-color-primary)'
@@ -1092,7 +1071,7 @@ export default function LibraryPage({
                     if (!search.detailLoading) void search.openGroup(group)
                   }}
                 >
-                  <div className="m3-card-body">
+                  <div slot="content" className="m3-card-body">
                     <div className="m3-row" style={{ alignItems: 'flex-start', gap: 12 }}>
                       <div style={{ width: 64 }} className="legado-cover-frame">
                         <BookCover coverUrl={coverUrl} name={group.name} />
@@ -1103,14 +1082,10 @@ export default function LibraryPage({
                             <HighlightText text={group.name} keyword={search.keyword} />
                           </span>
                           {isExact && (
-                            <span className="m3-tag m3-tag-tonal m3-tag-primary m3-tag-xs">
-                              <span className="m3-tag-label">精准</span>
-                            </span>
+                            <M3eBadge className="m3-tag m3-tag-tonal m3-tag-primary">精准</M3eBadge>
                           )}
                           {isPopular && (
-                            <span className="m3-tag m3-tag-tonal m3-tag-warning m3-tag-xs">
-                              <span className="m3-tag-label">{group.sources.length} 源</span>
-                            </span>
+                            <M3eBadge className="m3-tag m3-tag-tonal m3-tag-warning">{group.sources.length} 源</M3eBadge>
                           )}
                         </div>
                         <span className="m3-body-xs m3-muted m3-truncate">
@@ -1123,14 +1098,10 @@ export default function LibraryPage({
                         {(kind || wordCount) && (
                           <div className="m3-row-wrap m3-gap-1">
                             {kind && (
-                              <span className="m3-tag m3-tag-tonal m3-tag-neutral m3-tag-xs">
-                                <span className="m3-tag-label">{kind}</span>
-                              </span>
+                              <M3eBadge className="m3-tag m3-tag-tonal m3-tag-neutral">{kind}</M3eBadge>
                             )}
                             {wordCount && (
-                              <span className="m3-tag m3-tag-tonal m3-tag-neutral m3-tag-xs">
-                                <span className="m3-tag-label">{wordCount}</span>
-                              </span>
+                              <M3eBadge className="m3-tag m3-tag-tonal m3-tag-neutral">{wordCount}</M3eBadge>
                             )}
                           </div>
                         )}
@@ -1147,9 +1118,9 @@ export default function LibraryPage({
 
           {visibleGroups.length === 0 && (
             <M3eCard variant="filled" className="m3-card m3-empty-card">
-              <div className="m3-card-body m3-empty-card-body">
+              <div slot="content" className="m3-card-body m3-empty-card-body">
                 <div className="m3-empty">
-                  <div className="m3-empty-icon">{<Icon name="search" size={20} />}</div>
+                  <div className="m3-empty-icon">{<M3eIcon variant="rounded" name="search" />}</div>
                   <div className="m3-empty-title">{t('library.filterEmpty', '无匹配结果')}</div>
                 </div>
               </div>

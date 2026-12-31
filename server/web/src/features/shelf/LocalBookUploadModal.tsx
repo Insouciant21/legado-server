@@ -1,3 +1,6 @@
+import { M3eIcon } from '@m3e/react/icon'
+import { M3eBadge } from '@m3e/react/badge'
+import { M3eCallout } from '@m3e/react/callout'
 import { useEffect, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
 import { M3eButton } from '@m3e/react/button'
@@ -9,9 +12,9 @@ import { M3eLoadingIndicator } from '@m3e/react/loading-indicator'
 import { M3eOption } from '@m3e/react/option'
 import { M3eLinearProgressIndicator } from '@m3e/react/progress-indicator'
 import { useTranslation } from 'react-i18next'
-import { M3eDropdown, type M3eDropdownElement } from '../../Dropdown'
+import { M3eDropdown, type M3eDropdownElement } from '@m3e/react/dropdown'
 import { api, type LocalBookImportItem, type LocalBookImportJobStatus } from '../../api'
-import { Icon } from '../../icons'
+import '../../icons'
 import {
   formatFileSize,
   isSupportedLocalFile,
@@ -287,7 +290,7 @@ export function LocalBookUploadModal({ open, initialFiles, onClose, onImported }
         {
           <div className="m3-between">
             <div className="m3-row m3-gap-2">
-              <Icon name="upload" size={18} />
+              <M3eIcon variant="rounded" name="upload" />
               <span>{t('shelf.importLocalTitle', '导入本地电子书')}</span>
             </div>
             <M3eIconButton
@@ -301,7 +304,7 @@ export function LocalBookUploadModal({ open, initialFiles, onClose, onImported }
                 onClose?.()
               }}
             >
-              <Icon name="close" size={18} />
+              <M3eIcon variant="rounded" name="close" />
             </M3eIconButton>
           </div>
         }
@@ -355,7 +358,7 @@ export function LocalBookUploadModal({ open, initialFiles, onClose, onImported }
               }}
             >
               <div className="m3-stack" style={{ gap: 6, alignItems: 'center' }}>
-                <Icon name="importFile" size={26} />
+                <M3eIcon variant="rounded" name="file_open" />
                 <div className="m3-title-sm">点击选择或拖拽电子书文件到这里</div>
                 <div className="m3-body-xs m3-muted">
                   支持 {LOCAL_BOOK_FORMATS_LABEL}（单文件最大支持 250 MB，自动 SHA-256 去重与安全校验）
@@ -429,9 +432,8 @@ export function LocalBookUploadModal({ open, initialFiles, onClose, onImported }
             <M3eCard
               variant="outlined"
               className="m3-card m3-card-outlined"
-              style={{ '--legado-card-padding': '12px' } as CSSProperties}
             >
-              <div className="m3-card-body">
+              <div slot="content" className="m3-card-body">
                 <div className="m3-between" style={{ marginBottom: 8 }}>
                   <span className="m3-label-md">待导入文件 ({files.length})</span>
                   <span className="m3-body-xs m3-muted">合计 {formatFileSize(totalSize)}</span>
@@ -442,9 +444,7 @@ export function LocalBookUploadModal({ open, initialFiles, onClose, onImported }
                     return (
                       <div key={`${file.name}:${file.size}:${idx}`} className="m3-between" style={{ gap: 8 }}>
                         <div className="m3-row m3-gap-2" style={{ minWidth: 0, flex: 1 }}>
-                          <span className="m3-tag m3-tag-tonal m3-tag-secondary">
-                            <span className="m3-tag-label">{ext}</span>
-                          </span>
+                          <M3eBadge className="m3-tag m3-tag-tonal m3-tag-secondary">{ext}</M3eBadge>
                           <span className="m3-body-sm m3-truncate">{file.name}</span>
                           <span className="m3-body-xs m3-muted" style={{ flexShrink: 0 }}>
                             {formatFileSize(file.size)}
@@ -461,7 +461,7 @@ export function LocalBookUploadModal({ open, initialFiles, onClose, onImported }
                             removeFileAt(idx)
                           }}
                         >
-                          <Icon name="close" size={14} />
+                          <M3eIcon variant="rounded" name="close" />
                         </M3eIconButton>
                       </div>
                     )
@@ -475,9 +475,8 @@ export function LocalBookUploadModal({ open, initialFiles, onClose, onImported }
             <M3eCard
               variant="filled"
               className="m3-card m3-card-filled"
-              style={{ '--legado-card-padding': '12px' } as CSSProperties}
             >
-              <div className="m3-card-body">
+              <div slot="content" className="m3-card-body">
                 <div className="m3-stack" style={{ gap: 8 }}>
                   <div className="m3-between">
                     <span className="m3-body-sm m3-strong">
@@ -512,24 +511,16 @@ export function LocalBookUploadModal({ open, initialFiles, onClose, onImported }
                   <span className="m3-label-md">导入结果</span>
                   <div className="m3-row m3-gap-1-5">
                     {jobStatus.imported > 0 && (
-                      <span className="m3-tag m3-tag-tonal m3-tag-success">
-                        <span className="m3-tag-label">新增 {jobStatus.imported}</span>
-                      </span>
+                      <M3eBadge className="m3-tag m3-tag-tonal m3-tag-success">新增 {jobStatus.imported}</M3eBadge>
                     )}
                     {jobStatus.replaced > 0 && (
-                      <span className="m3-tag m3-tag-tonal m3-tag-primary">
-                        <span className="m3-tag-label">替换 {jobStatus.replaced}</span>
-                      </span>
+                      <M3eBadge className="m3-tag m3-tag-tonal m3-tag-primary">替换 {jobStatus.replaced}</M3eBadge>
                     )}
                     {jobStatus.duplicated > 0 && (
-                      <span className="m3-tag m3-tag-tonal m3-tag-warning">
-                        <span className="m3-tag-label">重复 {jobStatus.duplicated}</span>
-                      </span>
+                      <M3eBadge className="m3-tag m3-tag-tonal m3-tag-warning">重复 {jobStatus.duplicated}</M3eBadge>
                     )}
                     {jobStatus.failed > 0 && (
-                      <span className="m3-tag m3-tag-tonal m3-tag-error">
-                        <span className="m3-tag-label">失败 {jobStatus.failed}</span>
-                      </span>
+                      <M3eBadge className="m3-tag m3-tag-tonal m3-tag-error">失败 {jobStatus.failed}</M3eBadge>
                     )}
                   </div>
                 </div>
@@ -559,23 +550,18 @@ export function LocalBookUploadModal({ open, initialFiles, onClose, onImported }
                         key={`${item.filename}:${idx}`}
                         variant="outlined"
                         className="m3-card m3-card-outlined"
-                        style={{ '--legado-card-padding': '8px 10px' } as CSSProperties}
                       >
-                        <div className="m3-card-body">
+                        <div slot="content" className="m3-card-body">
                           <div className="m3-between" style={{ gap: 8 }}>
                             <div className="m3-stack" style={{ gap: 2, minWidth: 0, flex: 1 }}>
                               <div className="m3-row m3-gap-2" style={{ minWidth: 0 }}>
-                                <span
+                                <M3eBadge
                                   className={['m3-tag', 'm3-tag-' + 'tonal', 'm3-tag-' + tone]
                                     .filter(Boolean)
                                     .join(' ')}
-                                >
-                                  <span className="m3-tag-label">{label}</span>
-                                </span>
+                                >{label}</M3eBadge>
                                 {item.fileExt && (
-                                  <span className="m3-tag m3-tag-tonal m3-tag-neutral">
-                                    <span className="m3-tag-label">{item.fileExt.toUpperCase()}</span>
-                                  </span>
+                                  <M3eBadge className="m3-tag m3-tag-tonal m3-tag-neutral">{item.fileExt.toUpperCase()}</M3eBadge>
                                 )}
                                 <span className="m3-body-sm m3-strong m3-truncate">
                                   {item.name || item.filename}
@@ -616,13 +602,9 @@ export function LocalBookUploadModal({ open, initialFiles, onClose, onImported }
           )}
 
           {error && (
-            <div className="m3-card m3-alert-card m3-alert-error">
-              <div role="alert" className="m3-alert">
-                <div className="m3-alert-body">
-                  <div className="m3-alert-content">{error}</div>
-                </div>
-              </div>
-            </div>
+            <M3eCallout variant="error" role="alert">
+              {error}
+            </M3eCallout>
           )}
         </div>
       </div>
@@ -655,7 +637,7 @@ export function LocalBookUploadModal({ open, initialFiles, onClose, onImported }
                 }}
               >
                 <span slot="icon" className="m3-slot-icon">
-                  {<Icon name="refresh" size={15} />}
+                  {<M3eIcon variant="rounded" name="refresh" />}
                 </span>
                 重新查询任务状态
               </M3eButton>
@@ -675,7 +657,7 @@ export function LocalBookUploadModal({ open, initialFiles, onClose, onImported }
               >
                 <M3eLoadingIndicator slot="loading-indicator" />
                 <span slot="icon" className="m3-slot-icon">
-                  {<Icon name="upload" size={15} />}
+                  {<M3eIcon variant="rounded" name="upload" />}
                 </span>
                 {phase === 'uploading'
                   ? `上传中 ${uploadPercent}%`

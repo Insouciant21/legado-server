@@ -1,3 +1,5 @@
+import { M3eIcon } from '@m3e/react/icon'
+import { M3eBadge } from '@m3e/react/badge'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode, CSSProperties } from 'react'
 import { M3eButton } from '@m3e/react/button'
@@ -11,7 +13,7 @@ import { M3eTextField, type M3eTextFieldElement } from '@m3e/react/text-field'
 import { useTranslation } from 'react-i18next'
 import { api, SourceHealthCheckItem, SourceSummary } from './api'
 import { confirmDialog } from './ConfirmDialog'
-import { Icon } from './icons'
+import './icons'
 
 interface SourceHealthModalProps {
   sources: SourceSummary[]
@@ -166,15 +168,11 @@ export function SourceHealthModal({
         {
           <div className="m3-between">
             <div className="m3-row">
-              <Icon name="activity" size={18} className={running ? 'spin' : undefined} />
+              <M3eIcon variant="rounded" name="monitor_heart" className={running ? 'spin' : undefined} />
               <span>{t('source.healthCheckTitle', '书源体检')}</span>
-              <span className="m3-tag m3-tag-tonal m3-tag-neutral m3-tag-xs">
-                <span className="m3-tag-label">
-                  {running
+              <M3eBadge className="m3-tag m3-tag-tonal m3-tag-neutral">{running
                     ? `${(durationMs / 1000).toFixed(1)}s`
-                    : `${stats.total} 源 · ${(durationMs / 1000).toFixed(1)}s`}
-                </span>
-              </span>
+                    : `${stats.total} 源 · ${(durationMs / 1000).toFixed(1)}s`}</M3eBadge>
             </div>
             <M3eIconButton
               variant="standard"
@@ -186,7 +184,7 @@ export function SourceHealthModal({
                 onClose?.()
               }}
             >
-              <Icon name="close" size={18} />
+              <M3eIcon variant="rounded" name="close" />
             </M3eIconButton>
           </div>
         }
@@ -229,7 +227,7 @@ export function SourceHealthModal({
                       ) : null}
                       {tabItem.label}
                       {typeof tabItem.badge === 'number' && tabItem.badge > 0 ? (
-                        <span className="m3-tab-badge">{tabItem.badge > 99 ? '99+' : tabItem.badge}</span>
+                        <M3eBadge className="m3-tab-badge">{tabItem.badge > 99 ? '99+' : tabItem.badge}</M3eBadge>
                       ) : null}
                     </M3eTab>
                   ))}
@@ -246,7 +244,7 @@ export function SourceHealthModal({
               style={Object.assign({ width: '100%' } as CSSProperties, { width: 220 })}
             >
               <span slot="prefix" className="m3-field-prefix-icon">
-                {<Icon name="search" size={15} />}
+                {<M3eIcon variant="rounded" name="search" />}
               </span>
             </M3eTextField>
           </div>
@@ -266,7 +264,7 @@ export function SourceHealthModal({
                 }}
               >
                 <span slot="icon" className="m3-slot-icon">
-                  {<Icon name="refresh" size={14} className={running ? 'spin' : ''} />}
+                  {<M3eIcon variant="rounded" name="refresh" className={running ? 'spin' : ''} />}
                 </span>
                 {running ? '体检中…' : '重新全量体检'}
               </M3eButton>
@@ -361,29 +359,22 @@ export function SourceHealthModal({
                     key={item.id}
                     variant="outlined"
                     className="m3-card m3-card-outlined"
-                    style={{ '--legado-card-padding': '10px 12px' } as CSSProperties}
                   >
-                    <div className="m3-card-body">
+                    <div slot="content" className="m3-card-body">
                       <div className="m3-between">
                         <div className="m3-stack m3-flex-1 m3-gap-1">
                           <div className="m3-row-wrap m3-gap-1-5">
                             <span className="m3-title-sm m3-truncate">{item.name}</span>
-                            <span
-                              className={['m3-tag', 'm3-tag-' + 'tonal', 'm3-tag-' + tone, 'm3-tag-xs']
+                            <M3eBadge
+                              className={['m3-tag', 'm3-tag-' + 'tonal', 'm3-tag-' + tone]
                                 .filter(Boolean)
                                 .join(' ')}
-                            >
-                              <span className="m3-tag-label">{badgeText}</span>
-                            </span>
+                            >{badgeText}</M3eBadge>
                             {item.latencyMs > 0 && (
-                              <span className="m3-tag m3-tag-outlined m3-tag-neutral m3-tag-xs">
-                                <span className="m3-tag-label">{item.latencyMs}ms</span>
-                              </span>
+                              <M3eBadge className="m3-tag m3-tag-outlined m3-tag-neutral">{item.latencyMs}ms</M3eBadge>
                             )}
                             {item.statusCode > 0 && (
-                              <span className="m3-tag m3-tag-outlined m3-tag-neutral m3-tag-xs">
-                                <span className="m3-tag-label">HTTP {item.statusCode}</span>
-                              </span>
+                              <M3eBadge className="m3-tag m3-tag-outlined m3-tag-neutral">HTTP {item.statusCode}</M3eBadge>
                             )}
                           </div>
                           <span className="m3-body-xs m3-muted m3-mono m3-truncate" title={item.id}>
@@ -407,7 +398,7 @@ export function SourceHealthModal({
                             void startCheck([item.id])
                           }}
                         >
-                          <Icon name="refresh" size={15} />
+                          <M3eIcon variant="rounded" name="refresh" />
                         </M3eIconButton>
                       </div>
                     </div>

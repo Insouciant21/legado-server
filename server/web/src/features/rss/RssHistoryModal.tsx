@@ -1,3 +1,5 @@
+import { M3eIcon } from '@m3e/react/icon'
+import { M3eBadge } from '@m3e/react/badge'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { CSSProperties } from 'react'
 import { M3eButton } from '@m3e/react/button'
@@ -8,7 +10,7 @@ import { M3eLoadingIndicator } from '@m3e/react/loading-indicator'
 import { M3eTextField, type M3eTextFieldElement } from '@m3e/react/text-field'
 import { api, type RssReadHistoryItem } from '../../api'
 import { confirmDialog } from '../../ConfirmDialog'
-import { Icon } from '../../icons'
+import '../../icons'
 import { toast } from '../../Toast'
 
 export type RssHistoryChange =
@@ -93,11 +95,9 @@ export function RssHistoryModal({ onClose, onChanged }: Props) {
         {
           <div className="m3-between m3-wrap m3-gap-2">
             <div className="m3-row">
-              <Icon name="history" size={18} />
+              <M3eIcon variant="rounded" name="history" />
               <span>订阅阅读历史</span>
-              <span className="m3-tag m3-tag-tonal m3-tag-neutral">
-                <span className="m3-tag-label">{items.length}</span>
-              </span>
+              <M3eBadge className="m3-tag m3-tag-tonal m3-tag-neutral">{items.length}</M3eBadge>
             </div>
             <div className="m3-row m3-gap-1-5">
               {items.length > 0 && (
@@ -113,7 +113,7 @@ export function RssHistoryModal({ onClose, onChanged }: Props) {
                   }}
                 >
                   <span slot="icon" className="m3-slot-icon">
-                    {<Icon name="trash" size={14} />}
+                    {<M3eIcon variant="rounded" name="delete" />}
                   </span>
                   全部清空
                 </M3eButton>
@@ -128,7 +128,7 @@ export function RssHistoryModal({ onClose, onChanged }: Props) {
                   onClose?.()
                 }}
               >
-                <Icon name="close" size={18} />
+                <M3eIcon variant="rounded" name="close" />
               </M3eIconButton>
             </div>
           </div>
@@ -146,7 +146,7 @@ export function RssHistoryModal({ onClose, onChanged }: Props) {
             style={{ width: '100%' } as CSSProperties}
           >
             <span slot="prefix" className="m3-field-prefix-icon">
-              {<Icon name="search" size={16} />}
+              {<M3eIcon variant="rounded" name="search" />}
             </span>
           </M3eTextField>
 
@@ -169,9 +169,9 @@ export function RssHistoryModal({ onClose, onChanged }: Props) {
             </div>
           ) : filtered.length === 0 ? (
             <M3eCard variant="filled" className="m3-card m3-empty-card">
-              <div className="m3-card-body m3-empty-card-body">
+              <div slot="content" className="m3-card-body m3-empty-card-body">
                 <div className="m3-empty">
-                  <div className="m3-empty-icon">{<Icon name="history" size={28} />}</div>
+                  <div className="m3-empty-icon">{<M3eIcon variant="rounded" name="history" />}</div>
                   <div className="m3-empty-title">
                     {
                       <div className="m3-stack m3-gap-1">
@@ -194,9 +194,8 @@ export function RssHistoryModal({ onClose, onChanged }: Props) {
                     key={item.id}
                     variant="outlined"
                     className="m3-card m3-card-outlined"
-                    style={{ '--legado-card-padding': '12px' } as CSSProperties}
                   >
-                    <div className="m3-card-body">
+                    <div slot="content" className="m3-card-body">
                       <div className="m3-between" style={{ gap: 10, alignItems: 'flex-start' }}>
                         <div className="m3-stack" style={{ gap: 4, flex: 1, minWidth: 0 }}>
                           <div className="m3-title-sm" style={{ wordBreak: 'break-word' }}>
@@ -205,9 +204,7 @@ export function RssHistoryModal({ onClose, onChanged }: Props) {
                           <div className="m3-row-wrap m3-body-xs m3-muted">
                             <span>{item.sourceName || item.origin}</span>
                             {item.sort && (
-                              <span className="m3-tag m3-tag-tonal m3-tag-neutral">
-                                <span className="m3-tag-label">{item.sort}</span>
-                              </span>
+                              <M3eBadge className="m3-tag m3-tag-tonal m3-tag-neutral">{item.sort}</M3eBadge>
                             )}
                             {item.readTime > 0 && <span>{formatTime(item.readTime)}</span>}
                           </div>
@@ -225,7 +222,7 @@ export function RssHistoryModal({ onClose, onChanged }: Props) {
                                 window.open(safeUrl, '_blank', 'noopener,noreferrer')
                               }}
                             >
-                              <Icon name="externalLink" size={15} />
+                              <M3eIcon variant="rounded" name="open_in_new" />
                             </M3eIconButton>
                           )}
                           <M3eIconButton
@@ -240,7 +237,7 @@ export function RssHistoryModal({ onClose, onChanged }: Props) {
                               void handleDeleteOne(item)
                             }}
                           >
-                            <Icon name="trash" size={15} />
+                            <M3eIcon variant="rounded" name="delete" />
                           </M3eIconButton>
                         </div>
                       </div>

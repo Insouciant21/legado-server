@@ -1,9 +1,10 @@
+import { M3eIcon } from '@m3e/react/icon'
 import { useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { M3eButton } from '@m3e/react/button'
 import { M3eLoadingIndicator } from '@m3e/react/loading-indicator'
 import { M3eSearchBar } from '@m3e/react/search'
-import { Icon } from './icons'
+import './icons'
 
 export interface SearchBoxProps {
   keyword: string
@@ -11,41 +12,6 @@ export interface SearchBoxProps {
   onChange: (keyword: string) => void
   onSubmit: () => void
   onStop: () => void
-}
-
-export function FilterSearch({
-  value,
-  onChange,
-  placeholder,
-  label = placeholder,
-  className,
-}: {
-  value: string
-  onChange: (value: string) => void
-  placeholder: string
-  label?: string
-  className?: string
-}) {
-  const { t } = useTranslation()
-  return (
-    <M3eSearchBar
-      className={className ? `m3-filter-search ${className}` : 'm3-filter-search'}
-      clearable
-      clearLabel={t('common.clear', '清空')}
-      onClear={() => onChange('')}
-    >
-      <Icon slot="leading" name="search" size={18} />
-      <input
-        slot="input"
-        type="search"
-        aria-label={label}
-        placeholder={placeholder}
-        value={value}
-        autoComplete="off"
-        onChange={event => onChange(event.currentTarget.value)}
-      />
-    </M3eSearchBar>
-  )
 }
 
 export function SearchBox({ keyword, loading, onChange, onSubmit, onStop }: SearchBoxProps) {
@@ -76,7 +42,7 @@ export function SearchBox({ keyword, loading, onChange, onSubmit, onStop }: Sear
         }}
         style={{ '--m3e-search-bar-width': '100%', minWidth: 0, width: '100%' } as React.CSSProperties}
       >
-        <Icon slot="leading" name="search" size={20} />
+        <M3eIcon variant="rounded" name="search" slot="leading" />
         <input
           slot="input"
           type="search"
@@ -137,7 +103,7 @@ export function SearchBox({ keyword, loading, onChange, onSubmit, onStop }: Sear
           onClick={() => onStop()}
           style={{ flexShrink: 0 }}
         >
-          <Icon slot="icon" name="stop" size={14} />
+          <M3eIcon variant="rounded" name="stop" slot="icon" />
           {t('library.stopSearch', '停止')}
         </M3eButton>
       ) : (

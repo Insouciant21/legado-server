@@ -1,13 +1,15 @@
+import { M3eIcon } from '@m3e/react/icon'
+import { M3eCallout } from '@m3e/react/callout'
 import { useEffect, useMemo, useState } from 'react'
 import type { CSSProperties } from 'react'
 import { M3eButton } from '@m3e/react/button'
-import { M3eCheckbox } from '@m3e/react/checkbox'
+import { M3eListOption, M3eSelectionList } from '@m3e/react/list'
 import { M3eDialog } from '@m3e/react/dialog'
 import { M3eLoadingIndicator } from '@m3e/react/loading-indicator'
 import { M3eTextField, type M3eTextFieldElement } from '@m3e/react/text-field'
 import { useTranslation } from 'react-i18next'
 import { api, SourceSummary, UNGROUPED_SOURCE_GROUP } from './api'
-import { Icon } from './icons'
+import './icons'
 
 export interface SearchScopePickerModalProps {
   selectedGroups: string[]
@@ -132,7 +134,7 @@ export function SearchScopePickerModal({
             style={{ width: '100%' } as CSSProperties}
           >
             <span slot="prefix" className="m3-field-prefix-icon">
-              {<Icon name="search" size={16} />}
+              {<M3eIcon variant="rounded" name="search" />}
             </span>
           </M3eTextField>
 
@@ -156,31 +158,23 @@ export function SearchScopePickerModal({
               </div>
             )}
             {!loading && error && (
-              <div className="m3-card m3-alert-card m3-alert-error">
-                <div role="alert" className="m3-alert">
-                  <span className="m3-alert-icon">{<Icon name="alert" size={16} />}</span>
-                  <div className="m3-alert-body">
-                    <div className="m3-alert-content">{error}</div>
-                  </div>
-                  <div className="m3-alert-action">
-                    {
-                      <M3eButton
-                        variant="tonal"
-                        size="extra-small"
-                        type="button"
-                        data-tone="danger"
-                        className="m3-btn m3-btn-xs"
-                        onClick={e => {
-                          if (e.defaultPrevented) return
-                          setRetry(value => value + 1)
-                        }}
-                      >
-                        {t('common.retry', '重试')}
-                      </M3eButton>
-                    }
-                  </div>
-                </div>
-              </div>
+              <M3eCallout variant="error" role="alert">
+                <span slot="icon">{<M3eIcon variant="rounded" name="warning" />}</span>
+                {error}
+                <M3eButton
+                  variant="tonal"
+                  size="extra-small"
+                  type="button"
+                  data-tone="danger"
+                  className="m3-btn m3-btn-xs"
+                  onClick={e => {
+                    if (e.defaultPrevented) return
+                    setRetry(value => value + 1)
+                  }}
+                >
+                  {t('common.retry', '重试')}
+                </M3eButton>
+              </M3eCallout>
             )}
             {!loading && !error && items.length === 0 && (
               <div className="m3-body-sm m3-muted" style={{ textAlign: 'center', padding: '32px 0' }}>
@@ -188,67 +182,28 @@ export function SearchScopePickerModal({
               </div>
             )}
             {!loading && !error && items.length > 0 && (
-              <div role="list" className="m3-list">
+              <M3eSelectionList variant="segmented" multi aria-label="搜索书源">
                 {items.map(item => {
                   const checked =
                     selectedSet.has(item.id) || selectedGroupForSource(item, draftGroups) !== undefined
                   return (
-                    <div
+                    <M3eListOption
                       key={item.id}
-                      role="listitem"
-                      className={[
-                        'm3-list-item',
-                        checked && 'm3-list-item-active',
-                        'm3-list-item-rounded',
-                        'm3-list-item-clickable',
-                      ]
-                        .filter(Boolean)
-                        .join(' ')}
+                      value={item.id}
+                      selected={checked}
+                      disabled={pendingSourceId !== null}
+                      onBeforeInput={event => {
+                        event.preventDefault()
+                        if (pendingSourceId === null) void toggleSource(item)
+                      }}
                     >
-                      <span className="m3-list-item-icon">
-                        {
-                          <span onClick={e => e.stopPropagation()}>
-                            <M3eCheckbox
-                              checked={checked}
-                              onBeforeInput={e => e.preventDefault()}
-                              disabled={pendingSourceId !== null}
-                              aria-label={`选择搜索书源 ${item.name}`}
-                              onClick={e => {
-                                if (e.defaultPrevented || pendingSourceId !== null) return
-                                void toggleSource(item)
-                              }}
-                            />
-                          </span>
-                        }
-                      </span>
-                      <button
-                        type="button"
-                        className="m3-list-item-trigger"
-                        onClick={e => {
-                          if (e.defaultPrevented) return
-                          if (pendingSourceId === null) void toggleSource(item)
-                        }}
-                      >
-                        <span className="m3-list-item-content">
-                          <span className="m3-list-item-headline">
-                            <span className="m3-truncate m3-block">{item.name}</span>
-                          </span>
-                          <span className="m3-list-item-desc">{item.url}</span>
-                        </span>
-                      </button>
-                      <span className="m3-list-item-end">
-                        {
-                          <span className="m3-tag m3-tag-tonal m3-tag-neutral m3-tag-xs">
-                            <span className="m3-tag-label">
-                              {item.group || t('search.scopeUngrouped', '未分组')}
-                            </span>
-                          </span>
-                        }
-                      </span>
-                    </div>
+                      <span className="m3-truncate m3-block">{item.name}</span>
+                      <span slot="supporting-text" className="m3-truncate m3-block">{item.url}</span>
+                      <span slot="overline">{item.group || t('search.scopeUngrouped', '未分组')}</span>
+                    </M3eListOption>
                   )
                 })}
-              </div>
+              </M3eSelectionList>
             )}
           </div>
         </div>

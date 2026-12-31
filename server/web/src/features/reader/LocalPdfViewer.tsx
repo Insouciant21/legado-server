@@ -1,8 +1,11 @@
+import { M3eIcon } from '@m3e/react/icon'
+import { M3eBadge } from '@m3e/react/badge'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { M3eButton } from '@m3e/react/button'
 import { M3eIconButton } from '@m3e/react/icon-button'
+import { M3eNumberField, type M3eNumberFieldElement } from '@m3e/react/number-field'
 import { api, ApiRequestError } from '../../api'
-import { Icon } from '../../icons'
+import '../../icons'
 import type { OpenBook } from '../../openBook'
 import { toast } from '../../Toast'
 
@@ -197,12 +200,10 @@ export function LocalPdfViewer({ openBook, onClose, onBookChange }: Props) {
               handleClose?.()
             }}
           >
-            <Icon name="arrowLeft" size={18} />
+            <M3eIcon variant="rounded" name="arrow_back" />
           </M3eIconButton>
           <span className="m3-title-sm m3-truncate">{openBook.details.name}</span>
-          <span className="m3-tag m3-tag-tonal m3-tag-primary">
-            <span className="m3-tag-label">PDF</span>
-          </span>
+          <M3eBadge className="m3-tag m3-tag-tonal m3-tag-primary">PDF</M3eBadge>
           <span className="m3-body-xs m3-muted" style={{ whiteSpace: 'nowrap' }}>
             {totalPages !== null ? '通过页码控件翻页同步进度' : '总页数未知，仅支持按页码跳转'}
           </span>
@@ -220,7 +221,7 @@ export function LocalPdfViewer({ openBook, onClose, onBookChange }: Props) {
               persistPage(page - 1)
             }}
           >
-            <Icon name="arrowLeft" size={16} />
+            <M3eIcon variant="rounded" name="arrow_back" />
           </M3eIconButton>
           <form
             onSubmit={e => {
@@ -230,27 +231,22 @@ export function LocalPdfViewer({ openBook, onClose, onBookChange }: Props) {
             }}
             className="m3-row m3-gap-1"
           >
-            <input
-              type="number"
+            <M3eNumberField
+              label="页码"
+              hideLabel
               min={1}
               max={totalPages ?? undefined}
-              value={pageInput}
-              onChange={e => setPageInput(e.target.value)}
+              value={pageInput === '' ? null : Number(pageInput)}
+              onInput={event => {
+                const next = (event.currentTarget as M3eNumberFieldElement).value
+                setPageInput(next === null ? '' : String(next))
+              }}
               onBlur={() => {
                 const parsed = Number.parseInt(pageInput, 10)
                 if (Number.isFinite(parsed)) persistPage(parsed)
                 else setPageInput(String(page))
               }}
-              style={{
-                width: 60,
-                padding: '4px 6px',
-                borderRadius: 6,
-                border: '1px solid var(--md-sys-color-outline)',
-                background: 'var(--md-sys-color-surface)',
-                color: 'var(--md-sys-color-on-surface)',
-                textAlign: 'center',
-                fontSize: 13,
-              }}
+              className="m3-pdf-page-number"
             />
             <span className="m3-body-xs m3-muted">{totalPages !== null ? `/ ${totalPages} 页` : '页'}</span>
           </form>
@@ -265,7 +261,7 @@ export function LocalPdfViewer({ openBook, onClose, onBookChange }: Props) {
               persistPage(page + 1)
             }}
           >
-            <Icon name="arrowRight" size={16} />
+            <M3eIcon variant="rounded" name="arrow_forward" />
           </M3eIconButton>
           <M3eButton
             variant="outlined"
@@ -279,7 +275,7 @@ export function LocalPdfViewer({ openBook, onClose, onBookChange }: Props) {
             }}
           >
             <span slot="icon" className="m3-slot-icon">
-              {<Icon name="externalLink" size={14} />}
+              {<M3eIcon variant="rounded" name="open_in_new" />}
             </span>
             新窗口
           </M3eButton>
@@ -297,7 +293,7 @@ export function LocalPdfViewer({ openBook, onClose, onBookChange }: Props) {
             }}
           >
             <span slot="icon" className="m3-slot-icon">
-              {<Icon name="download" size={14} />}
+              {<M3eIcon variant="rounded" name="download" />}
             </span>
             下载原文件
           </M3eButton>

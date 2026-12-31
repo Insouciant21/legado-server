@@ -1,3 +1,6 @@
+import { M3eIcon } from '@m3e/react/icon'
+import { M3eBadge } from '@m3e/react/badge'
+import { M3eCallout } from '@m3e/react/callout'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
 import { M3eButton } from '@m3e/react/button'
@@ -6,9 +9,9 @@ import { M3eIconButton } from '@m3e/react/icon-button'
 import { M3eLoadingIndicator } from '@m3e/react/loading-indicator'
 import { M3eOption } from '@m3e/react/option'
 import { M3eTextField, type M3eTextFieldElement } from '@m3e/react/text-field'
-import { M3eDropdown, type M3eDropdownElement } from '../../Dropdown'
+import { M3eDropdown, type M3eDropdownElement } from '@m3e/react/dropdown'
 import { api, type RssArticleContentResponse } from '../../api'
-import { Icon } from '../../icons'
+import '../../icons'
 import { toast } from '../../Toast'
 
 type Props = {
@@ -204,9 +207,7 @@ export function RssReaderModal({
               {(content?.origin || content?.pubDate || content?.sort) && (
                 <div className="m3-row-wrap m3-body-xs m3-muted">
                   {content.sort && (
-                    <span className="m3-tag m3-tag-tonal m3-tag-neutral">
-                      <span className="m3-tag-label">{content.sort}</span>
-                    </span>
+                    <M3eBadge className="m3-tag m3-tag-tonal m3-tag-neutral">{content.sort}</M3eBadge>
                   )}
                   {content.pubDate && <span>{content.pubDate}</span>}
                   {content.origin && (
@@ -231,7 +232,7 @@ export function RssReaderModal({
                     void loadContent(true)
                   }}
                 >
-                  <Icon name="refresh" size={17} />
+                  <M3eIcon variant="rounded" name="refresh" />
                 </M3eIconButton>
               )}
               <M3eIconButton
@@ -244,7 +245,7 @@ export function RssReaderModal({
                   onClose?.()
                 }}
               >
-                <Icon name="close" size={18} />
+                <M3eIcon variant="rounded" name="close" />
               </M3eIconButton>
             </div>
           </div>
@@ -342,7 +343,7 @@ export function RssReaderModal({
               >
                 <M3eLoadingIndicator slot="loading-indicator" />
                 <span slot="icon" className="m3-slot-icon">
-                  {<Icon name="star" size={14} />}
+                  {<M3eIcon variant="rounded" name="star" />}
                 </span>
                 {content.isStarred ? '已收藏（取消）' : '加入收藏'}
               </M3eButton>
@@ -370,12 +371,9 @@ export function RssReaderModal({
               </div>
             </div>
           ) : error ? (
-            <div className="m3-card m3-alert-card m3-alert-error">
-              <div role="alert" className="m3-alert">
-                <span className="m3-alert-icon">{<Icon name="alert" size={18} />}</span>
-                <div className="m3-alert-body">
-                  <div className="m3-alert-content">
-                    <div className="m3-stack m3-gap-2">
+            <M3eCallout variant="error" role="alert">
+              <span slot="icon">{<M3eIcon variant="rounded" name="warning" />}</span>
+              <div className="m3-stack m3-gap-2">
                       <span>{error}</span>
                       <div>
                         <M3eButton
@@ -392,19 +390,12 @@ export function RssReaderModal({
                         </M3eButton>
                       </div>
                     </div>
-                  </div>
-                </div>
-              </div>
-            </div>
+            </M3eCallout>
           ) : content?.degradedReason && content.renderMode !== 'external_only' ? (
-            <div className="m3-card m3-alert-card m3-alert-warning">
-              <div role="status" className="m3-alert">
-                <span className="m3-alert-icon">{<Icon name="alert" size={16} />}</span>
-                <div className="m3-alert-body">
-                  <div className="m3-alert-content">{content.degradedReason}</div>
-                </div>
-              </div>
-            </div>
+            <M3eCallout variant="tertiary" role="status">
+              <span slot="icon">{<M3eIcon variant="rounded" name="warning" />}</span>
+              {content.degradedReason}
+            </M3eCallout>
           ) : null}
 
           {!loading &&
@@ -420,15 +411,9 @@ export function RssReaderModal({
                     referrerPolicy="no-referrer"
                   />
                 ) : (
-                  <div className="m3-card m3-alert-card m3-alert-info">
-                    <div role="status" className="m3-alert">
-                      <div className="m3-alert-body">
-                        <div className="m3-alert-content">
-                          未找到可显示的图片资源，可点击上方“打开原文”查看。
-                        </div>
-                      </div>
-                    </div>
-                  </div>
+                  <M3eCallout variant="primary" role="status">
+                    未找到可显示的图片资源，可点击上方“打开原文”查看。
+                  </M3eCallout>
                 )}
               </div>
             ) : content.renderMode === 'media_video' ? (
@@ -436,25 +421,16 @@ export function RssReaderModal({
                 {mediaSrc ? (
                   <video controls preload="metadata" src={mediaSrc} className="m3-rss-media-video" />
                 ) : (
-                  <div className="m3-card m3-alert-card m3-alert-info">
-                    <div role="status" className="m3-alert">
-                      <div className="m3-alert-body">
-                        <div className="m3-alert-content">
-                          未找到可播放的视频流，可点击上方“打开原文”查看。
-                        </div>
-                      </div>
-                    </div>
-                  </div>
+                  <M3eCallout variant="primary" role="status">
+                    未找到可播放的视频流，可点击上方“打开原文”查看。
+                  </M3eCallout>
                 )}
               </div>
             ) : content.renderMode === 'external_only' ? (
-              <div className="m3-card m3-alert-card m3-alert-info">
-                <div role="status" className="m3-alert">
-                  <span className="m3-alert-icon">{<Icon name="externalLink" size={18} />}</span>
-                  <div className="m3-alert-body">
-                    <div className="m3-alert-title">{'需在外部页面查看'}</div>
-                    <div className="m3-alert-content">
-                      <div className="m3-stack m3-gap-2-5">
+              <M3eCallout variant="primary" role="status">
+                <span slot="icon">{<M3eIcon variant="rounded" name="open_in_new" />}</span>
+                <span slot="label">{'需在外部页面查看'}</span>
+                <div className="m3-stack m3-gap-2-5">
                         <span className="m3-body-sm">
                           {content.degradedReason || '该订阅条目需要执行网页脚本或仅提供外部原文链接。'}
                         </span>
@@ -471,17 +447,14 @@ export function RssReaderModal({
                               }}
                             >
                               <span slot="icon" className="m3-slot-icon">
-                                {<Icon name="externalLink" size={15} />}
+                                {<M3eIcon variant="rounded" name="open_in_new" />}
                               </span>
                               在浏览器中打开原文
                             </M3eButton>
                           </div>
                         )}
                       </div>
-                    </div>
-                  </div>
-                </div>
-              </div>
+              </M3eCallout>
             ) : (
               <iframe
                 className="m3-rss-reader-frame"
@@ -511,7 +484,7 @@ export function RssReaderModal({
                       onPrevArticle?.()
                     }}
                   >
-                    <Icon name="arrowLeft" size={14} /> 上一篇
+                    <M3eIcon variant="rounded" name="arrow_back" /> 上一篇
                   </M3eButton>
                   <M3eButton
                     variant="outlined"
@@ -525,7 +498,7 @@ export function RssReaderModal({
                       onNextArticle?.()
                     }}
                   >
-                    下一篇 <Icon name="arrowRight" size={14} />
+                    下一篇 <M3eIcon variant="rounded" name="arrow_forward" />
                   </M3eButton>
                 </>
               )}
@@ -544,7 +517,7 @@ export function RssReaderModal({
                   }}
                 >
                   <span slot="icon" className="m3-slot-icon">
-                    {<Icon name="externalLink" size={14} />}
+                    {<M3eIcon variant="rounded" name="open_in_new" />}
                   </span>
                   打开原文
                 </M3eButton>

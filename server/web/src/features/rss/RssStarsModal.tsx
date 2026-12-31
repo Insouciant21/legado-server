@@ -1,3 +1,5 @@
+import { M3eIcon } from '@m3e/react/icon'
+import { M3eBadge } from '@m3e/react/badge'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { CSSProperties } from 'react'
 import { M3eButton } from '@m3e/react/button'
@@ -9,7 +11,7 @@ import { M3eLoadingIndicator } from '@m3e/react/loading-indicator'
 import { M3eTextField, type M3eTextFieldElement } from '@m3e/react/text-field'
 import { api, type RssStarRecord, type SourceGroupSummary } from '../../api'
 import { confirmDialog, promptDialog } from '../../ConfirmDialog'
-import { Icon } from '../../icons'
+import '../../icons'
 import { toast } from '../../Toast'
 
 import { RssReaderModal } from './RssReaderModal'
@@ -162,11 +164,9 @@ export function RssStarsModal({ onClose, onChanged }: Props) {
           {
             <div className="m3-between m3-wrap m3-gap-2">
               <div className="m3-row">
-                <Icon name="star" size={18} />
+                <M3eIcon variant="rounded" name="star" />
                 <span>订阅收藏夹</span>
-                <span className="m3-tag m3-tag-tonal m3-tag-primary">
-                  <span className="m3-tag-label">{stars.length}</span>
-                </span>
+                <M3eBadge className="m3-tag m3-tag-tonal m3-tag-primary">{stars.length}</M3eBadge>
               </div>
               <div className="m3-row m3-gap-1-5">
                 <M3eButton
@@ -181,7 +181,7 @@ export function RssStarsModal({ onClose, onChanged }: Props) {
                   }}
                 >
                   <span slot="icon" className="m3-slot-icon">
-                    {<Icon name="download" size={14} />}
+                    {<M3eIcon variant="rounded" name="download" />}
                   </span>
                   导出 rssStar.json
                 </M3eButton>
@@ -198,7 +198,7 @@ export function RssStarsModal({ onClose, onChanged }: Props) {
                     }}
                   >
                     <span slot="icon" className="m3-slot-icon">
-                      {<Icon name="trash" size={14} />}
+                      {<M3eIcon variant="rounded" name="delete" />}
                     </span>
                     清空
                   </M3eButton>
@@ -213,7 +213,7 @@ export function RssStarsModal({ onClose, onChanged }: Props) {
                     onClose?.()
                   }}
                 >
-                  <Icon name="close" size={18} />
+                  <M3eIcon variant="rounded" name="close" />
                 </M3eIconButton>
               </div>
             </div>
@@ -231,7 +231,7 @@ export function RssStarsModal({ onClose, onChanged }: Props) {
               style={{ width: '100%' } as CSSProperties}
             >
               <span slot="prefix" className="m3-field-prefix-icon">
-                {<Icon name="search" size={16} />}
+                {<M3eIcon variant="rounded" name="search" />}
               </span>
             </M3eTextField>
 
@@ -311,9 +311,9 @@ export function RssStarsModal({ onClose, onChanged }: Props) {
               </div>
             ) : filtered.length === 0 ? (
               <M3eCard variant="filled" className="m3-card m3-empty-card">
-                <div className="m3-card-body m3-empty-card-body">
+                <div slot="content" className="m3-card-body m3-empty-card-body">
                   <div className="m3-empty">
-                    <div className="m3-empty-icon">{<Icon name="star" size={28} />}</div>
+                    <div className="m3-empty-icon">{<M3eIcon variant="rounded" name="star" />}</div>
                     <div className="m3-empty-title">
                       {
                         <div className="m3-stack m3-gap-1">
@@ -335,9 +335,8 @@ export function RssStarsModal({ onClose, onChanged }: Props) {
                     key={star.id}
                     variant="outlined"
                     className="m3-card m3-card-outlined"
-                    style={{ '--legado-card-padding': '12px' } as CSSProperties}
                   >
-                    <div className="m3-card-body">
+                    <div slot="content" className="m3-card-body">
                       <div className="m3-between" style={{ gap: 10, alignItems: 'flex-start' }}>
                         <div
                           className="m3-stack"
@@ -348,9 +347,7 @@ export function RssStarsModal({ onClose, onChanged }: Props) {
                             {star.title}
                           </div>
                           <div className="m3-row-wrap m3-body-xs m3-muted">
-                            <span className="m3-tag m3-tag-tonal m3-tag-neutral">
-                              <span className="m3-tag-label">{star.group}</span>
-                            </span>
+                            <M3eBadge className="m3-tag m3-tag-tonal m3-tag-neutral">{star.group}</M3eBadge>
                             <span>{star.sourceName || star.origin}</span>
                             {star.pubDate && <span>{star.pubDate}</span>}
                             {star.starTime > 0 && <span>收藏于 {formatTime(star.starTime)}</span>}
@@ -370,7 +367,7 @@ export function RssStarsModal({ onClose, onChanged }: Props) {
                               setEditGroup(star.group)
                             }}
                           >
-                            <Icon name="edit" size={16} />
+                            <M3eIcon variant="rounded" name="edit" />
                           </M3eIconButton>
                           <M3eIconButton
                             variant="standard"
@@ -384,7 +381,7 @@ export function RssStarsModal({ onClose, onChanged }: Props) {
                               void handleDelete(star)
                             }}
                           >
-                            <Icon name="trash" size={16} />
+                            <M3eIcon variant="rounded" name="delete" />
                           </M3eIconButton>
                         </div>
                       </div>

@@ -1,10 +1,15 @@
-import { useCallback, useEffect, useMemo, useRef, useState, Fragment } from 'react'
+import { M3eToolbar } from '@m3e/react/toolbar'
+import { M3eBadge } from '@m3e/react/badge'
+import { M3eCallout } from '@m3e/react/callout'
+import { useId, useCallback, useEffect, useMemo, useRef, useState, Fragment } from 'react'
 import type { ReactNode, CSSProperties } from 'react'
 import { M3eButton } from '@m3e/react/button'
+import { M3eSearchBar } from '@m3e/react/search'
+import { M3eIcon } from '@m3e/react/icon'
 import { M3eCard } from '@m3e/react/card'
 import { M3eCheckbox } from '@m3e/react/checkbox'
 import { M3eLoadingIndicator } from '@m3e/react/loading-indicator'
-import { M3eMenu, M3eMenuGap, M3eMenuItem } from '@m3e/react/menu'
+import { M3eMenuTrigger, M3eMenu, M3eMenuGap, M3eMenuItem } from '@m3e/react/menu'
 import { M3eOption } from '@m3e/react/option'
 import { M3eSwitch } from '@m3e/react/switch'
 import {
@@ -17,11 +22,10 @@ import {
   splitSourceGroups,
   UNGROUPED_SOURCE_GROUP,
 } from '../../api'
-import { M3eDropdown, type M3eDropdownElement } from '../../Dropdown'
+import { M3eDropdown, type M3eDropdownElement } from '@m3e/react/dropdown'
 import { confirmDialog, promptDialog } from '../../ConfirmDialog'
 import { decodeDropdownValue, encodeDropdownValue } from '../../dropdownValue'
-import { Icon } from '../../icons'
-import { FilterSearch } from '../../SearchBox'
+import '../../icons'
 import { NetworkImportModal } from '../../NetworkImportModal'
 import { SourceGroupManagerModal } from '../../SourceGroupManagerModal'
 import { SourceLoginModal } from '../../SourceLoginModal'
@@ -37,6 +41,7 @@ type Props = {
 type StatusFilter = 'all' | 'enabled' | 'disabled' | 'login'
 
 export default function RssSourcesPanel({ selectedId, onSelectId }: Props) {
+  const menuId = useId()
   const [sources, setSources] = useState<RssSourceSummary[]>([])
   const [groups, setGroups] = useState<SourceGroupSummary[]>([])
   const [loading, setLoading] = useState(true)
@@ -286,104 +291,75 @@ export default function RssSourcesPanel({ selectedId, onSelectId }: Props) {
         onChange={e => void handleLocalImport(e.target.files?.[0])}
       />
 
-      <section className="m3-sources-list-pane m3-surface-box m3-stack">
-        <div className="m3-between m3-wrap m3-gap-2">
-          <div className="m3-row">
-            <span className="m3-title-md">订阅源</span>
-            <span className="m3-tag m3-tag-tonal m3-tag-primary">
-              <span className="m3-tag-label">{sources.length}</span>
-            </span>
-          </div>
-          <div className="m3-row m3-wrap m3-gap-1-5">
-            <M3eButton
-              variant="filled"
-              size="extra-small"
-              type="button"
-              className="m3-btn m3-btn-xs"
-              onClick={async e => {
-                if (e.defaultPrevented) return
-                if (editorDirty) {
-                  const confirmed = await confirmDialog({
-                    title: '放弃未保存更改',
-                    message: '当前编辑尚未保存，确定新建订阅源吗？',
-                    confirmLabel: '放弃并新建',
-                    tone: 'danger',
-                  })
-                  if (!confirmed) return
-                }
-                detailReqSeqRef.current += 1
-                setEditorDirty(false)
-                setIsCreating(true)
-                setActiveId(null)
-                setActiveDetail(null)
-                setDetailError('')
-              }}
-            >
-              <span slot="icon" className="m3-slot-icon">
-                {<Icon name="plus" size={14} />}
-              </span>
-              新建
-            </M3eButton>
-            <span className="m3-dropdown-root" style={{ display: 'inline-flex', position: 'relative' }}>
-              <span
-                className="m3-dropdown-trigger"
-                style={{ display: 'inline-flex' }}
-                onClick={e => {
+      <M3eCard variant="outlined" className="m3-card m3-sources-list-pane">
+        <section slot="content" className="m3-stack">
+          <div className="m3-between m3-wrap m3-gap-2">
+            <div className="m3-row">
+              <span className="m3-title-md">订阅源</span>
+              <M3eBadge className="m3-tag m3-tag-tonal m3-tag-primary">{sources.length}</M3eBadge>
+            </div>
+            <div className="m3-row m3-wrap m3-gap-1-5">
+              <M3eButton
+                variant="filled"
+                size="extra-small"
+                type="button"
+                className="m3-btn m3-btn-xs"
+                onClick={async e => {
                   if (e.defaultPrevented) return
-                  const t = e.currentTarget as HTMLElement | null
-                  if (!t) return
-                  const root = t.parentElement as HTMLElement
-                  const menu = root.querySelector(':scope > m3e-menu') as
-                    (HTMLElement & { toggle?: (t: HTMLElement) => Promise<void> }) | null
-                  if (menu && menu.toggle) void menu.toggle(t)
-                }}
-                onKeyDown={e => {
-                  if (e.key === 'ArrowDown' || e.key === 'Enter' || e.key === ' ') {
-                    const t = e.currentTarget as HTMLElement | null
-                    if (!t) return
-                    const menu = (t.parentElement as HTMLElement).querySelector(':scope > m3e-menu') as
-                      (HTMLElement & { isOpen?: boolean; show?: (t: HTMLElement) => Promise<void> }) | null
-                    if (menu && !menu.isOpen && menu.show) {
-                      e.preventDefault()
-                      void menu.show(t)
-                    }
+                  if (editorDirty) {
+                    const confirmed = await confirmDialog({
+                      title: '放弃未保存更改',
+                      message: '当前编辑尚未保存，确定新建订阅源吗？',
+                      confirmLabel: '放弃并新建',
+                      tone: 'danger',
+                    })
+                    if (!confirmed) return
                   }
+                  detailReqSeqRef.current += 1
+                  setEditorDirty(false)
+                  setIsCreating(true)
+                  setActiveId(null)
+                  setActiveDetail(null)
+                  setDetailError('')
                 }}
               >
-                {
-                  <M3eButton
-                    variant="outlined"
-                    size="extra-small"
-                    type="button"
-                    data-tone="neutral"
-                    className="m3-btn m3-btn-xs"
-                  >
-                    <span slot="icon" className="m3-slot-icon">
-                      {<Icon name="more" size={14} />}
-                    </span>
-                    更多
-                  </M3eButton>
-                }
-              </span>
-              <M3eMenu positionX="before" positionY="below">
+                <span slot="icon" className="m3-slot-icon">
+                  {<M3eIcon variant="rounded" name="add" />}
+                </span>
+                新建
+              </M3eButton>
+              <M3eButton
+                variant="outlined"
+                size="extra-small"
+                type="button"
+                data-tone="neutral"
+                className="m3-btn m3-btn-xs"
+              >
+                <span slot="icon" className="m3-slot-icon">
+                  {<M3eIcon variant="rounded" name="more_horiz" />}
+                </span>
+                更多
+                <M3eMenuTrigger htmlFor={menuId} />
+              </M3eButton>
+              <M3eMenu id={menuId} positionX="before" positionY="below">
                 {(
                   [
                     {
                       key: 'url',
                       label: '网络导入 URL',
-                      icon: <Icon name="cloudDownload" size={15} />,
+                      icon: <M3eIcon variant="rounded" name="cloud_download" />,
                       onClick: () => setShowNetworkImport(true),
                     },
                     {
                       key: 'local',
                       label: '导入本地 JSON',
-                      icon: <Icon name="importFile" size={15} />,
+                      icon: <M3eIcon variant="rounded" name="file_open" />,
                       onClick: () => fileInputRef.current?.click(),
                     },
                     {
                       key: 'export',
                       label: '导出全部 (rssSources.json)',
-                      icon: <Icon name="download" size={15} />,
+                      icon: <M3eIcon variant="rounded" name="download" />,
                       onClick: () => {
                         window.location.href = api.rssExportUrl()
                       },
@@ -391,14 +367,14 @@ export default function RssSourcesPanel({ selectedId, onSelectId }: Props) {
                     {
                       key: 'groups',
                       label: '管理分组',
-                      icon: <Icon name="folder" size={15} />,
+                      icon: <M3eIcon variant="rounded" name="folder" />,
                       dividerBefore: true,
                       onClick: () => setShowGroupManager(true),
                     },
                     {
                       key: 'batch',
                       label: isBatchMode ? '退出批量模式' : '批量管理',
-                      icon: <Icon name="checkCircle" size={15} />,
+                      icon: <M3eIcon variant="rounded" name="check_circle" />,
                       onClick: () => {
                         setIsBatchMode(prev => !prev)
                         setSelectedIds(new Set())
@@ -433,232 +409,241 @@ export default function RssSourcesPanel({ selectedId, onSelectId }: Props) {
                   </Fragment>
                 ))}
               </M3eMenu>
-            </span>
-          </div>
-        </div>
-
-        <FilterSearch
-          value={query}
-          placeholder="搜索订阅源"
-          label="搜索订阅源名称、URL 或分组"
-          onChange={setQuery}
-        />
-
-        <div className="m3-rss-source-filters">
-          <M3eDropdown
-            label="分组"
-            value={encodeDropdownValue(groupFilter)}
-            aria-label="筛选分组"
-            hideSubscript="always"
-            className="m3-filter-field"
-            onChange={e => {
-              const nextValue = decodeDropdownValue((e.currentTarget as M3eDropdownElement).value)
-              if (nextValue !== groupFilter) {
-                setGroupFilter(nextValue)
-              }
-            }}
-          >
-            {(
-              [
-                { value: '', label: `全部分组 (${sources.length})` },
-                ...(ungroupedCount > 0
-                  ? [
-                      {
-                        value: UNGROUPED_SOURCE_GROUP,
-                        label: `${UNGROUPED_SOURCE_GROUP} (${ungroupedCount})`,
-                      },
-                    ]
-                  : []),
-                ...groups.map(g => ({ value: g.name, label: `${g.name} (${g.sourceCount})` })),
-              ] as Array<{ value: string; label: string; disabled?: boolean }>
-            ).map(opt => (
-              <M3eOption key={opt.value} value={encodeDropdownValue(opt.value)} disabled={opt.disabled}>
-                {opt.label}
-              </M3eOption>
-            ))}
-          </M3eDropdown>
-          <M3eDropdown
-            label="状态"
-            value={statusFilter}
-            aria-label="筛选状态"
-            hideSubscript="always"
-            className="m3-filter-field"
-            onChange={e => {
-              const value = (e.currentTarget as M3eDropdownElement).value
-              const nextValue = typeof value === 'string' ? value : ''
-              if (nextValue !== statusFilter) {
-                setStatusFilter((nextValue as StatusFilter) || 'all')
-              }
-            }}
-          >
-            {(
-              [
-                { value: 'all', label: '全部状态' },
-                { value: 'enabled', label: '仅已启用' },
-                { value: 'disabled', label: '仅已禁用' },
-                { value: 'login', label: '需登录/变量' },
-              ] as Array<{ value: string; label: string; disabled?: boolean }>
-            ).map(opt => (
-              <M3eOption key={opt.value} value={opt.value} disabled={opt.disabled}>
-                {opt.label}
-              </M3eOption>
-            ))}
-          </M3eDropdown>
-        </div>
-
-        <div className="m3-sources-list-scroll m3-stack m3-gap-2">
-          {loading ? (
-            <div className="m3-empty-state" style={{ minHeight: 200 }}>
-              <M3eLoadingIndicator
-                variant="uncontained"
-                aria-label="Loading"
-                className="m3-loading-indicator"
-                style={
-                  {
-                    '--m3e-loading-indicator-active-indicator-size': '20px',
-                    '--m3e-loading-indicator-container-size': '20px',
-                    width: '20px',
-                    height: '20px',
-                    flexShrink: 0,
-                  } as CSSProperties
-                }
-              />
             </div>
-          ) : filtered.length === 0 ? (
-            <M3eCard variant="filled" className="m3-card m3-empty-card">
-              <div className="m3-card-body m3-empty-card-body">
-                <div className="m3-empty">
-                  <div className="m3-empty-icon">{<Icon name="rss" size={26} />}</div>
-                  <div className="m3-empty-title">
+          </div>
+
+          <M3eSearchBar
+            className="m3-filter-search"
+            clearable
+            clearLabel="清空"
+            onClear={() => setQuery('')}
+          >
+            <M3eIcon slot="leading" variant="rounded" name="search" />
+            <input
+              slot="input"
+              type="search"
+              aria-label="搜索订阅源名称、URL 或分组"
+              placeholder="搜索订阅源"
+              value={query}
+              autoComplete="off"
+              onChange={event => setQuery(event.currentTarget.value)}
+            />
+          </M3eSearchBar>
+
+          <div className="m3-rss-source-filters">
+            <M3eDropdown
+              label="分组"
+              value={encodeDropdownValue(groupFilter)}
+              aria-label="筛选分组"
+              hideSubscript="always"
+              className="m3-filter-field"
+              onChange={e => {
+                const nextValue = decodeDropdownValue((e.currentTarget as M3eDropdownElement).value)
+                if (nextValue !== groupFilter) {
+                  setGroupFilter(nextValue)
+                }
+              }}
+            >
+              {(
+                [
+                  { value: '', label: `全部分组 (${sources.length})` },
+                  ...(ungroupedCount > 0
+                    ? [
+                        {
+                          value: UNGROUPED_SOURCE_GROUP,
+                          label: `${UNGROUPED_SOURCE_GROUP} (${ungroupedCount})`,
+                        },
+                      ]
+                    : []),
+                  ...groups.map(g => ({ value: g.name, label: `${g.name} (${g.sourceCount})` })),
+                ] as Array<{ value: string; label: string; disabled?: boolean }>
+              ).map(opt => (
+                <M3eOption key={opt.value} value={encodeDropdownValue(opt.value)} disabled={opt.disabled}>
+                  {opt.label}
+                </M3eOption>
+              ))}
+            </M3eDropdown>
+            <M3eDropdown
+              label="状态"
+              value={statusFilter}
+              aria-label="筛选状态"
+              hideSubscript="always"
+              className="m3-filter-field"
+              onChange={e => {
+                const value = (e.currentTarget as M3eDropdownElement).value
+                const nextValue = typeof value === 'string' ? value : ''
+                if (nextValue !== statusFilter) {
+                  setStatusFilter((nextValue as StatusFilter) || 'all')
+                }
+              }}
+            >
+              {(
+                [
+                  { value: 'all', label: '全部状态' },
+                  { value: 'enabled', label: '仅已启用' },
+                  { value: 'disabled', label: '仅已禁用' },
+                  { value: 'login', label: '需登录/变量' },
+                ] as Array<{ value: string; label: string; disabled?: boolean }>
+              ).map(opt => (
+                <M3eOption key={opt.value} value={opt.value} disabled={opt.disabled}>
+                  {opt.label}
+                </M3eOption>
+              ))}
+            </M3eDropdown>
+          </div>
+
+          <div className="m3-sources-list-scroll m3-stack m3-gap-2">
+            {loading ? (
+              <div className="m3-empty-state" style={{ minHeight: 200 }}>
+                <M3eLoadingIndicator
+                  variant="uncontained"
+                  aria-label="Loading"
+                  className="m3-loading-indicator"
+                  style={
                     {
-                      <div className="m3-stack m3-gap-1">
-                        <span>没有匹配的订阅源</span>
-                        <span className="m3-body-xs m3-muted">
-                          可以通过上方“更多 → 网络导入/本地 JSON”导入 Android rssSources.json，或点击“新建”。
-                        </span>
-                      </div>
-                    }
-                  </div>
-                </div>
+                      '--m3e-loading-indicator-active-indicator-size': '20px',
+                      '--m3e-loading-indicator-container-size': '20px',
+                      width: '20px',
+                      height: '20px',
+                      flexShrink: 0,
+                    } as CSSProperties
+                  }
+                />
               </div>
-            </M3eCard>
-          ) : (
-            filtered.map(item => {
-              const selectedRow = !isCreating && activeId === item.id
-              const checked = selectedIds.has(item.id)
-              const highlight = isBatchMode ? checked : selectedRow
-              return (
-                <M3eCard
-                  key={item.id}
-                  variant="outlined"
-                  actionable={true}
-                  className={[
-                    'm3-card',
-                    'm3-card-' + 'outlined',
-                    (highlight ? 'm3-rss-row-active' : undefined) || '',
-                  ]
-                    .filter(Boolean)
-                    .join(' ')}
-                  style={{ '--legado-card-padding': '10px 12px', cursor: 'pointer' } as CSSProperties}
-                  onClick={e => {
-                    const path = e.composedPath ? e.composedPath() : [e.target]
-                    for (const n of path) {
-                      if (n === e.currentTarget) break
-                      if (n instanceof HTMLElement) {
-                        if (
-                          n.closest(
-                            'm3e-button, m3e-icon-button, m3e-switch, m3e-checkbox, m3e-dropdown, m3e-menu, m3e-slider, m3e-filter-chip, m3e-assist-chip',
-                          ) ||
-                          n.tagName === 'BUTTON' ||
-                          n.tagName === 'INPUT' ||
-                          (n.tagName === 'A' && n.getAttribute('href'))
-                        )
-                          return
-                      }
-                    }
-                    if (isBatchMode) {
-                      setSelectedIds(prev => {
-                        const next = new Set(prev)
-                        if (next.has(item.id)) next.delete(item.id)
-                        else next.add(item.id)
-                        return next
-                      })
-                    } else {
-                      void selectItem(item)
-                    }
-                  }}
-                >
-                  <div className="m3-card-body">
-                    <div className="m3-between m3-gap-2">
-                      <div className="m3-row m3-flex-1">
-                        {isBatchMode && (
-                          <span onClick={e => e.stopPropagation()}>
-                            <M3eCheckbox
-                              checked={checked}
-                              onBeforeInput={e => e.preventDefault()}
-                              aria-label={`选择订阅源 ${item.sourceName}`}
-                              onClick={e => {
-                                if (e.defaultPrevented) return
-                                setSelectedIds(prev => {
-                                  const next = new Set(prev)
-                                  if (next.has(item.id)) next.delete(item.id)
-                                  else next.add(item.id)
-                                  return next
-                                })
-                              }}
-                            />
-                          </span>
-                        )}
-                        <div className="m3-stack m3-flex-1 m3-gap-0-5">
-                          <div className="m3-row m3-gap-1-5">
-                            <span className="m3-title-sm m3-truncate">{item.sourceName}</span>
-                            {item.singleUrl && (
-                              <span className="m3-tag m3-tag-tonal m3-tag-primary">
-                                <span className="m3-tag-label">单源</span>
-                              </span>
-                            )}
-                            {item.hasLogin && (
-                              <M3eButton
-                                variant="outlined"
-                                size="extra-small"
-                                type="button"
-                                data-tone="neutral"
-                                className="m3-btn m3-btn-xs"
-                                onClick={e => {
-                                  if (e.defaultPrevented) return
-                                  e.stopPropagation()
-                                  setLoginSource(item)
-                                }}
-                              >
-                                登录
-                              </M3eButton>
-                            )}
-                          </div>
-                          <span className="m3-body-xs m3-muted m3-truncate">
-                            {item.group || '未分组'} · {item.sourceUrl}
+            ) : filtered.length === 0 ? (
+              <M3eCard variant="filled" className="m3-card m3-empty-card">
+                <div slot="content" className="m3-card-body m3-empty-card-body">
+                  <div className="m3-empty">
+                    <div className="m3-empty-icon">{<M3eIcon variant="rounded" name="rss_feed" />}</div>
+                    <div className="m3-empty-title">
+                      {
+                        <div className="m3-stack m3-gap-1">
+                          <span>没有匹配的订阅源</span>
+                          <span className="m3-body-xs m3-muted">
+                            可以通过上方“更多 → 网络导入/本地 JSON”导入 Android rssSources.json，或点击“新建”。
                           </span>
                         </div>
-                      </div>
-                      <span className="m3-source-inline-switch" onClick={e => e.stopPropagation()}>
-                        <M3eSwitch
-                          checked={item.enabled}
-                          onBeforeInput={e => e.preventDefault()}
-                          disabled={togglingIds.has(item.id)}
-                          aria-label={`启用订阅源 ${item.sourceName}`}
-                          onClick={e => {
-                            if (e.defaultPrevented || togglingIds.has(item.id)) return
-                            void handleToggleEnabled(item, !item.enabled)
-                          }}
-                        />
-                      </span>
+                      }
                     </div>
                   </div>
-                </M3eCard>
-              )
-            })
-          )}
-        </div>
-      </section>
+                </div>
+              </M3eCard>
+            ) : (
+              filtered.map(item => {
+                const selectedRow = !isCreating && activeId === item.id
+                const checked = selectedIds.has(item.id)
+                const highlight = isBatchMode ? checked : selectedRow
+                return (
+                  <M3eCard
+                    key={item.id}
+                    variant="outlined"
+                    actionable={true}
+                    className={[
+                      'm3-card',
+                      'm3-card-' + 'outlined',
+                      (highlight ? 'm3-rss-row-active' : undefined) || '',
+                    ]
+                      .filter(Boolean)
+                      .join(' ')}
+                    style={{ cursor: 'pointer' } as CSSProperties}
+                    onClick={e => {
+                      const path = e.composedPath ? e.composedPath() : [e.target]
+                      for (const n of path) {
+                        if (n === e.currentTarget) break
+                        if (n instanceof HTMLElement) {
+                          if (
+                            n.closest(
+                              'm3e-button, m3e-icon-button, m3e-switch, m3e-checkbox, m3e-dropdown, m3e-menu, m3e-slider, m3e-filter-chip, m3e-assist-chip',
+                            ) ||
+                            n.tagName === 'BUTTON' ||
+                            n.tagName === 'INPUT' ||
+                            (n.tagName === 'A' && n.getAttribute('href'))
+                          )
+                            return
+                        }
+                      }
+                      if (isBatchMode) {
+                        setSelectedIds(prev => {
+                          const next = new Set(prev)
+                          if (next.has(item.id)) next.delete(item.id)
+                          else next.add(item.id)
+                          return next
+                        })
+                      } else {
+                        void selectItem(item)
+                      }
+                    }}
+                  >
+                    <div slot="content" className="m3-card-body">
+                      <div className="m3-between m3-gap-2">
+                        <div className="m3-row m3-flex-1">
+                          {isBatchMode && (
+                            <span onClick={e => e.stopPropagation()}>
+                              <M3eCheckbox
+                                checked={checked}
+                                onBeforeInput={e => e.preventDefault()}
+                                aria-label={`选择订阅源 ${item.sourceName}`}
+                                onClick={e => {
+                                  if (e.defaultPrevented) return
+                                  setSelectedIds(prev => {
+                                    const next = new Set(prev)
+                                    if (next.has(item.id)) next.delete(item.id)
+                                    else next.add(item.id)
+                                    return next
+                                  })
+                                }}
+                              />
+                            </span>
+                          )}
+                          <div className="m3-stack m3-flex-1 m3-gap-0-5">
+                            <div className="m3-row m3-gap-1-5">
+                              <span className="m3-title-sm m3-truncate">{item.sourceName}</span>
+                              {item.singleUrl && (
+                                <M3eBadge className="m3-tag m3-tag-tonal m3-tag-primary">单源</M3eBadge>
+                              )}
+                              {item.hasLogin && (
+                                <M3eButton
+                                  variant="outlined"
+                                  size="extra-small"
+                                  type="button"
+                                  data-tone="neutral"
+                                  className="m3-btn m3-btn-xs"
+                                  onClick={e => {
+                                    if (e.defaultPrevented) return
+                                    e.stopPropagation()
+                                    setLoginSource(item)
+                                  }}
+                                >
+                                  登录
+                                </M3eButton>
+                              )}
+                            </div>
+                            <span className="m3-body-xs m3-muted m3-truncate">
+                              {item.group || '未分组'} · {item.sourceUrl}
+                            </span>
+                          </div>
+                        </div>
+                        <span className="m3-source-inline-switch" onClick={e => e.stopPropagation()}>
+                          <M3eSwitch
+                            checked={item.enabled}
+                            onBeforeInput={e => e.preventDefault()}
+                            disabled={togglingIds.has(item.id)}
+                            aria-label={`启用订阅源 ${item.sourceName}`}
+                            onClick={e => {
+                              if (e.defaultPrevented || togglingIds.has(item.id)) return
+                              void handleToggleEnabled(item, !item.enabled)
+                            }}
+                          />
+                        </span>
+                      </div>
+                    </div>
+                  </M3eCard>
+                )
+              })
+            )}
+          </div>
+        </section>
+      </M3eCard>
 
       <section className="m3-sources-editor-pane">
         {isCreating ? (
@@ -719,12 +704,9 @@ export default function RssSourcesPanel({ selectedId, onSelectId }: Props) {
               </div>
             </div>
           ) : detailError ? (
-            <div className="m3-card m3-alert-card m3-alert-error">
-              <div role="alert" className="m3-alert">
-                <span className="m3-alert-icon">{<Icon name="alert" size={18} />}</span>
-                <div className="m3-alert-body">
-                  <div className="m3-alert-content">
-                    <div className="m3-stack m3-gap-2">
+            <M3eCallout variant="error" role="alert">
+              <span slot="icon">{<M3eIcon variant="rounded" name="warning" />}</span>
+              <div className="m3-stack m3-gap-2">
                       <span>{detailError}</span>
                       <div className="m3-row">
                         <M3eButton
@@ -759,10 +741,7 @@ export default function RssSourcesPanel({ selectedId, onSelectId }: Props) {
                         </M3eButton>
                       </div>
                     </div>
-                  </div>
-                </div>
-              </div>
-            </div>
+            </M3eCallout>
           ) : activeDetail && activeDetail.id === activeId ? (
             <RssSourceEditor
               detail={activeDetail}
@@ -802,9 +781,9 @@ export default function RssSourcesPanel({ selectedId, onSelectId }: Props) {
           ) : null
         ) : (
           <M3eCard variant="filled" className="m3-card m3-empty-card m3-sources-empty">
-            <div className="m3-card-body m3-empty-card-body">
+            <div slot="content" className="m3-card-body m3-empty-card-body">
               <div className="m3-empty">
-                <div className="m3-empty-icon">{<Icon name="rss" size={30} />}</div>
+                <div className="m3-empty-icon">{<M3eIcon variant="rounded" name="rss_feed" />}</div>
                 <div className="m3-empty-title">
                   {
                     <div className="m3-stack m3-gap-1">
@@ -852,9 +831,9 @@ export default function RssSourcesPanel({ selectedId, onSelectId }: Props) {
       </section>
 
       {showBatchToolbar && (
-        <div
-          role="toolbar"
-          className="legado-batch-affix legado-batch-affix"
+        <M3eToolbar
+          elevated
+          className="legado-batch-affix"
           aria-label="订阅源批量操作工具栏"
           ref={(el: HTMLElement | null) => {
             if (!el) return
@@ -876,121 +855,119 @@ export default function RssSourcesPanel({ selectedId, onSelectId }: Props) {
             window.addEventListener('resize', update)
           }}
         >
-          <span className="m3-tag m3-tag-filled m3-tag-primary">
-            <span className="m3-tag-label">
-              {hiddenSelectedCount > 0
-                ? `共选 ${selectedIds.size} 条（当前可见 ${visibleSelectedCount} 条）`
-                : `已选 ${selectedIds.size} / ${filtered.length}`}
-            </span>
-          </span>
-          <M3eButton
-            variant="text"
-            size="extra-small"
-            type="button"
-            className="m3-btn m3-btn-xs"
-            onClick={e => {
-              if (e.defaultPrevented) return
-              setSelectedIds(new Set(filtered.map(s => s.id)))
-            }}
-          >
-            全选当前
-          </M3eButton>
-          <M3eButton
-            variant="text"
-            size="extra-small"
-            type="button"
-            className="m3-btn m3-btn-xs"
-            onClick={e => {
-              if (e.defaultPrevented) return
-              setSelectedIds(new Set())
-            }}
-          >
-            清空
-          </M3eButton>
-          <M3eButton
-            variant="outlined"
-            size="extra-small"
-            type="button"
-            disabled={selectedIds.size === 0 || busyBatch}
-            data-tone="neutral"
-            className="m3-btn m3-btn-xs"
-            onClick={e => {
-              if (e.defaultPrevented || selectedIds.size === 0 || busyBatch) return
-              void handleBatchAction('enable')
-            }}
-          >
-            启用
-          </M3eButton>
-          <M3eButton
-            variant="outlined"
-            size="extra-small"
-            type="button"
-            disabled={selectedIds.size === 0 || busyBatch}
-            data-tone="neutral"
-            className="m3-btn m3-btn-xs"
-            onClick={e => {
-              if (e.defaultPrevented || selectedIds.size === 0 || busyBatch) return
-              void handleBatchAction('disable')
-            }}
-          >
-            禁用
-          </M3eButton>
-          <M3eButton
-            variant="outlined"
-            size="extra-small"
-            type="button"
-            disabled={selectedIds.size === 0 || busyBatch}
-            data-tone="neutral"
-            className="m3-btn m3-btn-xs"
-            onClick={e => {
-              if (e.defaultPrevented || selectedIds.size === 0 || busyBatch) return
-              void handleBatchAction('set_group')
-            }}
-          >
-            设分组
-          </M3eButton>
-          <M3eButton
-            variant="outlined"
-            size="extra-small"
-            type="button"
-            disabled={selectedIds.size === 0 || busyBatch}
-            data-tone="neutral"
-            className="m3-btn m3-btn-xs"
-            onClick={e => {
-              if (e.defaultPrevented || selectedIds.size === 0 || busyBatch) return
-              void handleBatchAction('top')
-            }}
-          >
-            置顶
-          </M3eButton>
-          <M3eButton
-            variant="tonal"
-            size="extra-small"
-            type="button"
-            disabled={selectedIds.size === 0 || busyBatch}
-            data-tone="danger"
-            className="m3-btn m3-btn-xs"
-            onClick={e => {
-              if (e.defaultPrevented || selectedIds.size === 0 || busyBatch) return
-              void handleBatchAction('delete')
-            }}
-          >
-            删除
-          </M3eButton>
-          <M3eButton
-            variant="filled"
-            size="extra-small"
-            type="button"
-            className="m3-btn m3-btn-xs m3-batch-toolbar-done"
-            onClick={e => {
-              if (e.defaultPrevented) return
-              setIsBatchMode(false)
-              setSelectedIds(new Set())
-            }}
-          >
-            完成
-          </M3eButton>
-        </div>
+          <div className="m3-batch-toolbar-actions">
+            <M3eBadge className="m3-tag m3-tag-filled m3-tag-primary">{hiddenSelectedCount > 0
+                  ? `共选 ${selectedIds.size} 条（当前可见 ${visibleSelectedCount} 条）`
+                  : `已选 ${selectedIds.size} / ${filtered.length}`}</M3eBadge>
+            <M3eButton
+              variant="text"
+              size="extra-small"
+              type="button"
+              className="m3-btn m3-btn-xs"
+              onClick={e => {
+                if (e.defaultPrevented) return
+                setSelectedIds(new Set(filtered.map(s => s.id)))
+              }}
+            >
+              全选当前
+            </M3eButton>
+            <M3eButton
+              variant="text"
+              size="extra-small"
+              type="button"
+              className="m3-btn m3-btn-xs"
+              onClick={e => {
+                if (e.defaultPrevented) return
+                setSelectedIds(new Set())
+              }}
+            >
+              清空
+            </M3eButton>
+            <M3eButton
+              variant="outlined"
+              size="extra-small"
+              type="button"
+              disabled={selectedIds.size === 0 || busyBatch}
+              data-tone="neutral"
+              className="m3-btn m3-btn-xs"
+              onClick={e => {
+                if (e.defaultPrevented || selectedIds.size === 0 || busyBatch) return
+                void handleBatchAction('enable')
+              }}
+            >
+              启用
+            </M3eButton>
+            <M3eButton
+              variant="outlined"
+              size="extra-small"
+              type="button"
+              disabled={selectedIds.size === 0 || busyBatch}
+              data-tone="neutral"
+              className="m3-btn m3-btn-xs"
+              onClick={e => {
+                if (e.defaultPrevented || selectedIds.size === 0 || busyBatch) return
+                void handleBatchAction('disable')
+              }}
+            >
+              禁用
+            </M3eButton>
+            <M3eButton
+              variant="outlined"
+              size="extra-small"
+              type="button"
+              disabled={selectedIds.size === 0 || busyBatch}
+              data-tone="neutral"
+              className="m3-btn m3-btn-xs"
+              onClick={e => {
+                if (e.defaultPrevented || selectedIds.size === 0 || busyBatch) return
+                void handleBatchAction('set_group')
+              }}
+            >
+              设分组
+            </M3eButton>
+            <M3eButton
+              variant="outlined"
+              size="extra-small"
+              type="button"
+              disabled={selectedIds.size === 0 || busyBatch}
+              data-tone="neutral"
+              className="m3-btn m3-btn-xs"
+              onClick={e => {
+                if (e.defaultPrevented || selectedIds.size === 0 || busyBatch) return
+                void handleBatchAction('top')
+              }}
+            >
+              置顶
+            </M3eButton>
+            <M3eButton
+              variant="tonal"
+              size="extra-small"
+              type="button"
+              disabled={selectedIds.size === 0 || busyBatch}
+              data-tone="danger"
+              className="m3-btn m3-btn-xs"
+              onClick={e => {
+                if (e.defaultPrevented || selectedIds.size === 0 || busyBatch) return
+                void handleBatchAction('delete')
+              }}
+            >
+              删除
+            </M3eButton>
+            <M3eButton
+              variant="filled"
+              size="extra-small"
+              type="button"
+              className="m3-btn m3-btn-xs m3-batch-toolbar-done"
+              onClick={e => {
+                if (e.defaultPrevented) return
+                setIsBatchMode(false)
+                setSelectedIds(new Set())
+              }}
+            >
+              完成
+            </M3eButton>
+          </div>
+        </M3eToolbar>
       )}
 
       {(showNetworkImport || localPreview) && (
