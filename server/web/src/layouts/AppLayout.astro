@@ -9,7 +9,8 @@ interface Props {
 }
 
 const { title = '阅读' } = Astro.props
-const themeBootstrapJson = JSON.stringify(getThemeBootstrapMap()).replace(/</g, '\\u003c')
+const themeBootstrap = getThemeBootstrapMap()
+const themeBootstrapJson = JSON.stringify(themeBootstrap).replace(/</g, '\\u003c')
 const themeBootstrapScript = `(function(){
   var themes = ${themeBootstrapJson};
   window.__legadoApplyThemePalette = function(theme) {
@@ -49,7 +50,7 @@ const themeBootstrapScript = `(function(){
       name="viewport"
       content="width=device-width, initial-scale=1.0, viewport-fit=cover"
     />
-    <meta name="theme-color" content="#fdf8ff" />
+    <meta name="theme-color" content={themeBootstrap.light.meta} />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -62,14 +63,23 @@ const themeBootstrapScript = `(function(){
     <script is:inline set:html={themeBootstrapScript}></script>
   </head>
   <body>
-    <m3e-theme id="app-m3e-theme" color="#6750A4" scheme="light" variant="tonal-spot" motion="expressive">
+    <m3e-theme
+      id="app-m3e-theme"
+      color={themeBootstrap.light.color}
+      data-paper-seed={themeBootstrap.paper.color}
+      scheme="light"
+      variant="tonal-spot"
+      motion="expressive"
+    >
       <script is:inline>
         (function(){
           var el = document.getElementById('app-m3e-theme');
           if (!el) return;
           var mode = document.documentElement.getAttribute('data-theme-mode') || 'light';
           el.setAttribute('scheme', mode);
-          el.setAttribute('color', document.documentElement.classList.contains('theme-paper') ? '#7E6338' : '#6750A4');
+          if (document.documentElement.classList.contains('theme-paper')) {
+            el.setAttribute('color', el.dataset.paperSeed);
+          }
         })();
       </script>
       <slot />

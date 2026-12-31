@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type SubmitEvent } from 'react'
 import { M3eButton } from '@m3e/react/button'
 import { M3eCard } from '@m3e/react/card'
+import { M3eHeading } from '@m3e/react/heading'
 import { M3eLoadingIndicator } from '@m3e/react/loading-indicator'
 import { M3eTextField, type M3eTextFieldElement } from '@m3e/react/text-field'
 import { useTranslation } from 'react-i18next'
@@ -44,7 +45,7 @@ export function Login({ onLogin }: LoginProps) {
   }
 
   return (
-    <main className="m3-center-page">
+    <main className="m3-center-page m3-auth-page">
       <M3eCard variant="outlined" className="m3-card m3-card-outlined m3-auth-card">
         <div className="m3-card-body">
           <form onSubmit={submit} className="m3-stack" style={{ gap: 20 }}>
@@ -62,7 +63,9 @@ export function Login({ onLogin }: LoginProps) {
               >
                 <Logo size={36} />
               </div>
-              <h1 className="m3-title-lg">{t('login.brand')}</h1>
+              <M3eHeading variant="headline" size="small" level={1} emphasized>
+                {t('login.brand')}
+              </M3eHeading>
             </div>
 
             <M3eTextField

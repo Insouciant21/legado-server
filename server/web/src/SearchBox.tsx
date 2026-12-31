@@ -13,6 +13,41 @@ export interface SearchBoxProps {
   onStop: () => void
 }
 
+export function FilterSearch({
+  value,
+  onChange,
+  placeholder,
+  label = placeholder,
+  className,
+}: {
+  value: string
+  onChange: (value: string) => void
+  placeholder: string
+  label?: string
+  className?: string
+}) {
+  const { t } = useTranslation()
+  return (
+    <M3eSearchBar
+      className={className ? `m3-filter-search ${className}` : 'm3-filter-search'}
+      clearable
+      clearLabel={t('common.clear', '清空')}
+      onClear={() => onChange('')}
+    >
+      <Icon slot="leading" name="search" size={18} />
+      <input
+        slot="input"
+        type="search"
+        aria-label={label}
+        placeholder={placeholder}
+        value={value}
+        autoComplete="off"
+        onChange={event => onChange(event.currentTarget.value)}
+      />
+    </M3eSearchBar>
+  )
+}
+
 export function SearchBox({ keyword, loading, onChange, onSubmit, onStop }: SearchBoxProps) {
   const { t } = useTranslation()
   const composingRef = useRef(false)

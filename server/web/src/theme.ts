@@ -8,8 +8,8 @@ import {
 import type { ReaderTheme } from './readerSettings'
 
 const THEME_SEEDS: Record<ReaderTheme, string> = {
-  light: '#6750A4',
-  dark: '#6750A4',
+  light: '#5B52D6',
+  dark: '#5B52D6',
   // Warm editorial seed for the paper (护眼) theme.
   paper: '#7E6338',
 }

@@ -8,7 +8,6 @@ import { M3eIconButton } from '@m3e/react/icon-button'
 import { M3eLoadingIndicator } from '@m3e/react/loading-indicator'
 import { M3eOption } from '@m3e/react/option'
 import { M3eLinearProgressIndicator } from '@m3e/react/progress-indicator'
-import { M3eTextField, type M3eTextFieldElement } from '@m3e/react/text-field'
 import { useTranslation } from 'react-i18next'
 import { M3eDropdown, type M3eDropdownElement } from '../../Dropdown'
 import { api, SourceGroupSummary, SourceSummary } from '../../api'
@@ -17,7 +16,7 @@ import { CacheConcurrencyDialog } from '../../CacheConcurrencyDialog'
 import { Icon } from '../../icons'
 import { isLocalBook } from '../../localBook'
 import { sourceLoginContext, type OpenBook } from '../../openBook'
-import { SearchBox } from '../../SearchBox'
+import { FilterSearch, SearchBox } from '../../SearchBox'
 import { cleanAuthor, cleanTitle, filterSearchGroups, isExactMatch, isPopularMatch, SearchFilters, SortMode } from '../../searchFilters'
 import { removeGroupSourceOverrides, SearchScopeBar } from '../../SearchScopeBar'
 import { SearchScopePickerModal } from '../../SearchScopePickerModal'
@@ -785,12 +784,15 @@ export default function LibraryPage({
   return (
     <div className="m3-stack" style={{ gap: 18 }}>
       <div className={`m3-stack${isInitialLanding ? ' m3-search-landing' : ''}`} style={{ gap: 14 }}>
-        <div className="m3-between">
-          <h1 className="m3-title-lg m3-desktop-title">{t('header.findBooks', '找书')}</h1>
-          <span
-            className="m3-tag m3-tag-tonal m3-tag-neutral"
-            style={{ ...{ marginLeft: 'auto' } } as CSSProperties}
-          >
+        <div className="m3-page-toolbar">
+          <SearchBox
+            keyword={search.keyword}
+            loading={search.loading}
+            onChange={search.setKeyword}
+            onSubmit={() => search.startSearch()}
+            onStop={search.stopSearch}
+          />
+          <span className="m3-tag m3-tag-tonal m3-tag-neutral">
             <span className="m3-tag-label">
               {t('library.enabledSourceTag', '{{enabled}} / {{total}} 已启用', {
                 enabled: enabledSources,
@@ -799,14 +801,6 @@ export default function LibraryPage({
             </span>
           </span>
         </div>
-
-        <SearchBox
-          keyword={search.keyword}
-          loading={search.loading}
-          onChange={search.setKeyword}
-          onSubmit={() => search.startSearch()}
-          onStop={search.stopSearch}
-        />
 
         <SearchScopeBar
           groups={sourceGroups}
@@ -929,23 +923,12 @@ export default function LibraryPage({
         <div className="m3-stack m3-gap-3-5">
           <div className="m3-surface-box" aria-label={t('library.filterResults', '筛选搜索结果')}>
             <div className="m3-row-wrap m3-gap-2-5">
-              <M3eTextField
-                type="text"
+              <FilterSearch
                 value={search.filters.query}
                 placeholder={t('library.filterPlaceholder', '筛选结果')}
-                hideSubscript="always"
-                clearable
-                onInput={event => {
-                  const value = (event.currentTarget as M3eTextFieldElement).value
-                  search.setFilters(current => ({ ...current, query: value }))
-                }}
-                className="m3-filter-field"
-                style={{ flex: '1 1 180px', minWidth: 160 }}
-              >
-                <span slot="prefix" className="m3-field-prefix-icon">
-                  {<Icon name="search" size={16} />}
-                </span>
-              </M3eTextField>
+                onChange={query => search.setFilters(current => ({ ...current, query }))}
+                className="m3-results-search"
+              />
               <M3eDropdown
                 label={t('library.sortLabel', '排序')}
                 value={search.filters.sortMode}

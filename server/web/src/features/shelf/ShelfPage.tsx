@@ -12,7 +12,6 @@ import { M3eOption } from '@m3e/react/option'
 import { M3eLinearProgressIndicator } from '@m3e/react/progress-indicator'
 import { M3eButtonSegment, M3eSegmentedButton } from '@m3e/react/segmented-button'
 import { M3eSplitButton } from '@m3e/react/split-button'
-import { M3eTextField, type M3eTextFieldElement } from '@m3e/react/text-field'
 import { useTranslation } from 'react-i18next'
 import {
   api,
@@ -31,6 +30,7 @@ import { BookCover } from '../../BookCover'
 import { BookExportModal } from '../../BookExportModal'
 import type { DeviceTaskTab } from '../../appRoutes'
 import { Icon } from '../../icons'
+import { FilterSearch } from '../../SearchBox'
 import { parseBookVariables } from '../../lib/bookVariables'
 import { isLocalBook } from '../../localBook'
 import { LocalBookUploadModal } from './LocalBookUploadModal'
@@ -727,15 +727,7 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
         if (e.dataTransfer.files && e.dataTransfer.files.length > 0) openUploadDialog(e.dataTransfer.files)
       }}
     >
-      {/* Header Row */}
-      <div className="m3-between m3-wrap m3-gap-2-5">
-        <div className="m3-row m3-gap-2-5">
-          <h1 className="m3-title-lg m3-desktop-title">{t('header.shelf', '书架')}</h1>
-          <span className="m3-tag m3-tag-tonal m3-tag-primary">
-            <span className="m3-tag-label">{items.length} 本</span>
-          </span>
-        </div>
-
+      <div className="m3-page-toolbar m3-shelf-toolbar">
         <div className="m3-row-wrap">
           <span
             className="m3-split-button-root"
@@ -1084,20 +1076,13 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
           </div>
 
           <div className="m3-shelf-controls">
-            <M3eTextField
-              type="text"
+            <FilterSearch
               value={searchQuery}
               placeholder="书名、作者或书源"
-              clearable
-              aria-label="筛选书名、作者或书源"
-              hideSubscript="always"
-              onInput={event => setSearchQuery?.((event.currentTarget as M3eTextFieldElement).value)}
-              className="m3-filter-field m3-shelf-search"
-            >
-              <span slot="prefix" className="m3-field-prefix-icon">
-                {<Icon name="search" size={15} />}
-              </span>
-            </M3eTextField>
+              label="筛选书名、作者或书源"
+              onChange={setSearchQuery}
+              className="m3-shelf-search"
+            />
             <div className="m3-shelf-sort-view">
               <M3eDropdown
                 label="排序"
