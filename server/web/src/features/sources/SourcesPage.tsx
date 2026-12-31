@@ -12,6 +12,7 @@ import { M3eTextField, type M3eTextFieldElement } from '@m3e/react/text-field'
 import { useTranslation } from 'react-i18next'
 import { api, NetworkImportPreview, SourceGroupSummary, SourceRecord, SourceSummary, UNGROUPED_SOURCE_GROUP } from '../../api'
 import { confirmDialog } from '../../ConfirmDialog'
+import { decodeDropdownValue, encodeDropdownValue } from '../../dropdownValue'
 import { Icon } from '../../icons'
 import { NetworkImportModal } from '../../NetworkImportModal'
 import { SourceGroupManagerModal } from '../../SourceGroupManagerModal'
@@ -496,11 +497,12 @@ export default function SourcesPage({
           <M3eTextField
             type="text"
             value={query}
-            placeholder="搜索书源名称、域名或分组"
+            placeholder="搜索书源"
+            aria-label="搜索书源名称、域名或分组"
             clearable
+            hideSubscript="always"
             onInput={event => setQuery?.((event.currentTarget as M3eTextFieldElement).value)}
-            className="m3-text-field"
-            style={{ width: '100%', '--md-sys-density-scale': '-2' } as CSSProperties}
+            className="m3-filter-field"
           >
             <span slot="prefix" className="m3-field-prefix-icon">
               {<Icon name="search" size={16} />}
@@ -551,13 +553,12 @@ export default function SourcesPage({
 
           {allGroups.length > 0 && (
             <M3eDropdown
-              value={groupFilter}
+              value={encodeDropdownValue(groupFilter)}
               aria-label="按分组筛选书源"
-              className="m3-select-inner"
-              style={{ width: '100%', '--md-sys-density-scale': '-2' } as CSSProperties}
+              hideSubscript="always"
+              className="m3-filter-field"
               onChange={e => {
-                const value = (e.currentTarget as M3eDropdownElement).value
-                const nextValue = typeof value === 'string' ? value : ''
+                const nextValue = decodeDropdownValue((e.currentTarget as M3eDropdownElement).value)
                 if (nextValue !== groupFilter) {
                   setGroupFilter(nextValue)
                 }
@@ -576,7 +577,7 @@ export default function SourcesPage({
                   },
                 ] as Array<{ value: string; label: string; disabled?: boolean }>
               ).map(opt => (
-                <M3eOption key={opt.value} value={opt.value} disabled={opt.disabled}>
+                <M3eOption key={opt.value} value={encodeDropdownValue(opt.value)} disabled={opt.disabled}>
                   {opt.label}
                 </M3eOption>
               ))}

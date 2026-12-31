@@ -24,6 +24,7 @@ import {
 import { confirmDialog } from '../../ConfirmDialog'
 import { BookCover } from '../../BookCover'
 import { CacheConcurrencyDialog } from '../../CacheConcurrencyDialog'
+import { decodeDropdownValue, encodeDropdownValue } from '../../dropdownValue'
 import { Icon } from '../../icons'
 import { parseBookVariables, readCustomVariable } from '../../lib/bookVariables'
 import {
@@ -655,13 +656,12 @@ export function BookInfoEditModal({
             ></M3eTextField>
             <M3eDropdown
               label={t('shelf.group', '所属分组')}
-              value={groupName || ''}
+              value={encodeDropdownValue(groupName ?? '')}
               aria-label={t('shelf.group', '所属分组')}
               className="m3-select-inner"
               style={{ width: '100%', '--md-sys-density-scale': '0' } as CSSProperties}
               onChange={e => {
-                const value = (e.currentTarget as M3eDropdownElement).value
-                const nextValue = typeof value === 'string' ? value : ''
+                const nextValue = decodeDropdownValue((e.currentTarget as M3eDropdownElement).value)
                 if (nextValue !== (groupName || '')) {
                   setGroupName(nextValue || undefined)
                 }
@@ -673,7 +673,7 @@ export function BookInfoEditModal({
                   ...groups.map(g => ({ value: g.name, label: g.name })),
                 ] as Array<{ value: string; label: string; disabled?: boolean }>
               ).map(opt => (
-                <M3eOption key={opt.value} value={opt.value} disabled={opt.disabled}>
+                <M3eOption key={opt.value} value={encodeDropdownValue(opt.value)} disabled={opt.disabled}>
                   {opt.label}
                 </M3eOption>
               ))}
@@ -1027,15 +1027,14 @@ export function BookManageModal({
                 <span className="m3-body-sm m3-medium">{t('shelf.group', '所属分组')}</span>
               </div>
               <M3eDropdown
-                value={item.groupName || ''}
+                value={encodeDropdownValue(item.groupName ?? '')}
                 aria-label={t('shelf.modifyGroup', '修改所属分组')}
                 className="m3-select-inner"
                 style={Object.assign({ width: '100%', '--md-sys-density-scale': '0' } as CSSProperties, {
                   width: 150,
                 })}
                 onChange={async e => {
-                  const value = (e.currentTarget as M3eDropdownElement).value
-                  const nextValue = typeof value === 'string' ? value : ''
+                  const nextValue = decodeDropdownValue((e.currentTarget as M3eDropdownElement).value)
                   if (nextValue !== (item.groupName || '')) {
                     const newGroup = nextValue || null
                     try {
@@ -1060,7 +1059,7 @@ export function BookManageModal({
                     ...groups.map(g => ({ value: g.name, label: g.name })),
                   ] as Array<{ value: string; label: string; disabled?: boolean }>
                 ).map(opt => (
-                  <M3eOption key={opt.value} value={opt.value} disabled={opt.disabled}>
+                  <M3eOption key={opt.value} value={encodeDropdownValue(opt.value)} disabled={opt.disabled}>
                     {opt.label}
                   </M3eOption>
                 ))}

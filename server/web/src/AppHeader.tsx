@@ -1,4 +1,4 @@
-import type { CSSProperties, ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import { useEffect, useRef, useState } from 'react'
 import { M3eAppBar } from '@m3e/react/app-bar'
 import { M3eButton } from '@m3e/react/button'
@@ -52,13 +52,6 @@ const APP_NAVIGATION = [
   { id: 'explore', icon: 'compass', labelKey: 'header.explore', fallback: '发现' },
   { id: 'settings', icon: 'settings', labelKey: 'header.settings', fallback: '设置' },
 ] as const
-
-const RAIL_VARS = {
-  '--m3e-nav-rail-compact-width': '88px',
-  '--m3e-nav-rail-expanded-width': '212px',
-  '--m3e-nav-rail-top-space': '4px',
-  '--m3e-nav-rail-bottom-space': '12px',
-} as CSSProperties
 
 export function AppHeader({
   page,
@@ -183,7 +176,7 @@ export function AppHeader({
           )}
         </div>
 
-        <M3eNavRail className="m3-nav-rail" mode={railExpanded ? 'expanded' : 'compact'} style={RAIL_VARS}>
+        <M3eNavRail className="m3-nav-rail" mode={railExpanded ? 'expanded' : 'compact'}>
           {APP_NAVIGATION.map(item => {
             const badge = resolveBadge(item.id)
             const label = t(item.labelKey, item.fallback)

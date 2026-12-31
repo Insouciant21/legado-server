@@ -18,6 +18,7 @@ import {
   UNGROUPED_SOURCE_GROUP,
 } from '../../api'
 import { replaceHistoryUrl } from '../../appHistory'
+import { decodeDropdownValue, encodeDropdownValue } from '../../dropdownValue'
 import { Icon } from '../../icons'
 import { SourceLoginModal } from '../../SourceLoginModal'
 import { toast } from '../../Toast'
@@ -339,10 +340,10 @@ export default function RssPage({ onManageRssSources }: Props) {
       >
         {/* 左侧已启用订阅源栏 */}
         <aside className="m3-explore-sources-pane m3-stack m3-gap-2-5">
-          <div className="m3-between m3-gap-2">
+          <div className="m3-between m3-wrap m3-gap-2">
             <div className="m3-row">
               <Icon name="rss" size={18} />
-              <span className="m3-title-md">订阅</span>
+              <span className="m3-title-md m3-desktop-title">订阅</span>
               <span className="m3-tag m3-tag-tonal m3-tag-primary">
                 <span className="m3-tag-label">{sources.length}</span>
               </span>
@@ -394,10 +395,11 @@ export default function RssPage({ onManageRssSources }: Props) {
             type="text"
             value={query}
             placeholder="搜索已启用订阅源…"
+            aria-label="搜索已启用订阅源"
             clearable
+            hideSubscript="always"
             onInput={event => setQuery?.((event.currentTarget as M3eTextFieldElement).value)}
-            className="m3-text-field"
-            style={{ width: '100%' } as CSSProperties}
+            className="m3-filter-field"
           >
             <span slot="prefix" className="m3-field-prefix-icon">
               {<Icon name="search" size={16} />}
@@ -405,13 +407,12 @@ export default function RssPage({ onManageRssSources }: Props) {
           </M3eTextField>
 
           <M3eDropdown
-            value={groupFilter}
+            value={encodeDropdownValue(groupFilter)}
             aria-label="筛选订阅分组"
-            className="m3-select-inner"
-            style={{ width: '100%', '--md-sys-density-scale': '0' } as CSSProperties}
+            hideSubscript="always"
+            className="m3-filter-field"
             onChange={e => {
-              const value = (e.currentTarget as M3eDropdownElement).value
-              const nextValue = typeof value === 'string' ? value : ''
+              const nextValue = decodeDropdownValue((e.currentTarget as M3eDropdownElement).value)
               if (nextValue !== groupFilter) {
                 setGroupFilter(nextValue)
               }
@@ -431,7 +432,7 @@ export default function RssPage({ onManageRssSources }: Props) {
                 ...allGroups.map(name => ({ value: name, label: name })),
               ] as Array<{ value: string; label: string; disabled?: boolean }>
             ).map(opt => (
-              <M3eOption key={opt.value} value={opt.value} disabled={opt.disabled}>
+              <M3eOption key={opt.value} value={encodeDropdownValue(opt.value)} disabled={opt.disabled}>
                 {opt.label}
               </M3eOption>
             ))}
@@ -616,7 +617,7 @@ export default function RssPage({ onManageRssSources }: Props) {
                 <div className="m3-card-body">
                   <div className="m3-stack m3-gap-2-5">
                     <div className="m3-between m3-wrap m3-gap-2-5">
-                      <div className="m3-row m3-flex-1">
+                      <div className="m3-row m3-explore-heading">
                         <M3eIconButton
                           variant="standard"
                           size="extra-small"
@@ -668,11 +669,9 @@ export default function RssPage({ onManageRssSources }: Props) {
                           <M3eDropdown
                             value={String(articleStyle)}
                             aria-label="文章排版样式"
-                            className="m3-select-inner"
-                            style={Object.assign(
-                              { width: '100%', '--md-sys-density-scale': '0' } as CSSProperties,
-                              { width: 162 },
-                            )}
+                            hideSubscript="always"
+                            className="m3-filter-field"
+                            style={{ width: 162 }}
                             onChange={e => {
                               const value = (e.currentTarget as M3eDropdownElement).value
                               const nextValue = typeof value === 'string' ? value : ''
@@ -797,7 +796,9 @@ export default function RssPage({ onManageRssSources }: Props) {
                           type="text"
                           value={searchKey}
                           placeholder="在该订阅源内搜索…"
+                          aria-label="在该订阅源内搜索"
                           clearable
+                          hideSubscript="always"
                           onInput={event =>
                             setSearchKey?.((event.currentTarget as M3eTextFieldElement).value)
                           }
@@ -811,8 +812,7 @@ export default function RssPage({ onManageRssSources }: Props) {
                               })
                             }
                           }}
-                          className="m3-text-field"
-                          style={Object.assign({ width: '100%' } as CSSProperties, { flex: 1 })}
+                          className="m3-filter-field m3-flex-1"
                         ></M3eTextField>
                         <M3eButton
                           variant="tonal"

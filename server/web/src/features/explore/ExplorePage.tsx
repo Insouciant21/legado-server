@@ -20,6 +20,7 @@ import {
 import { BookCover } from '../../BookCover'
 import { pushHistoryUrl, replaceHistoryUrl } from '../../appHistory'
 import { confirmDialog } from '../../ConfirmDialog'
+import { decodeDropdownValue, encodeDropdownValue } from '../../dropdownValue'
 import { Icon } from '../../icons'
 import type { OpenBook } from '../../openBook'
 import { cleanAuthor, cleanTitle } from '../../searchFilters'
@@ -825,10 +826,11 @@ export default function ExplorePage({
             type="text"
             value={query}
             placeholder="筛选发现源"
+            aria-label="筛选发现源"
             clearable
+            hideSubscript="always"
             onInput={event => setQuery?.((event.currentTarget as M3eTextFieldElement).value)}
-            className="m3-text-field"
-            style={{ width: '100%' } as CSSProperties}
+            className="m3-filter-field"
           >
             <span slot="prefix" className="m3-field-prefix-icon">
               {<Icon name="search" size={16} />}
@@ -837,13 +839,12 @@ export default function ExplorePage({
 
           {allGroups.length > 0 && (
             <M3eDropdown
-              value={groupFilter}
+              value={encodeDropdownValue(groupFilter)}
               aria-label="按分组筛选发现源"
-              className="m3-select-inner"
-              style={{ width: '100%', '--md-sys-density-scale': '0' } as CSSProperties}
+              hideSubscript="always"
+              className="m3-filter-field"
               onChange={e => {
-                const value = (e.currentTarget as M3eDropdownElement).value
-                const nextValue = typeof value === 'string' ? value : ''
+                const nextValue = decodeDropdownValue((e.currentTarget as M3eDropdownElement).value)
                 if (nextValue !== groupFilter) {
                   setGroupFilter(nextValue)
                 }
@@ -862,7 +863,7 @@ export default function ExplorePage({
                   },
                 ] as Array<{ value: string; label: string; disabled?: boolean }>
               ).map(opt => (
-                <M3eOption key={opt.value} value={opt.value} disabled={opt.disabled}>
+                <M3eOption key={opt.value} value={encodeDropdownValue(opt.value)} disabled={opt.disabled}>
                   {opt.label}
                 </M3eOption>
               ))}
@@ -1048,7 +1049,7 @@ export default function ExplorePage({
               <M3eCard variant="outlined" className="m3-card m3-card-outlined m3-explore-header-card">
                 <div className="m3-card-body">
                   <div className="m3-between m3-wrap m3-gap-2-5">
-                    <div className="m3-row" style={{ gap: 8, minWidth: 0, flex: '1 1 200px' }}>
+                    <div className="m3-row m3-explore-heading">
                       <div className="m3-mobile-only">
                         <M3eIconButton
                           variant="standard"

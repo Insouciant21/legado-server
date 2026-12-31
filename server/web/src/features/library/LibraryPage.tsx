@@ -784,20 +784,9 @@ export default function LibraryPage({
 
   return (
     <div className="m3-stack" style={{ gap: 18 }}>
-      <div
-        className="m3-stack"
-        style={{
-          gap: 14,
-          maxWidth: isInitialLanding ? 740 : undefined,
-          width: '100%',
-          margin: isInitialLanding ? '0 auto' : undefined,
-          paddingTop: isInitialLanding ? 'clamp(20px, 6vh, 64px)' : 0,
-        }}
-      >
+      <div className={`m3-stack${isInitialLanding ? ' m3-search-landing' : ''}`} style={{ gap: 14 }}>
         <div className="m3-between">
-          <h1 className={isInitialLanding ? 'm3-title-lg' : 'm3-title-lg m3-desktop-title'}>
-            {t('header.findBooks', '找书')}
-          </h1>
+          <h1 className="m3-title-lg m3-desktop-title">{t('header.findBooks', '找书')}</h1>
           <span
             className="m3-tag m3-tag-tonal m3-tag-neutral"
             style={{ ...{ marginLeft: 'auto' } } as CSSProperties}
