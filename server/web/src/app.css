@@ -2233,59 +2233,6 @@ m3e-nav-rail.lgw-nav-rail {
   min-width: 0;
 }
 
-.lgw-footer-bar {
-  margin-top: auto;
-  padding: 16px 24px;
-  border-top: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant) 45%, transparent);
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  font-size: 12px;
-  color: var(--md-sys-color-on-surface-variant);
-}
-
-.lgw-footer-left {
-  display: inline-flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 12px;
-}
-
-.lgw-sync-indicator {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--md-sys-color-on-surface-variant);
-}
-
-.lgw-sync-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--md-sys-color-outline);
-  flex: none;
-}
-
-.lgw-sync-indicator.live {
-  color: var(--lgw-success-fg);
-}
-
-.lgw-sync-indicator.live .lgw-sync-dot {
-  background: var(--lgw-success-fg);
-}
-
-.lgw-sync-indicator.reconnecting {
-  color: var(--lgw-warning-fg);
-}
-
-.lgw-sync-indicator.reconnecting .lgw-sync-dot {
-  background: var(--lgw-warning-fg);
-}
-
 .lgw-mobile-fab-wrap {
   position: absolute;
   right: 16px;
