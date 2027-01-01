@@ -1,6 +1,7 @@
 -- V1 device protocol only. There are no management cookies, CSRF tokens,
 -- source rules, or direct upstream requests in this adapter.
 local TLS = require("legado_server/tls")
+local Formats = require("legado_server/formats")
 local time = require("ui/time")
 
 local Client = {}
@@ -298,6 +299,13 @@ function Client:ack_v2_pending(stream_name)
     return true
 end
 
+function Client:_capability_headers()
+    return {
+        ["X-Legado-Raw-Formats"] = Formats.supported(),
+        ["X-Legado-Max-Artifact-Bytes"] = tostring(self.store.max_epub_bytes or (260 * 1024 * 1024)),
+    }
+end
+
 function Client:sync_v2()
     local library_acked, library_ack_err = self:ack_v2_pending("library")
     if not library_acked then return nil, library_ack_err end
@@ -321,10 +329,7 @@ function Client:sync_v2()
     local library_cursor = library_meta.cursor
     local library_path = "/api/v2/sync/library"
         .. (type(library_cursor) == "string" and library_cursor ~= "" and ("?cursor=" .. encode_query(library_cursor)) or "")
-    local capability_headers = {
-        ["X-Legado-Raw-Formats"] = "epub,mobi,azw,azw3,pdf,cbz,cbr",
-        ["X-Legado-Max-Artifact-Bytes"] = tostring(self.store.max_epub_bytes or (260 * 1024 * 1024)),
-    }
+    local capability_headers = self:_capability_headers()
     local library, err = self:_request("GET", library_path, nil, false, nil, nil, capability_headers)
     if library_cursor and not library and err.status == 410 and err.code == "cursor_expired" then
         library, err = self:_request("GET", "/api/v2/sync/library", nil, false, nil, nil, capability_headers)
@@ -421,10 +426,7 @@ function Client:sync()
             if not sync_meta then return nil, { code = "local_state_invalid", message = state_err, retryable = false } end
             if sync_meta.cursor ~= "0" then cursor = sync_meta.cursor end
         end
-        local capability_headers = {
-            ["X-Legado-Raw-Formats"] = "epub,mobi,azw,azw3,pdf,cbz,cbr",
-            ["X-Legado-Max-Artifact-Bytes"] = tostring(self.store.max_epub_bytes or (260 * 1024 * 1024)),
-        }
+        local capability_headers = self:_capability_headers()
         local path = "/api/v1/sync?shelf_groups=1"
         local response, err = self:_request("GET", path .. (cursor and ("&cursor=" .. encode_query(cursor)) or ""), nil, false, nil, nil, capability_headers)
         if cursor and not response and err.status == 410 and err.code == "cursor_expired" then
