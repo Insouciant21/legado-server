@@ -550,7 +550,10 @@ function Client:_send_progress_event(event)
     if result.status == "applied" or result.status == "duplicate" then
         if no_error and no_conflict and identifier(result.progress_version) then return result end
     elseif result.status == "conflict" then
-        if no_error and identifier(result.conflict_id) then return result end
+        local version = result.progress_version
+        if no_error and identifier(result.conflict_id) and (self.store:is_null(version) or identifier(version)) then
+            return result
+        end
     elseif result.status == "rejected" then
         if no_conflict and self.store:is_null(result.progress_version) and identifier(result.error_code) then return result end
     end
