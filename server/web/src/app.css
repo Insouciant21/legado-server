@@ -3319,17 +3319,17 @@ m3e-card.lgw-shelf-poster-card {
   z-index: 3;
   display: inline-flex;
   align-items: center;
-  padding: 1px 6px;
+  padding: 2px 7px;
   border-radius: 999px;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 700;
-  line-height: 1.55;
+  line-height: 1.45;
   color: #fff;
   background: rgba(24, 24, 28, 0.68);
   backdrop-filter: blur(6px);
   pointer-events: none;
   white-space: nowrap;
-  max-width: calc(100% - 40px);
+  max-width: calc(100% - 44px);
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -3389,13 +3389,13 @@ m3e-card.lgw-shelf-poster-card {
   display: flex;
   flex-direction: column;
   gap: 3px;
-  padding: 9px 10px 6px;
+  padding: 10px 12px 8px;
   flex: 1 1 auto;
   min-width: 0;
 }
 
 .lgw-shelf-poster-title {
-  font-size: 13px;
+  font-size: 15px;
   font-weight: 700;
   line-height: 1.35;
   color: var(--md-sys-color-on-surface);
@@ -3410,8 +3410,8 @@ m3e-card.lgw-shelf-poster-card {
 
 .lgw-shelf-poster-meta,
 .lgw-shelf-poster-sub2 {
-  font-size: 11px;
-  line-height: 1.35;
+  font-size: 13px;
+  line-height: 1.4;
   color: var(--md-sys-color-on-surface-variant);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -3432,7 +3432,8 @@ m3e-card.lgw-shelf-poster-card {
   align-items: center;
   justify-content: space-between;
   gap: 4px;
-  font-size: 10px;
+  font-size: 12px;
+  line-height: 1.4;
   color: var(--md-sys-color-on-surface-variant);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -3446,6 +3447,7 @@ m3e-card.lgw-shelf-poster-card {
 
 .lgw-shelf-poster-progress-meta > span:first-child {
   flex: 0 0 auto;
+  white-space: nowrap;
 }
 
 .lgw-shelf-poster-progress-meta > span:last-child {
@@ -3463,8 +3465,8 @@ m3e-card.lgw-shelf-poster-card {
 .lgw-shelf-poster-actions m3e-button {
   width: 100%;
   min-width: 0;
-  --m3e-button-small-leading-space: 12px;
-  --m3e-button-small-trailing-space: 12px;
+  --m3e-button-small-leading-space: 10px;
+  --m3e-button-small-trailing-space: 10px;
 }
 
 .lgw-shelf-poster-actions m3e-button .label {
@@ -3473,26 +3475,26 @@ m3e-card.lgw-shelf-poster-card {
   white-space: nowrap;
 }
 
-@container workspace (max-width: 479px) {
-  .lgw-shelf-poster-actions m3e-button {
-    --m3e-button-small-leading-space: 4px;
-    --m3e-button-small-trailing-space: 4px;
-    --m3e-button-small-icon-label-space: 4px;
-    --m3e-button-label-text-font-size: 0.75rem;
-    --m3e-button-small-label-text-font-size: 0.75rem;
-  }
-
-  .lgw-shelf-poster-actions m3e-button m3e-icon {
-    font-size: 15px;
-    --m3e-icon-size: 15px;
-  }
-
+@container workspace (max-width: 639px) {
   .lgw-shelf-poster-progress-meta > span:last-child {
     display: none;
   }
+}
+
+@container workspace (max-width: 479px) {
+  .lgw-shelf-poster-actions m3e-button {
+    --m3e-button-small-leading-space: 6px;
+    --m3e-button-small-trailing-space: 6px;
+    --m3e-button-small-icon-label-space: 4px;
+  }
+
+  .lgw-shelf-poster-actions m3e-button m3e-icon {
+    font-size: 16px;
+    --m3e-icon-size: 16px;
+  }
 
   .lgw-shelf-poster-body {
-    padding-inline: 8px;
+    padding-inline: 10px;
   }
 
   .lgw-shelf-poster-actions {
