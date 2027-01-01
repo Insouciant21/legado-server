@@ -1184,6 +1184,7 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
                 aria-label={batchMode ? `选择《${item.name}》` : `阅读《${item.name}》`}
                 className={[
                   'lgw-entity-card',
+                  'lgw-shelf-list-card',
                   isSelected && 'm3-card-selected',
                 ]
                   .filter(Boolean)
@@ -1336,16 +1337,37 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
             const timeLabel = formatRelativeTime(item.lastReadAt || item.latestChapterTime)
             const menuId = toDomId('lgw-shelf-poster-menu', itemKey)
             const groupMeta = item.groupName || srcLabel
-            const coverStatus =
-              item.lastCheckCount > 0
-                ? { label: `+${item.lastCheckCount} 新章`, tone: 'primary' as const }
-                : item.updateError
-                  ? { label: '更新异常', tone: 'error' as const }
-                  : needsShelfAttention(item)
-                    ? { label: '缓存中断', tone: 'error' as const }
-                    : item.isUnread && !item.isReadFinished
-                      ? { label: '未读', tone: 'secondary' as const }
-                      : null
+            const cacheAlert = item.cacheState === 'paused' || item.cacheState === 'failed'
+            const coverStatus = item.updateError
+              ? { label: '更新异常', tone: 'error' as const }
+              : cacheAlert || item.cacheState === 'pending'
+                ? {
+                    label:
+                      item.cacheState === 'paused'
+                        ? '缓存暂停'
+                        : item.cacheState === 'pending'
+                          ? '缓存排队'
+                          : '缓存中断',
+                    tone: (item.cacheState === 'pending' ? 'secondary' : 'error') as 'error' | 'secondary',
+                  }
+                : item.lastCheckCount > 0
+                  ? {
+                      label:
+                        item.lastCheckCount >= 100 ? `+${item.lastCheckCount}` : `+${item.lastCheckCount} 新章`,
+                      tone: 'primary' as const,
+                    }
+                  : item.isUnread && !item.isReadFinished
+                    ? { label: '未读', tone: 'secondary' as const }
+                    : null
+            const compactCacheNote = isCaching
+              ? `缓存 ${cachePct}%`
+              : item.cacheState === 'paused'
+                ? '已暂停'
+                : item.cacheState === 'failed'
+                  ? '中断'
+                  : item.cacheState === 'pending'
+                    ? '排队'
+                    : null
             const subMeta = [item.groupName, srcLabel].filter(Boolean).join(' · ')
 
             return (
@@ -1483,16 +1505,14 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
                       <span>
                         {item.isReadFinished
                           ? '已读完'
-                          : isCaching
-                            ? `缓存 ${cachePct}%`
-                            : item.isUnread
-                              ? '未读'
-                              : readingTotal > 0
-                                ? `${readingChapter}/${readingTotal}`
-                                : '未读'}
+                          : item.isUnread && !isCaching
+                            ? '未读'
+                            : readingTotal > 0
+                              ? `${readingChapter}/${readingTotal}`
+                              : '未读'}
                       </span>
-                      <span>
-                        {cacheMeta && item.cacheState !== 'ready' ? cacheMeta.label : (timeLabel || `${readingPct}%`)}
+                      <span title={cacheMeta?.label || undefined}>
+                        {compactCacheNote || (timeLabel || `${readingPct}%`)}
                       </span>
                     </div>
                   </div>
