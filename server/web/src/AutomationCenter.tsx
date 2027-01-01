@@ -5,7 +5,6 @@ import { useMemo } from 'react'
 import { M3eButton } from '@m3e/react/button'
 import {
   type BookshelfItem,
-  type BookshelfRefreshStatus,
   type KindleAutoPublishStatus,
 } from './api'
 import type { DeviceTaskTab } from './appRoutes'
@@ -14,7 +13,6 @@ import { useKindleAutoStatus } from './kindleRealtimeStore'
 
 type AutomationCenterProps = {
   items: BookshelfItem[]
-  refreshStatus: BookshelfRefreshStatus | null
   onOpenBook: (item: BookshelfItem) => void
   onOpenTasks: (section?: DeviceTaskTab) => void
 }
@@ -38,7 +36,6 @@ function autoStatusLabel(status: KindleAutoPublishStatus | null): { text: string
 
 export function AutomationCenter({
   items,
-  refreshStatus,
   onOpenBook,
   onOpenTasks,
 }: AutomationCenterProps) {
@@ -54,13 +51,11 @@ export function AutomationCenter({
     () => items.filter(item => item.cacheState === 'failed' || item.cacheState === 'paused' || item.updateError),
     [items],
   )
-  const refreshActive = refreshStatus?.state === 'running'
   const kindleBadge = autoStatusLabel(autoStatus)
 
   const hasActivity =
     cacheTasks.length > 0 ||
     problemItems.length > 0 ||
-    refreshActive ||
     Boolean(kindleBadge)
 
   if (!hasActivity) return null
@@ -94,12 +89,6 @@ export function AutomationCenter({
                   </span>
                 </span>
               </M3eButton>
-            )}
-            {refreshActive && (
-              <M3eBadge className="m3-tag m3-tag-tonal m3-tag-primary">
-                <span className="m3-tag-icon">{<M3eIcon variant="rounded" name="refresh" className="spin" />}</span>
-                目录刷新 {refreshStatus?.completed ?? 0}/{refreshStatus?.total ?? 0}
-              </M3eBadge>
             )}
             {kindleBadge && (
               <M3eBadge
