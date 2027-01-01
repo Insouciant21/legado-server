@@ -575,10 +575,25 @@ msgstr "同步完成：书架已更新。"
 msgid "Reading progress uploaded: %1"
 msgstr "已上传 %1 条阅读进度。"
 
-#: plugin/legado-server.koplugin/main.lua:838
+#: plugin/legado-server.koplugin/main.lua:791
 #, no-lua-format
-msgid "Sync complete. %1 progress events sent."
-msgstr "同步完成：已发送 %1 条阅读进度。"
+msgid "Reading progress already on server: %1"
+msgstr "服务器已有 %1 条相同的阅读进度。"
+
+#: plugin/legado-server.koplugin/main.lua:794
+#, no-lua-format
+msgid "Reading progress rejected by server: %1"
+msgstr "服务器拒绝了 %1 条阅读进度。"
+
+#: plugin/legado-server.koplugin/main.lua:797
+#, no-lua-format
+msgid "Reading progress events in conflict: %1"
+msgstr "本次有 %1 条阅读进度发生冲突。"
+
+#: plugin/legado-server.koplugin/main.lua:919
+#, no-lua-format
+msgid "Saved rejection receipts: %1"
+msgstr "已保留的拒绝回执：%1"
 
 #: plugin/legado-server.koplugin/main.lua:840
 #, no-lua-format
@@ -610,20 +625,10 @@ msgstr "同步中"
 msgid "Sending reading progress…"
 msgstr "正在发送阅读进度…"
 
-#: plugin/legado-server.koplugin/main.lua:869
-#, no-lua-format
-msgid "Reading progress acknowledged: %1; %2 conflicts need attention."
-msgstr "服务器已确认 %1 条阅读进度；有 %2 个冲突需要处理。"
-
 #: plugin/legado-server.koplugin/main.lua:872
 #, no-lua-format
 msgid "No pending reading progress to upload."
 msgstr "没有待上传的阅读进度。"
-
-#: plugin/legado-server.koplugin/main.lua:874
-#, no-lua-format
-msgid "Reading progress acknowledged: %1"
-msgstr "服务器已确认阅读进度：%1"
 
 #: plugin/legado-server.koplugin/main.lua:878
 #, no-lua-format

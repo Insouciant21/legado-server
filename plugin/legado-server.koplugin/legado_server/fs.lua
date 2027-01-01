@@ -79,8 +79,9 @@ end
 function FS:read(path, limit)
     local file, err = io.open(path, "rb")
     if not file then return nil, err end
-    local value = limit and file:read(limit + 1) or file:read("*a")
+    local value, read_err = file:read(limit and limit + 1 or "*a")
     file:close()
+    if read_err then return nil, read_err end
     if limit and value and #value > limit then return nil, "local file exceeds size limit" end
     return value or ""
 end

@@ -558,9 +558,24 @@ msgstr ""
 msgid "Reading progress uploaded: %1"
 msgstr ""
 
-#: plugin/legado-server.koplugin/main.lua:838
+#: plugin/legado-server.koplugin/main.lua:791
 #, no-lua-format
-msgid "Sync complete. %1 progress events sent."
+msgid "Reading progress already on server: %1"
+msgstr ""
+
+#: plugin/legado-server.koplugin/main.lua:794
+#, no-lua-format
+msgid "Reading progress rejected by server: %1"
+msgstr ""
+
+#: plugin/legado-server.koplugin/main.lua:797
+#, no-lua-format
+msgid "Reading progress events in conflict: %1"
+msgstr ""
+
+#: plugin/legado-server.koplugin/main.lua:919
+#, no-lua-format
+msgid "Saved rejection receipts: %1"
 msgstr ""
 
 #: plugin/legado-server.koplugin/main.lua:840
@@ -593,19 +608,9 @@ msgstr ""
 msgid "Sending reading progress…"
 msgstr ""
 
-#: plugin/legado-server.koplugin/main.lua:869
-#, no-lua-format
-msgid "Reading progress acknowledged: %1; %2 conflicts need attention."
-msgstr ""
-
 #: plugin/legado-server.koplugin/main.lua:872
 #, no-lua-format
 msgid "No pending reading progress to upload."
-msgstr ""
-
-#: plugin/legado-server.koplugin/main.lua:874
-#, no-lua-format
-msgid "Reading progress acknowledged: %1"
 msgstr ""
 
 #: plugin/legado-server.koplugin/main.lua:878
