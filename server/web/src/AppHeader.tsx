@@ -369,7 +369,6 @@ export function AppHeader({
                 {searching ? '正在搜索书源…' : shelfTaskCount > 0 ? `${shelfTaskCount} 个书架任务进行中` : '服务已连接'}
               </span>
             </span>
-            <span>{t(currentThemeMeta.key, currentThemeMeta.name)} · {schemeLabel}</span>
           </footer>
         </div>
       </div>
