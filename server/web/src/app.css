@@ -3279,8 +3279,9 @@ m3e-button.m3-btn-danger[variant="tonal"] {
   }
 }
 
-.lgw-shelf-poster-card {
+m3e-card.lgw-shelf-poster-card {
   --m3e-card-shape: 16px;
+  border-radius: var(--m3e-card-shape, 16px);
   height: 100%;
   overflow: hidden;
   display: flex;
@@ -3293,7 +3294,7 @@ m3e-button.m3-btn-danger[variant="tonal"] {
   width: 100%;
   aspect-ratio: 3 / 4;
   border: 0;
-  border-radius: 0;
+  border-radius: calc(var(--m3e-card-shape, 16px) - 1px) calc(var(--m3e-card-shape, 16px) - 1px) 0 0;
   border-bottom: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant) 35%, transparent);
   flex: 0 0 auto;
   background: var(--md-sys-color-surface-container-high);
