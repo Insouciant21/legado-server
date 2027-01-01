@@ -86,6 +86,15 @@ function FS:read(path, limit)
     return value or ""
 end
 
+function FS:read_range(path, offset, length)
+    local file = io.open(path, "rb")
+    if not file then return nil end
+    local data
+    if file:seek("set", offset) == offset then data = file:read(length) end
+    file:close()
+    if data and #data == length then return data end
+end
+
 function FS:_open_output(path, offset)
     local ok, err = self:mkdir(ffi_util.dirname(path))
     if not ok then return nil, err end
