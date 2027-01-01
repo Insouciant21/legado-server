@@ -725,7 +725,6 @@ export default function LibraryPage({
   const searchFinished = !search.loading && (search.progress?.type === 'done' || Boolean(search.message))
   const scopeSources = allSources ?? sources
   const enabledSources = scopeSources.filter(source => source.enabled).length
-  const isInitialLanding = !search.loading && !search.stopped && groups.length === 0 && !searchFinished && !search.message
 
   const failureCategoryLabels = {
     verification: t('library.searchFailure.verification', '待验证'),
@@ -791,27 +790,6 @@ export default function LibraryPage({
         />
         </div>
       </div>
-
-      {isInitialLanding && (
-        <LgwEmptyState
-          icon="import_contacts"
-          shape="4-leaf-clover"
-          title="搜索全网书源，找到你想读的书"
-          description={`将从已选范围（${search.selectedGroups.length || search.selectedSourceIds.length ? '自定义书源分组' : `${enabledSources} 个已启用书源`}）并发检索，结果按书名与作者自动聚合、去重。`}
-          action={
-            <>
-              <M3eButton variant="tonal" type="button" onClick={() => setShowScopePicker(true)}>
-                <M3eIcon slot="icon" variant="rounded" name="tune" />
-                调整书源范围
-              </M3eButton>
-              <M3eButton variant="outlined" type="button" onClick={onOpenShelf}>
-                <M3eIcon slot="icon" variant="rounded" name="library_books" />
-                前往书架
-              </M3eButton>
-            </>
-          }
-        />
-      )}
 
       {showScopePicker && (
         <SearchScopePickerModal

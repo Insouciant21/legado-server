@@ -1242,79 +1242,78 @@ export default function ExplorePage({
                     )
                   ) : (
                     <>
-                      <div className="m3-explore-books-grid">
-                        {books.map(book => {
-                          const inShelf = isExactInShelf(book)
-                          const otherInShelf = isOtherSourceInShelf(book)
-                          const cleanName = cleanTitle(book.name) || book.name
-                          const author = cleanAuthor(book.author) || book.author
-                          return (
-                            <M3eCard
-                              key={book.bookUrl}
-                              variant="outlined"
-                              className="lgw-entity-card m3-explore-book-card"
-                              style={{ cursor: 'pointer' }}
-                              onClick={e => {
-                                const path = e.composedPath ? e.composedPath() : [e.target]
-                                for (const n of path) {
-                                  if (n === e.currentTarget) break
-                                  if (n instanceof HTMLElement) {
-                                    if (
-                                      n.closest(
-                                        'm3e-button, m3e-icon-button, m3e-switch, m3e-checkbox, m3e-dropdown, m3e-menu, m3e-slider, m3e-filter-chip, m3e-assist-chip',
-                                      ) ||
-                                      n.tagName === 'BUTTON' ||
-                                      n.tagName === 'INPUT' ||
-                                      (n.tagName === 'A' && n.getAttribute('href'))
-                                    )
-                                      return
+                      <div className="lgw-explore-books-container">
+                        <div className="m3-explore-books-grid lgw-explore-poster-grid">
+                          {books.map(book => {
+                            const inShelf = isExactInShelf(book)
+                            const otherInShelf = isOtherSourceInShelf(book)
+                            const cleanName = cleanTitle(book.name) || book.name
+                            const author = cleanAuthor(book.author) || book.author
+                            const subLine = book.lastChapter
+                              ? `最新：${book.lastChapter}`
+                              : ([book.kind, book.wordCount].filter(Boolean).join(' · ') || '')
+                            const shelfBadge =
+                              inShelf
+                                ? { label: '在架', tone: 'secondary' }
+                                : otherInShelf
+                                  ? { label: '他源在架', tone: 'muted' }
+                                  : null
+
+                            return (
+                              <M3eCard
+                                key={book.bookUrl}
+                                variant="outlined"
+                                className="lgw-explore-poster-card"
+                                style={{ cursor: 'pointer' }}
+                                onClick={e => {
+                                  const path = e.composedPath ? e.composedPath() : [e.target]
+                                  for (const n of path) {
+                                    if (n === e.currentTarget) break
+                                    if (n instanceof HTMLElement) {
+                                      if (
+                                        n.closest(
+                                          'm3e-button, m3e-icon-button, m3e-switch, m3e-checkbox, m3e-dropdown, m3e-menu, m3e-slider, m3e-filter-chip, m3e-assist-chip',
+                                        ) ||
+                                        n.tagName === 'BUTTON' ||
+                                        n.tagName === 'INPUT' ||
+                                        (n.tagName === 'A' && n.getAttribute('href'))
+                                      )
+                                        return
+                                    }
                                   }
-                                }
-                                setDetailBook(book)
-                              }}
-                            >
-                              <div className="lgw-entity-header">
-                                <div className="lgw-entity-title-row" style={{ alignItems: 'flex-start' }}>
-                                  <div className="legado-cover-frame lgw-list-cover">
-                                    <BookCover coverUrl={book.coverUrl} name={cleanName} />
+                                  setDetailBook(book)
+                                }}
+                              >
+                                <div className="lgw-explore-poster-cover legado-cover-frame">
+                                  <BookCover coverUrl={book.coverUrl} name={cleanName} />
+                                  <span className="lgw-explore-poster-kind">
                                     <ShelfKindTag bookKind={book.bookKind} />
-                                  </div>
-                                  <div className="lgw-entity-names" style={{ gap: 4 }}>
-                                    <span className="lgw-entity-name">{cleanName}</span>
-                                    <span className="lgw-entity-sub m3-truncate">{author || '未知作者'}</span>
-                                  </div>
+                                  </span>
+                                  {shelfBadge ? (
+                                    <span className={`lgw-explore-poster-badge ${shelfBadge.tone}`}>
+                                      {shelfBadge.label}
+                                    </span>
+                                  ) : null}
                                 </div>
-                                {inShelf ? (
-                                  <StatusPill tone="on">在架</StatusPill>
-                                ) : otherInShelf ? (
-                                  <StatusPill tone="off">他源在架</StatusPill>
-                                ) : null}
-                              </div>
-                              <div className="lgw-entity-body">
-                                {(book.kind || book.wordCount) ? (
-                                  <M3eChipSet>
-                                    {book.kind ? <M3eChip variant="elevated">{book.kind}</M3eChip> : null}
-                                    {book.wordCount ? <M3eChip>{book.wordCount}</M3eChip> : null}
-                                  </M3eChipSet>
-                                ) : null}
-                                {book.lastChapter ? (
-                                  <span className="lgw-entity-sub m3-truncate" title={book.lastChapter}>{book.lastChapter}</span>
-                                ) : null}
-                                {book.intro ? <p className="lgw-entity-desc">{book.intro}</p> : null}
-                              </div>
-                              <div className="lgw-entity-actions" onClick={e => e.stopPropagation()}>
-                                <div className="lgw-action-row">
+
+                                <div className="lgw-explore-poster-body">
+                                  <span className="lgw-explore-poster-title" title={cleanName}>{cleanName}</span>
+                                  <span className="lgw-explore-poster-meta">{author || '未知作者'}</span>
+                                  {subLine ? (
+                                    <span className="lgw-explore-poster-sub" title={subLine}>{subLine}</span>
+                                  ) : null}
+                                </div>
+
+                                <div className="lgw-explore-poster-actions" onClick={e => e.stopPropagation()}>
                                   <M3eButton variant="tonal" size="small" type="button" onClick={() => setDetailBook(book)}>
+                                    <M3eIcon slot="icon" variant="rounded" name="description" />
                                     查看详情
                                   </M3eButton>
                                 </div>
-                                <div className="lgw-action-end">
-                                  <M3eIcon variant="rounded" name="chevron_right" className="lgw-kpi-cue" />
-                                </div>
-                              </div>
-                            </M3eCard>
-                          )
-                        })}
+                              </M3eCard>
+                            )
+                          })}
+                        </div>
                       </div>
 
                       <div
