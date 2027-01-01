@@ -5,15 +5,7 @@ local Store = {}
 Store.__index = Store
 local JSON_LIMIT = 16 * 1024 * 1024
 
-local ARTIFACT_MEDIA_EXTENSIONS = {
-    ["application/epub+zip"] = "epub",
-    ["application/x-mobipocket-ebook"] = "mobi",
-    ["application/vnd.amazon.ebook"] = "azw",
-    ["application/vnd.amazon.mobi8-ebook"] = "azw3",
-    ["application/pdf"] = "pdf",
-    ["application/vnd.comicbook+zip"] = "cbz",
-    ["application/vnd.comicbook-rar"] = "cbr",
-}
+local ARTIFACT_MEDIA_EXTENSIONS = require("legado_server/formats").media_extensions
 
 -- Use the wire mapping for stored names too. KOReader registers some MIME
 -- types under a different canonical suffix (notably AZW3 as AZW).

@@ -1,5 +1,6 @@
 -- Offline chapters rendered by KOReader. There is no second layout engine.
 local _ = require("gettext")
+local Formats = require("legado_server/formats")
 
 local Reader = {}
 Reader.__index = Reader
@@ -521,6 +522,8 @@ end
 
 function Reader:_open_epub(book, chapter, options, progress)
     local path = self.store:epub_path(book.book_id, book.epub)
+    local supported, provider = Formats.for_path(path)
+    if not supported then return nil, _("KOReader cannot open this document.") end
     if not self.store:book_epub_valid(book, true) then
         return nil, _("The book file is not available locally. Sync with the server first.")
     end
@@ -584,11 +587,11 @@ function Reader:_open_epub(book, chapter, options, progress)
             self:page_changed()
         end)
     elseif self.ui.document and type(self.ui.switchDocument) == "function" then
-        self.ui:switchDocument(path, true)
+        self.ui:switchDocument(path, true, nil, provider)
     elseif type(self.ui.showReader) == "function" then
-        self.ui:showReader(path, nil, true)
+        self.ui:showReader(path, provider, true)
     elseif type(self.ui.openFile) == "function" then
-        self.ui:openFile(path)
+        self.ui:openFile(path, provider)
     else
         return nil, _("KOReader cannot open this document.")
     end
