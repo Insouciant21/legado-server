@@ -4,6 +4,7 @@ local Digest = require("legado_server/digest")
 local Store = {}
 Store.__index = Store
 local JSON_LIMIT = 16 * 1024 * 1024
+local BOOK_CACHE_BYTES = 1024 * 1024
 
 local ARTIFACT_MEDIA_EXTENSIONS = require("legado_server/formats").media_extensions
 
@@ -604,6 +605,21 @@ function Store:dashboard(active_book_id)
     end)
 end
 
+-- KOReader recreates the plugin and Store when switching documents. Share
+-- only encoded books, and retire the whole LRU when the shelf changes.
+local book_cache
+local function published_book_cache(root, revision, inode)
+    if not revision then return nil end
+    if not book_cache or book_cache.root ~= root or book_cache.revision ~= revision
+            or book_cache.inode ~= inode then
+        book_cache = require("cache"):new{
+            size = BOOK_CACHE_BYTES, avg_itemsize = 128 * 1024,
+            root = root, revision = revision, inode = inode,
+        }
+    end
+    return book_cache
+end
+
 function Store:book(book_id)
     local unavailable = "published book is not available locally"
     if not identifier(book_id) then return nil, unavailable end
@@ -613,12 +629,12 @@ function Store:book(book_id)
             if not metadata then return nil, unavailable end
             need(metadata.size <= JSON_LIMIT, "local file exceeds size limit")
             local revision = self:_published_revision(metadata)
-            if revision then
-                self._book_cache = self._book_cache or require("cache"):new{ slots = 1 }
-                local cached = self._book_cache:check(book_id)
-                if cached and cached.revision == revision and cached.inode == metadata.inode then
-                    return copy(cached.book)
-                end
+            local cache = published_book_cache(self.root, revision, metadata.inode)
+            local cached = cache and cache:check(book_id)
+            if cached then
+                -- Each caller gets an independent, mutable chapter list.
+                local ok, book = pcall(self.json.decode, cached)
+                if ok and type(book) == "table" and book.book_id == book_id then return book end
             end
             -- Parse the file in RapidJSON. Only convert the requested book and
             -- chapters into Lua tables, without allocating all other books.
@@ -634,8 +650,13 @@ function Store:book(book_id)
             need(parsed, err)
             need(valid, "unsupported local shelf version")
             if type(book) ~= "table" or book.book_id ~= book_id then return nil, unavailable end
-            if revision and parsed_revision == revision then
-                self._book_cache:insert(book_id, { revision = revision, inode = metadata.inode, book = copy(book) })
+            if cache and parsed_revision == revision then
+                -- KOReader's byte-limited LRU needs the size on every insert
+                -- and cannot admit an item larger than the entire cache.
+                local ok, data = pcall(self.json.encode, book)
+                if ok and type(data) == "string" and #data <= BOOK_CACHE_BYTES then
+                    cache:insert(book_id, data, #data)
+                end
             end
             return book
         end)

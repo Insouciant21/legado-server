@@ -201,43 +201,35 @@ function Reader:_current_page_and_count()
     return page, page_count
 end
 
-function Reader:_match_chapter_by_title(chapters, target_title)
-    local norm = normalize_title(target_title)
-    if norm == "" then return nil end
-    local matched
-    for lua_pos, chapter in ipairs(chapters) do
-        if normalize_title(chapter.title) == norm then
-            if matched ~= nil then return nil end
-            matched = lua_pos
+local function title_positions(items)
+    local positions = {}
+    for position, item in ipairs(items) do
+        local title = type(item) == "table" and normalize_title(item.title)
+        if title and title ~= "" then
+            -- Keep duplicates ambiguous even after a third occurrence.
+            positions[title] = positions[title] == nil and position or false
         end
     end
-    return matched
+    return positions
 end
 
-function Reader:_match_toc_by_title(entries, target_title)
-    local norm = normalize_title(target_title)
-    if norm == "" then return nil end
-    local matched
-    for toc_pos, entry in ipairs(entries) do
-        if type(entry) == "table" and normalize_title(entry.title) == norm then
-            if matched ~= nil then return nil end
-            matched = toc_pos
-        end
+-- Built only for the fallback path. Keep the index on the reader, outside
+-- the persisted session, and resolve page ranges from the live TOC.
+function Reader:_match_titles(chapters, entries, title)
+    local key = normalize_title(title)
+    if key == "" then return nil end
+    local index = self.title_index
+    if not index or index.chapters ~= chapters or index.entries ~= entries
+            or index.chapter_count ~= #chapters or index.entry_count ~= #entries then
+        index = {
+            chapters = chapters, entries = entries,
+            chapter_count = #chapters, entry_count = #entries,
+            chapter_positions = title_positions(chapters),
+            toc_positions = title_positions(entries),
+        }
+        self.title_index = index
     end
-    return matched
-end
-
-function Reader:_toc_title_unique(entries, target_title)
-    local norm = normalize_title(target_title)
-    if norm == "" then return false end
-    local count = 0
-    for toc_pos, entry in ipairs(entries) do
-        if type(entry) == "table" and normalize_title(entry.title) == norm then
-            count = count + 1
-            if count > 1 then return false end
-        end
-    end
-    return count == 1
+    return index.chapter_positions[key], index.toc_positions[key]
 end
 
 function Reader:_fixed_or_page_measure(session, anchor)
@@ -291,8 +283,9 @@ function Reader:_epub_measure(session)
                 or (type(toc_entry) == "table" and normalize_title(toc_entry.title) == normalize_title(chapters[toc_position].title)))
         if same_length_trusted then
             mapped_chapter_pos = toc_position
-        elseif type(toc_entry) == "table" and self:_toc_title_unique(entries, toc_entry.title) then
-            mapped_chapter_pos = self:_match_chapter_by_title(chapters, toc_entry.title)
+        elseif type(toc_entry) == "table" then
+            local chapter_pos, toc_pos = self:_match_titles(chapters, entries, toc_entry.title)
+            if toc_pos == toc_position then mapped_chapter_pos = chapter_pos end
         end
     end
     if mapped_chapter_pos and chapters[mapped_chapter_pos] then
@@ -389,8 +382,9 @@ function Reader:_restore_epub(session, restore)
                         and normalize_title(entries[position].title) == normalize_title(chapters[position].title)))
             if same_length_trusted then
                 toc_pos = position
-            elseif chapters[position] and self:_match_chapter_by_title(chapters, chapters[position].title) == position then
-                toc_pos = self:_match_toc_by_title(entries, chapters[position].title)
+            elseif chapters[position] then
+                local chapter_pos, matched = self:_match_titles(chapters, entries, chapters[position].title)
+                if chapter_pos == position then toc_pos = matched end
             end
         end
         local range = toc_pos and self:_epub_chapter_range(entries, toc_pos) or nil
@@ -578,6 +572,7 @@ function Reader:_open_epub(book, chapter, options, progress)
     if not already_open then session.restore = restore end
     local saved, save_err = self.store:save_reader_state(session)
     if not saved then return nil, save_err end
+    self.title_index = nil
     self.active = session
     self.last_saved = nil
     self:preserve_settings(path, book.book_id)
