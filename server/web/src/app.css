@@ -3250,6 +3250,297 @@ m3e-button.m3-btn-danger[variant="tonal"] {
 }
 
 
+/* Cover-first shelf poster grid & larger list covers */
+.lgw-shelf-poster-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  align-items: stretch;
+}
+
+@container workspace (min-width: 480px) {
+  .lgw-shelf-poster-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 14px;
+  }
+}
+
+@container workspace (min-width: 680px) {
+  .lgw-shelf-poster-grid {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 16px;
+  }
+}
+
+@container workspace (min-width: 960px) {
+  .lgw-shelf-poster-grid {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 18px;
+  }
+}
+
+.lgw-shelf-poster-card {
+  --m3e-card-shape: 16px;
+  height: 100%;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  background: var(--md-sys-color-surface-container-low);
+}
+
+.legado-cover-frame.lgw-shelf-poster-cover {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 3 / 4;
+  border: 0;
+  border-radius: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant) 35%, transparent);
+  flex: 0 0 auto;
+  background: var(--md-sys-color-surface-container-high);
+  overflow: hidden;
+}
+
+.lgw-shelf-poster-cover .legado-cover-fallback {
+  font-size: 2rem;
+}
+
+.lgw-shelf-poster-kind {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.lgw-shelf-poster-status {
+  position: absolute;
+  left: 6px;
+  top: 6px;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.55;
+  color: #fff;
+  background: rgba(24, 24, 28, 0.68);
+  backdrop-filter: blur(6px);
+  pointer-events: none;
+  white-space: nowrap;
+  max-width: calc(100% - 40px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lgw-shelf-poster-status.primary {
+  background: var(--md-sys-color-primary);
+  color: var(--md-sys-color-on-primary);
+}
+
+.lgw-shelf-poster-status.secondary {
+  background: color-mix(in srgb, var(--md-sys-color-primary-container) 92%, transparent);
+  color: var(--md-sys-color-on-primary-container);
+}
+
+.lgw-shelf-poster-status.error {
+  background: var(--md-sys-color-error);
+  color: var(--md-sys-color-on-error);
+}
+
+.lgw-shelf-poster-more {
+  position: absolute;
+  right: 5px;
+  bottom: 5px;
+  z-index: 5;
+  display: inline-flex;
+}
+
+.lgw-shelf-poster-more m3e-icon-button[variant="filled"] {
+  --m3e-filled-icon-button-container-color: color-mix(in srgb, var(--md-sys-color-surface) 86%, transparent);
+  --m3e-filled-icon-button-icon-color: var(--md-sys-color-on-surface);
+  --md-sys-density-scale: -3;
+  backdrop-filter: blur(6px);
+}
+
+.lgw-shelf-poster-check {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  z-index: 6;
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--md-sys-color-surface) 88%, transparent);
+}
+
+.lgw-shelf-poster-loading {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--legado-surface-elevated) 75%, transparent);
+}
+
+.lgw-shelf-poster-body {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 9px 10px 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.lgw-shelf-poster-title {
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.35;
+  color: var(--md-sys-color-on-surface);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  min-height: 2.7em;
+}
+
+.lgw-shelf-poster-meta,
+.lgw-shelf-poster-sub2 {
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--md-sys-color-on-surface-variant);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lgw-shelf-poster-progress {
+  margin-top: auto;
+  padding-top: 5px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.lgw-shelf-poster-progress-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: 10px;
+  color: var(--md-sys-color-on-surface-variant);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.lgw-shelf-poster-progress-meta > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.lgw-shelf-poster-progress-meta > span:first-child {
+  flex: 0 0 auto;
+}
+
+.lgw-shelf-poster-progress-meta > span:last-child {
+  flex: 0 1 auto;
+  margin-inline-start: auto;
+}
+
+.lgw-shelf-poster-actions {
+  display: flex;
+  align-items: center;
+  padding: 2px 8px 8px;
+  min-width: 0;
+}
+
+.lgw-shelf-poster-actions m3e-button {
+  width: 100%;
+  min-width: 0;
+  --m3e-button-small-leading-space: 12px;
+  --m3e-button-small-trailing-space: 12px;
+}
+
+.lgw-shelf-poster-actions m3e-button .label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@container workspace (max-width: 479px) {
+  .lgw-shelf-poster-actions m3e-button {
+    --m3e-button-small-leading-space: 4px;
+    --m3e-button-small-trailing-space: 4px;
+    --m3e-button-small-icon-label-space: 4px;
+    --m3e-button-label-text-font-size: 0.75rem;
+    --m3e-button-small-label-text-font-size: 0.75rem;
+  }
+
+  .lgw-shelf-poster-actions m3e-button m3e-icon {
+    font-size: 15px;
+    --m3e-icon-size: 15px;
+  }
+
+  .lgw-shelf-poster-progress-meta > span:last-child {
+    display: none;
+  }
+
+  .lgw-shelf-poster-body {
+    padding-inline: 8px;
+  }
+
+  .lgw-shelf-poster-actions {
+    padding-inline: 6px;
+  }
+}
+
+@container workspace (max-width: 479px) {
+  .lgw-shelf-list-card .lgw-entity-header {
+    flex-wrap: wrap;
+  }
+
+  .lgw-shelf-list-card .lgw-entity-header-side {
+    flex: 1 0 100%;
+    flex-wrap: wrap;
+  }
+
+  .lgw-shelf-list-card .lgw-entity-header-side:empty {
+    display: none;
+  }
+
+  .legado-cover-frame.lgw-shelf-list-cover {
+    width: 64px;
+    height: 86px;
+    flex: 0 0 64px;
+  }
+}
+
+.legado-cover-frame.lgw-shelf-list-cover {
+  width: 76px;
+  height: 102px;
+  aspect-ratio: auto;
+  flex: 0 0 76px;
+  border-radius: 10px;
+  overflow: hidden;
+  position: relative;
+}
+
+.lgw-shelf-list-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.lgw-shelf-list-cover .legado-cover-fallback {
+  font-size: 1.5rem;
+}
+
 /* Search result & book entity-card cover thumbnail (52×70px) */
 .legado-cover-frame.lgw-list-cover,
 .lgw-search-result-cover {
