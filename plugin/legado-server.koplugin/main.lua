@@ -1430,6 +1430,9 @@ function Plugin:showPairing()
 end
 
 function Plugin:onReaderReady() if self.reader then self.reader:ready() end end
+function Plugin:onTocReset()
+    if self.reader then self.reader.title_index = nil end
+end
 function Plugin:onPageUpdate()
     if self.reader then self.reader:page_changed() end
 end

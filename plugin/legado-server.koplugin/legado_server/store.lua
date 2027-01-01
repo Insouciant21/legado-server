@@ -4,6 +4,7 @@ local Digest = require("legado_server/digest")
 local Store = {}
 Store.__index = Store
 local JSON_LIMIT = 16 * 1024 * 1024
+local BOOK_CACHE_BYTES = 1024 * 1024
 
 local ARTIFACT_MEDIA_EXTENSIONS = require("legado_server/formats").media_extensions
 
@@ -614,10 +615,14 @@ function Store:book(book_id)
             need(metadata.size <= JSON_LIMIT, "local file exceeds size limit")
             local revision = self:_published_revision(metadata)
             if revision then
-                self._book_cache = self._book_cache or require("cache"):new{ slots = 1 }
+                self._book_cache = self._book_cache or require("cache"):new{
+                    size = BOOK_CACHE_BYTES, avg_itemsize = 128 * 1024,
+                }
                 local cached = self._book_cache:check(book_id)
                 if cached and cached.revision == revision and cached.inode == metadata.inode then
-                    return copy(cached.book)
+                    -- Each caller gets an independent, mutable chapter list.
+                    local ok, book = pcall(self.json.decode, cached.data)
+                    if ok and type(book) == "table" and book.book_id == book_id then return book end
                 end
             end
             -- Parse the file in RapidJSON. Only convert the requested book and
@@ -635,7 +640,14 @@ function Store:book(book_id)
             need(valid, "unsupported local shelf version")
             if type(book) ~= "table" or book.book_id ~= book_id then return nil, unavailable end
             if revision and parsed_revision == revision then
-                self._book_cache:insert(book_id, { revision = revision, inode = metadata.inode, book = copy(book) })
+                -- KOReader's byte-limited LRU needs the size on every insert
+                -- and cannot admit an item larger than the entire cache.
+                local ok, data = pcall(self.json.encode, book)
+                if ok and type(data) == "string" and #data <= BOOK_CACHE_BYTES then
+                    self._book_cache:insert(book_id, {
+                        revision = revision, inode = metadata.inode, data = data,
+                    }, #data)
+                end
             end
             return book
         end)
