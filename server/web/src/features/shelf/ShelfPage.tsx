@@ -1050,7 +1050,6 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
 
       <AutomationCenter
         items={items}
-        refreshStatus={refreshStatus}
         onOpenBook={item => openManageFromShelf(item)}
         onOpenTasks={onOpenTasks}
       />
