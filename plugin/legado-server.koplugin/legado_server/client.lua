@@ -1,9 +1,11 @@
 -- V1 device protocol only. There are no management cookies, CSRF tokens,
 -- source rules, or direct upstream requests in this adapter.
 local TLS = require("legado_server/tls")
+local time = require("ui/time")
 
 local Client = {}
 Client.__index = Client
+local MAX_TRANSFER_SECONDS = 5 * 60
 
 local function need(value, message)
     if not value then error(message or "client operation failed", 0) end
@@ -51,19 +53,27 @@ end
 local function http_transport(request, sink)
     local ltn12 = require("ltn12")
     local requester = require("socket.http")
-    local socket = require("socket")
     local timeout = request.timeout or 30
-    local deadline = socket.gettime() + timeout
+    local timeout_span = time.s(timeout)
+    local started = time.now()
+    local deadline = started + timeout_span
+    -- File transfers can outlast a normal request. Bound both stalls and
+    -- total transfer time, even when the peer keeps sending tiny chunks.
+    local transfer_limit = started + time.s(math.max(timeout, MAX_TRANSFER_SECONDS))
     local chunks, length = {}, 0
     local parameters = {
         url = request.url, method = request.method, headers = request.headers,
         redirect = false,
         sink = function(chunk)
-            if socket.gettime() > deadline then return nil, "sync request timed out" end
+            local now = time.now()
+            if now > deadline then return nil, "sync request timed out" end
             if chunk then
                 length = length + #chunk
                 if length > request.max_bytes then return nil, "sync response exceeds size limit" end
-                if sink then return sink(chunk) end
+                if sink then
+                    if #chunk > 0 then deadline = math.min(now + timeout_span, transfer_limit) end
+                    return sink(chunk)
+                end
                 chunks[#chunks + 1] = chunk
             end
             return 1
