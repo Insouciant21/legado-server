@@ -361,15 +361,6 @@ export function AppHeader({
 
           <main className="m3-workspace-content lgw-content-scroll">{children}</main>
 
-          <footer className="lgw-footer-bar">
-            <span className="lgw-footer-left">
-              <span>Legado Server · 阅读工作台</span>
-              <span className={`lgw-sync-indicator ${searching || shelfTaskCount > 0 ? 'reconnecting' : 'live'}`}>
-                <span className="lgw-sync-dot" aria-hidden="true" />
-                {searching ? '正在搜索书源…' : shelfTaskCount > 0 ? `${shelfTaskCount} 个书架任务进行中` : '服务已连接'}
-              </span>
-            </span>
-          </footer>
         </div>
       </div>
 
