@@ -254,7 +254,14 @@ export function AppHeader({
                   key={item.id}
                   id={`legado-rail-nav-${item.id}`}
                   selected={isSelected}
-                  onClick={() => {
+                  href={pathForPage(item.id)}
+                  onClick={event => {
+                    const me = event as unknown as MouseEvent
+                    // Let native anchor activation handle modifier clicks (Ctrl/Cmd/Shift/Alt) and non-primary buttons.
+                    if (me.metaKey || me.ctrlKey || me.shiftKey || me.altKey || me.button !== 0) {
+                      return
+                    }
+                    event.preventDefault()
                     if (page !== item.id) onNavigate(item.id)
                   }}
                 >

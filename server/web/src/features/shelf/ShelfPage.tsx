@@ -978,14 +978,18 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
             meta={<><span className={shelfMetrics.cached > 0 ? "lgw-kpi-badge on" : "lgw-kpi-badge off"}>{shelfMetrics.cached > 0 ? "可离线" : "未缓存"}</span><span>全本离线可读</span></>}
           />
           <LgwKpiCard
-            label={shelfMetrics.interrupted > 0 ? '需处理异常' : '有新章节'}
+            label={shelfMetrics.interrupted > 0 ? '需处理异常' : (shelfMetrics.updated > 0 ? '有新章节' : '未读')}
             value={shelfMetrics.interrupted > 0 ? shelfMetrics.interrupted : (shelfMetrics.updated > 0 ? shelfMetrics.updated : shelfMetrics.unread)}
             icon={shelfMetrics.interrupted > 0 ? 'warning' : 'schedule'}
             shape="flower"
             tone="origin"
-            meta={<span>{shelfMetrics.interrupted > 0 ? '点击查看异常书籍' : shelfMetrics.updated > 0 ? '有目录更新' : `未读 ${shelfMetrics.unread} 本`}</span>}
+            meta={<span>{shelfMetrics.interrupted > 0 ? '点击查看异常书籍' : shelfMetrics.updated > 0 ? '有目录更新' : '点击筛出未读'}</span>}
             onClick={() => {
-              if (shelfMetrics.interrupted > 0) setStatusFilter(statusFilter === 'attention' ? 'all' : 'attention')
+              if (shelfMetrics.interrupted > 0) {
+                setStatusFilter(statusFilter === 'attention' ? 'all' : 'attention')
+              } else {
+                setStatusFilter(statusFilter === 'unread' ? 'all' : 'unread')
+              }
             }}
           />
         </section>

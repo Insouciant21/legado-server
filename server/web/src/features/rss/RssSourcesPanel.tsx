@@ -90,21 +90,13 @@ export default function RssSourcesPanel({ selectedId, onSelectId }: Props) {
 
 
 
-  const activeIdRef = useRef<string | null>(activeId)
-  activeIdRef.current = activeId
-
-  const loadList = useCallback(async (keepId?: string | null) => {
+  // List refreshes only update card data; they never mutate editor selection/dirty state.
+  const loadList = useCallback(async () => {
     setLoading(true)
     try {
       const [list, groupList] = await Promise.all([api.rssSources(), api.rssSourceGroups()])
       setSources(list)
       setGroups(groupList)
-      const desired = keepId !== undefined ? keepId : activeIdRef.current
-      if (desired && list.some(item => item.id === desired)) {
-        setActiveId(desired)
-      } else if (keepId === null) {
-        setActiveId(null)
-      }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : '加载订阅源失败')
     } finally {
@@ -113,13 +105,21 @@ export default function RssSourcesPanel({ selectedId, onSelectId }: Props) {
   }, [])
 
   useEffect(() => {
-    void loadList(selectedId)
-    // Sync external navigation (e.g. "编辑订阅源规则" from RSS reader) into editor dialog.
+    void loadList()
+  }, [loadList])
+
+  // Sync external navigation (e.g. "编辑订阅源规则" from RSS reader) into editor dialog,
+  // only when the prop actually changes (not on local editor close or list refresh).
+  const lastExternalSelectedIdRef = useRef<string | null>(selectedId ?? null)
+  useEffect(() => {
+    if (lastExternalSelectedIdRef.current === selectedId) return
+    lastExternalSelectedIdRef.current = selectedId ?? null
     if (selectedId) {
+      detailReqSeqRef.current += 1
       setIsCreating(false)
       setActiveId(selectedId)
     }
-  }, [loadList, selectedId])
+  }, [selectedId])
 
   const loadDetail = useCallback(async (id: string) => {
     const seq = ++detailReqSeqRef.current
@@ -183,6 +183,18 @@ export default function RssSourcesPanel({ selectedId, onSelectId }: Props) {
     })
   }, [groupFilter, query, sources, statusFilter])
 
+  const closeEditorDialog = useCallback(() => {
+    detailReqSeqRef.current += 1
+    setEditorDirty(false)
+    setIsCreating(false)
+    setActiveId(null)
+    setActiveDetail(null)
+    setDetailError('')
+    lastExternalSelectedIdRef.current = null
+    onSelectId?.(null)
+  }, [onSelectId])
+  const showBatchToolbar = isBatchMode
+
   const selectItem = async (item: RssSourceSummary) => {
     if (item.id === activeId && !isCreating) return
     if (editorDirty) {
@@ -199,6 +211,7 @@ export default function RssSourcesPanel({ selectedId, onSelectId }: Props) {
     setActiveDetail(null)
     setDetailError('')
     setActiveId(item.id)
+    lastExternalSelectedIdRef.current = item.id
     onSelectId?.(item.id)
   }
 
@@ -281,10 +294,9 @@ export default function RssSourcesPanel({ selectedId, onSelectId }: Props) {
       toast.success(`批量操作完成（影响 ${res.affected} 条）`)
       setSelectedIds(new Set())
       if (action === 'delete' && activeId && ids.includes(activeId)) {
-        setActiveId(null)
-        setActiveDetail(null)
+        closeEditorDialog()
       }
-      await loadList(action === 'delete' ? null : activeId)
+      await loadList()
     } catch (err) {
       toast.error(err instanceof Error ? err.message : '批量操作失败')
     } finally {
@@ -293,17 +305,6 @@ export default function RssSourcesPanel({ selectedId, onSelectId }: Props) {
   }
 
   const editorOpen = isCreating || Boolean(activeId)
-  const closeEditorDialog = useCallback(() => {
-    detailReqSeqRef.current += 1
-    setEditorDirty(false)
-    setIsCreating(false)
-    setActiveId(null)
-    setActiveDetail(null)
-    setDetailError('')
-    onSelectId?.(null)
-  }, [onSelectId])
-  const showBatchToolbar = isBatchMode
-
   const handleNewClick = async () => {
     if (editorDirty) {
       const confirmed = await confirmDialog({
@@ -320,6 +321,7 @@ export default function RssSourcesPanel({ selectedId, onSelectId }: Props) {
     setActiveId(null)
     setActiveDetail(null)
     setDetailError('')
+    lastExternalSelectedIdRef.current = null
     onSelectId?.(null)
   }
 
@@ -430,7 +432,7 @@ export default function RssSourcesPanel({ selectedId, onSelectId }: Props) {
         </div>
       </div>
 
-      {loading ? (
+      {loading && sources.length === 0 ? (
         <div className="lgw-empty-state" role="status">
           <M3eLoadingIndicator />
           <p>正在加载订阅源…</p>
@@ -581,12 +583,12 @@ export default function RssSourcesPanel({ selectedId, onSelectId }: Props) {
             inDialog
             onCloseDialog={closeEditorDialog}
             onSaved={() => {
-              void loadList(null)
+              void loadList()
             }}
             onDeleted={() => {
-              void loadList(null)
+              void loadList()
             }}
-            onRefreshOrder={() => void loadList(activeId)}
+            onRefreshOrder={() => void loadList()}
           />
         ) : detailLoading ? (
           <M3eDialog open dismissible className="lgw-dialog" onClosed={closeEditorDialog}>
@@ -617,7 +619,7 @@ export default function RssSourcesPanel({ selectedId, onSelectId }: Props) {
             onCloseDialog={closeEditorDialog}
             onDirtyChange={setEditorDirty}
             onSaved={() => {
-              void loadList(null)
+              void loadList()
             }}
             onDeleted={() => {
               detailReqSeqRef.current += 1
@@ -626,9 +628,9 @@ export default function RssSourcesPanel({ selectedId, onSelectId }: Props) {
               setActiveId(null)
               setActiveDetail(null)
               onSelectId?.(null)
-              void loadList(null)
+              void loadList()
             }}
-            onRefreshOrder={() => void loadList(activeId)}
+            onRefreshOrder={() => void loadList()}
           />
         ) : null
       ) : null}
@@ -784,7 +786,7 @@ export default function RssSourcesPanel({ selectedId, onSelectId }: Props) {
             setLocalPreview(null)
             setLocalLabel('')
           }}
-          onImported={() => void loadList(activeId)}
+          onImported={() => void loadList()}
           onToast={(msg, type) => {
             if (type === 'error') toast.error(msg)
             else if (type === 'success') toast.success(msg)
@@ -797,7 +799,7 @@ export default function RssSourcesPanel({ selectedId, onSelectId }: Props) {
         <SourceGroupManagerModal
           mode="rss"
           groups={groups}
-          onChanged={() => void loadList(activeId)}
+          onChanged={() => void loadList()}
           onClose={() => setShowGroupManager(false)}
         />
       )}

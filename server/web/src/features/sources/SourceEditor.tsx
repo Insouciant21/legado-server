@@ -320,29 +320,64 @@ export function SourceEditor({
     }
   }, [isCreating, onCreated, onSaved, rawText, record, saving, selected, t])
 
+  const dialogClosingRef = useRef(false)
+  const dialogElRef = useRef<HTMLElement | null>(null)
+  const pendingClosedActionRef = useRef<'saved' | 'deleted' | null>(null)
+
+  const closeEditorDialogNow = useCallback(() => {
+    dialogClosingRef.current = true
+    setDialogOpen(false)
+    const host = dialogElRef.current as unknown as { hide?: () => Promise<void> } | null
+    if (host && typeof host.hide === 'function') void host.hide()
+  }, [])
+
+  const handleDialogSave = useCallback(async () => {
+    if (dialogClosingRef.current) return
+    const saved = await save()
+    if (saved) {
+      pendingClosedActionRef.current = 'saved'
+      closeEditorDialogNow()
+    }
+  }, [save, closeEditorDialogNow])
+
+  const requestDialogClose = async () => {
+    if (dialogClosingRef.current || isDirtyCheckingRef.current || savingRef.current) return
+    if (isDirtyRef.current) {
+      isDirtyCheckingRef.current = true
+      let confirmed = false
+      try {
+        confirmed = await confirmDialog({
+          title: '放弃未保存修改',
+          message: '当前书源有未保存的修改，确定放弃吗？',
+          confirmLabel: '放弃',
+          tone: 'danger',
+        })
+      } finally {
+        isDirtyCheckingRef.current = false
+      }
+      if (!confirmed) return
+    }
+    closeEditorDialogNow()
+  }
+
+
   // Ctrl+S / Cmd+S 保存快捷键（模态弹窗或确认框打开时暂停，防止穿透触发保存）
   useEffect(() => {
-    if (!selected && !isCreating) return
-    const hasOpenModalDialog = () => {
-      if (isConfirmDialogOpen()) return true
-      const openDialogs = Array.from(document.querySelectorAll('m3e-dialog')).filter(dlg =>
-        dlg.shadowRoot?.querySelector('dialog[open]'),
-      )
-      if (inDialog) {
-        return openDialogs.some(dlg => !dlg.hasAttribute('data-source-editor-dialog'))
-      }
-      return openDialogs.length > 0
-    }
+    if (!inDialog) return
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
-        if (hasOpenModalDialog()) return
+        if (isConfirmDialogOpen() || !dialogOpen) return
+        const openDialogs = Array.from(document.querySelectorAll('m3e-dialog')).filter(dlg =>
+          dlg.shadowRoot?.querySelector('dialog[open]'),
+        )
+        if (openDialogs.some(dlg => !dlg.hasAttribute('data-source-editor-dialog'))) return
         e.preventDefault()
-        void save()
+        void handleDialogSave()
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [selected, isCreating, save, inDialog])
+  }, [inDialog, dialogOpen, handleDialogSave])
 
   // 对齐 Android：调试 / 登录 / 设置源变量前若有改动先自动保存
   const ensureSavedThen = async (action: (id: string) => void) => {
@@ -453,46 +488,6 @@ export function SourceEditor({
     } catch (err) {
       toast.error(err instanceof Error ? err.message : '删除失败')
     }
-  }
-
-  const dialogClosingRef = useRef(false)
-  const dialogElRef = useRef<HTMLElement | null>(null)
-  const pendingClosedActionRef = useRef<'saved' | 'deleted' | null>(null)
-
-  const closeEditorDialogNow = () => {
-    dialogClosingRef.current = true
-    setDialogOpen(false)
-    const host = dialogElRef.current as unknown as { hide?: () => Promise<void> } | null
-    if (host && typeof host.hide === 'function') void host.hide()
-  }
-
-  const handleDialogSave = async () => {
-    if (dialogClosingRef.current) return
-    const saved = await save()
-    if (saved) {
-      pendingClosedActionRef.current = 'saved'
-      closeEditorDialogNow()
-    }
-  }
-
-  const requestDialogClose = async () => {
-    if (dialogClosingRef.current || isDirtyCheckingRef.current || savingRef.current) return
-    if (isDirtyRef.current) {
-      isDirtyCheckingRef.current = true
-      let confirmed = false
-      try {
-        confirmed = await confirmDialog({
-          title: '放弃未保存修改',
-          message: '当前书源有未保存的修改，确定放弃吗？',
-          confirmLabel: '放弃',
-          tone: 'danger',
-        })
-      } finally {
-        isDirtyCheckingRef.current = false
-      }
-      if (!confirmed) return
-    }
-    closeEditorDialogNow()
   }
 
   if (!selected && !isCreating) {
