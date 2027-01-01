@@ -783,6 +783,24 @@ function Plugin:runAutomatic(kind)
     self:sync(true)
 end
 
+local function append_progress_summary(lines, counts, conflicts)
+    if counts.applied > 0 then
+        lines[#lines + 1] = T(_("Reading progress uploaded: %1"), counts.applied)
+    end
+    if counts.duplicate > 0 then
+        lines[#lines + 1] = T(_("Reading progress already on server: %1"), counts.duplicate)
+    end
+    if counts.rejected > 0 then
+        lines[#lines + 1] = T(_("Reading progress rejected by server: %1"), counts.rejected)
+    end
+    if counts.conflict > 0 then
+        lines[#lines + 1] = T(_("Reading progress events in conflict: %1"), counts.conflict)
+    end
+    if conflicts > 0 then
+        lines[#lines + 1] = T(_("%1 reading progress conflicts need attention (resolve in Sync Center)."), conflicts)
+    end
+end
+
 function Plugin:sync(automatic)
     self:run(_("Syncing bookshelf and reading progress…"), function()
         local synced, sync_err = self:withServerClient(function(client) return client:sync_all() end)
@@ -802,24 +820,16 @@ function Plugin:sync(automatic)
         self:invalidateMainMenuSummary()
         local lines = {}
         local epubs = tonumber(result.epubs) or 0
-        local sent = tonumber(result.progress_sent) or 0
-        local conflicts = tonumber(result.conflict_count) or 0
         if result.changed or epubs > 0 then
             if epubs > 0 then
                 lines[#lines + 1] = T(_("Sync complete. Bookshelf updated (%1 EPUBs downloaded)."), epubs)
             else
                 lines[#lines + 1] = _("Sync complete. Bookshelf updated.")
             end
-            if sent > 0 then
-                lines[#lines + 1] = T(_("Reading progress uploaded: %1"), sent)
-            end
-        elseif sent > 0 then
-            lines[#lines + 1] = T(_("Sync complete. %1 progress events sent."), sent)
-        else
-            lines[#lines + 1] = _("Sync complete. Bookshelf and reading progress are up to date.")
         end
-        if conflicts > 0 then
-            lines[#lines + 1] = T(_("%1 reading progress conflicts need attention (resolve in Sync Center)."), conflicts)
+        append_progress_summary(lines, result.progress, result.conflict_count)
+        if #lines == 0 then
+            lines[1] = _("Sync complete. Bookshelf and reading progress are up to date.")
         end
         self:info(table.concat(lines, "\n"))
     end, {
@@ -844,14 +854,10 @@ function Plugin:sendProgress()
     end,
         function(result)
             self:invalidateMainMenuSummary()
-            if result.conflict_count > 0 then
-                self:info(T(_("Reading progress acknowledged: %1; %2 conflicts need attention."),
-                    result.sent, result.conflict_count))
-            elseif (tonumber(result.sent) or 0) == 0 then
-                self:info(_("No pending reading progress to upload."))
-            else
-                self:info(T(_("Reading progress acknowledged: %1"), result.sent))
-            end
+            local lines = {}
+            append_progress_summary(lines, result, result.conflict_count)
+            if #lines == 0 then lines[1] = _("No pending reading progress to upload.") end
+            self:info(table.concat(lines, "\n"))
         end,
         {
             label = _("Sending reading progress"),
@@ -909,6 +915,9 @@ function Plugin:showSyncStatus()
         lines[#lines + 1] = T(_("Last sync attempt: %1"), display_sync_time(status.last_sync_attempt_at))
     end
     lines[#lines + 1] = T(_("Pending progress: %1"), status.pending_progress)
+    if status.rejected_progress > 0 then
+        lines[#lines + 1] = T(_("Saved rejection receipts: %1"), status.rejected_progress)
+    end
     lines[#lines + 1] = T(_("Unresolved conflicts: %1"), status.conflict_count)
     lines[#lines + 1] = T(_("Automatic synchronization: %1"),
         self:automaticTaskSummary("sync", self:autoSyncEnabled()))

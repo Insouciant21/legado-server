@@ -94,6 +94,7 @@ local function http_transport(request, sink)
     requester.TIMEOUT = timeout
     local called, ok, status, headers = pcall(requester.request, parameters)
     requester.TIMEOUT = previous_timeout
+    if length > request.max_bytes then return nil, "sync response exceeds size limit", true end
     if not called then return nil, "server connection failed: " .. tostring(ok) end
     if not ok then return nil, "server connection failed: " .. tostring(status) end
     return { status = tonumber(status), headers = headers or {}, body = sink and nil or table.concat(chunks) }
@@ -132,10 +133,13 @@ function Client:_request(method, path, payload, unauthenticated, sink, max_bytes
         headers["Content-Type"] = "application/json"
         headers["Content-Length"] = tostring(#body)
     end
-    local response, err = self.transport({
+    local response, err, oversized = self.transport({
         method = method, url = url, headers = headers, body = body,
         timeout = self.timeout, redirect = false, max_bytes = max_bytes or 16 * 1024 * 1024,
     }, sink)
+    if oversized then
+        return nil, { code = "response_too_large", message = err, retryable = false }
+    end
     if not response then return nil, { code = "network_error", message = type(err) == "string" and err or "server connection failed", server_url = self.server_url, retryable = true } end
     local status = tonumber(response.status)
     if not status or status < 200 or status >= 300 then
@@ -248,7 +252,10 @@ function Client:download_book_epub(book_id, descriptor, sink, resume_offset)
         headers["If-Range"] = '"' .. descriptor.sha256 .. '"'
     end
     local result, err = self:_request("GET", absolute, nil, false, sink, descriptor.size_bytes, headers)
-    if not result then return nil, { status = err.status, changed = err.status == 416, message = err.message } end
+    if not result then
+        local changed = err.status == 416 or err.code == "response_too_large"
+        return nil, { status = err.status, changed = changed, message = err.message }
+    end
     if resume_offset > 0 and result.status == 200 then
         return nil, { changed = true, message = "published EPUB changed on the server" }
     end
@@ -518,46 +525,66 @@ function Client:sync_all()
             bundles = synced.bundles,
             epubs = synced.epubs,
             progress_sent = progress.sent,
+            progress = progress,
             conflict_count = #conflicts,
             conflicts = conflicts,
         }
     end)
 end
 
+function Client:_send_progress_event(event)
+    local payload = self.json.array and self.json.array() or {}
+    payload[1] = event
+    local response, err = self:_request("POST", "/api/v1/progress", { events = payload })
+    if not response then return nil, err end
+
+    -- Each request carries exactly one persisted event. Never accept a receipt
+    -- for another queued event, even if its ID is otherwise valid.
+    local results = response.results
+    local result = type(results) == "table" and results[1]
+    if type(result) ~= "table" or #results ~= 1 or result.event_id ~= event.event_id then
+        return nil, { code = "invalid_json", message = "unexpected progress acknowledgement" }
+    end
+    local no_error = self.store:is_null(result.error_code)
+    local no_conflict = self.store:is_null(result.conflict_id)
+    if result.status == "applied" or result.status == "duplicate" then
+        if no_error and no_conflict and identifier(result.progress_version) then return result end
+    elseif result.status == "conflict" then
+        local version = result.progress_version
+        if no_error and identifier(result.conflict_id) and (self.store:is_null(version) or identifier(version)) then
+            return result
+        end
+    elseif result.status == "rejected" then
+        if no_conflict and self.store:is_null(result.progress_version) and identifier(result.error_code) then return result end
+    end
+    return nil, { code = "invalid_json", message = "invalid progress result" }
+end
+
 function Client:flush_progress()
     return checked(function()
-        local sent = 0
+        local counts = { applied = 0, duplicate = 0, conflict = 0, rejected = 0 }
         for event_index = 1, 50 do
             local event, queue_err = self.store:prepare_progress_event()
             if not event then
                 if queue_err then return nil, { code = "local_state_invalid", message = queue_err, retryable = false } end
                 break
             end
-            local payload = self.json.array and self.json.array() or {}
-            event.base_progress_version = event.base_progress_version or self.json.null
-            payload[1] = event
-            local response, err = self:_request("POST", "/api/v1/progress", { events = payload })
-            if not response and err and err.code == "idempotency_key_reused" then
-                local retry_original, retry_err = self.store:retry_progress_original_payload(event.event_id, err.code)
-                if retry_original then
-                    event, queue_err = self.store:prepare_progress_event()
-                    if not event then
-                        return nil, { code = "local_state_invalid", message = queue_err, retryable = false }
-                    end
-                    payload = self.json.array and self.json.array() or {}
-                    event.base_progress_version = event.base_progress_version or self.json.null
-                    payload[1] = event
-                    response, err = self:_request("POST", "/api/v1/progress", { events = payload })
-                elseif retry_err then
-                    return nil, { code = "local_state_invalid", message = retry_err, retryable = false }
-                end
+            local result, err = self:_send_progress_event(event)
+            -- Current servers reject individual events in a successful HTTP
+            -- response. Older servers can return a request-level error instead.
+            local code = result and result.error_code or (err and err.code)
+            if code == "idempotency_key_reused" and self.store:retry_progress_original_payload(event.event_id, code) then
+                local retry = self.store:prepare_progress_event()
+                need(retry and retry.event_id == event.event_id, "pending progress changed during retry")
+                result, err = self:_send_progress_event(retry)
             end
-            if not response then return nil, err end
-            local saved, save_err = self.store:record_progress_results(response)
+            if not result then return nil, err end
+            local saved, save_err = self.store:record_progress_result(result)
             if not saved then return nil, { code = "local_write_failed", message = save_err, retryable = true } end
-            sent = sent + #(response.results or {})
+            counts[result.status] = counts[result.status] + 1
         end
-        return { sent = sent }
+        counts.sent = counts.applied + counts.duplicate
+        return counts
     end)
 end
 

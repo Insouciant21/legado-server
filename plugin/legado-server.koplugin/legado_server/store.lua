@@ -806,7 +806,9 @@ function Store:install_book_epub(book_id, descriptor, fetch)
             need(self.fs:remove(pending))
             resume = 0
         elseif resume == descriptor.size_bytes then
-            if self.digest_file(pending) ~= descriptor.sha256 then
+            local digest, digest_err = self.digest_file(pending)
+            need(digest, digest_err or "cannot verify book download")
+            if digest ~= descriptor.sha256 then
                 need(self.fs:remove(pending))
                 resume = 0
             else
@@ -821,25 +823,25 @@ function Store:install_book_epub(book_id, descriptor, fetch)
             return writer:write(chunk)
         end, resume)
         local closed, close_err = writer:close()
-        if type(fetch_err) == "table" and fetch_err.changed then
-            self.fs:remove(pending)
+        -- A full response to Range can overflow the remaining space before
+        -- LuaSocket returns the HTTP status to the client.
+        if writer:overflow() or (type(fetch_err) == "table" and fetch_err.changed) then
+            need(self.fs:remove(pending))
+            error("published book changed on the server; restart its download", 0)
         end
         need(called, fetched)
         -- A transport-level response/header error can happen after the body
         -- has already arrived in full. The descriptor hash is the durable
         -- authority, so activate a complete, verified part instead of making
         -- the next background cycle download it again.
-        local complete = closed and writer:size() == descriptor.size_bytes
-            and self.fs:exists(pending) and self.digest_file(pending) == descriptor.sha256
-        if complete then
-            need(self.fs:rename(pending, target))
-            need(self:_record_epub_verification(book_id, descriptor))
-            return true
+        if not closed or writer:size() ~= descriptor.size_bytes or not self.fs:exists(pending) then
+            need(fetched, type(fetch_err) == "table" and fetch_err.message or fetch_err)
+            error(close_err or "incomplete book download", 0)
         end
-        need(fetched, type(fetch_err) == "table" and fetch_err.message or fetch_err)
-        need(closed and writer:size() == descriptor.size_bytes, close_err or "incomplete book download")
-        if self.digest_file(pending) ~= descriptor.sha256 then
-            self.fs:remove(pending)
+        local digest, digest_err = self.digest_file(pending)
+        need(digest, digest_err or "cannot verify book download")
+        if digest ~= descriptor.sha256 then
+            need(self.fs:remove(pending))
             error("book artifact checksum mismatch", 0)
         end
         need(self.fs:rename(pending, target))
@@ -1494,11 +1496,17 @@ function Store:sync_status()
         local meta, meta_err = self:_sync_meta(true)
         need(meta, meta_err)
         local progress = self:_read_progress()
+        local rejected = 0
+        for event_id, receipt in pairs(progress.receipts) do
+            local result = type(receipt) == "table" and receipt.result
+            if type(result) == "table" and result.status == "rejected" then rejected = rejected + 1 end
+        end
         return {
             last_sync_at = meta.last_sync_at,
             last_sync_attempt_at = meta.last_sync_attempt_at,
             last_sync_error = meta.last_sync_error,
             pending_progress = #progress.pending,
+            rejected_progress = rejected,
             conflict_count = meta.conflict_count or 0,
         }
     end)
@@ -1610,61 +1618,41 @@ function Store:retry_progress_original_payload(event_id, error_code)
     return self:_progress_transaction(function()
         need(error_code == "idempotency_key_reused", "progress wire payload cannot be replaced")
         local data = self:_progress()
-        for event_index, event in ipairs(data.pending) do
-            if event.event_id == event_id and type(event.wire) == "table"
-                    and not event.wire.original_payload_retried then
-                local original = event.wire.original_base_progress_version
-                if self:is_null(original) then original = self.json.null end
-                need(event.wire.base_progress_version ~= original, "original progress payload is already in use")
-                event.wire.base_progress_version = original
-                event.wire.original_payload_retried = true
-                need(self:_save("progress", data))
-                return true
-            end
-        end
-        return false
+        local event = data.pending[1]
+        need(event and event.event_id == event_id and type(event.wire) == "table", "pending progress changed during retry")
+        local original = event.wire.original_base_progress_version
+        if self:is_null(original) then original = self.json.null end
+        if event.wire.original_payload_retried or event.wire.base_progress_version == original then return false end
+        event.wire.base_progress_version = original
+        event.wire.original_payload_retried = true
+        need(self:_save("progress", data))
+        return true
     end)
 end
 
-function Store:record_progress_results(response)
+function Store:record_progress_result(result)
     return checked(function()
         return self:_progress_transaction(function()
-        need(type(response) == "table" and type(response.results) == "table", "invalid progress acknowledgement")
-        local data, pending, acknowledged = self:_progress(), {}, {}
-        for event_index, event in ipairs(data.pending) do pending[event.event_id] = event end
-        for result_index, result in ipairs(response.results) do
-            need(type(result) == "table" and identifier(result.event_id) and not acknowledged[result.event_id]
-                and (result.status == "applied" or result.status == "duplicate" or result.status == "conflict" or result.status == "rejected"), "invalid progress result")
-            acknowledged[result.event_id] = true
-            local event = pending[result.event_id]
-            if event then
-                -- The complete candidate and server result remain locally
-                -- available even after a rejected/conflicting event leaves
-                -- the retry queue. Save receipts and removal atomically.
-                data.receipts[result.event_id] = { event = event, result = copy(result) }
-                if (result.status == "applied" or result.status == "duplicate")
-                        and identifier(result.progress_version) and self:is_null(result.conflict_id) then
-                    local previous = data.versions[event.book_id]
-                    if not previous or newer(event.device_seq, previous.device_seq) then
-                        local capture_base = event.base_progress_version
-                        if self:is_null(capture_base) then capture_base = self.json.null end
-                        data.versions[event.book_id] = {
-                            device_seq = event.device_seq,
-                            progress_version = result.progress_version,
-                            binding_version = event.binding_version,
-                            base_progress_version = capture_base,
-                        }
-                    end
+            local data = self:_progress()
+            local event = data.pending[1]
+            need(event and event.event_id == result.event_id, "pending progress changed before acknowledgement")
+            -- Preserve rejected and conflicting candidates with their receipts.
+            -- Advance the local version only for confirmed positions.
+            data.receipts[event.event_id] = { event = event, result = copy(result) }
+            if result.status == "applied" or result.status == "duplicate" then
+                local previous = data.versions[event.book_id]
+                if not previous or newer(event.device_seq, previous.device_seq) then
+                    data.versions[event.book_id] = {
+                        device_seq = event.device_seq,
+                        progress_version = result.progress_version,
+                        binding_version = event.binding_version,
+                        base_progress_version = event.base_progress_version or self.json.null,
+                    }
                 end
             end
-        end
-        self:_compact_progress_receipts(data)
-        local remaining = self:array()
-        for event_index, event in ipairs(data.pending) do
-            if not acknowledged[event.event_id] then remaining[#remaining + 1] = event end
-        end
-        data.pending = remaining
-        return self:_save("progress", data)
+            self:_compact_progress_receipts(data)
+            table.remove(data.pending, 1)
+            return self:_save("progress", data)
         end)
     end)
 end

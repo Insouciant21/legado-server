@@ -558,6 +558,7 @@ function Reader:_open_epub(book, chapter, options, progress)
             restore.local_position = local_progress.local_position
         end
     end
+    local already_open = self:_file() == path
     local session = {
         book_id = book.book_id,
         artifact_sha256 = book.epub.sha256,
@@ -572,16 +573,17 @@ function Reader:_open_epub(book, chapter, options, progress)
         chapters = chapter_snapshot(book),
         base_progress_version = remote_progress and remote_progress.progress_version or nil,
         path = path,
-        restore = restore,
     }
+    -- Only a new document needs to carry a jump across ReaderReady.
+    if not already_open then session.restore = restore end
     local saved, save_err = self.store:save_reader_state(session)
     if not saved then return nil, save_err end
     self.active = session
     self.last_saved = nil
     self:preserve_settings(path, book.book_id)
-    if self:_file() == path and self.ui.document then
+    if already_open then
         self.scheduler:nextTick(function()
-            if self:_file() ~= path then return end
+            if self.active ~= session or self:_file() ~= path then return end
             local restored, restore_err = self:_restore_epub(session, restore)
             if restored == nil and self.on_error then self.on_error(restore_err) end
             self:page_changed()
