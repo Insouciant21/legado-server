@@ -1,5 +1,5 @@
 import { M3eIcon } from '@m3e/react/icon'
-import { M3eAssistChip, M3eFilterChip } from '@m3e/react/chips'
+import { M3eAssistChip, M3eChipSet, M3eFilterChip } from '@m3e/react/chips'
 import { M3eOption } from '@m3e/react/option'
 
 import { useTranslation } from 'react-i18next'
@@ -85,8 +85,8 @@ export function SearchScopeBar({
   ]
 
   return (
-    <div className="m3-row-wrap" role="group" aria-label={t('search.scopeLabel')}>
-      <div role="group" className="m3-chip-set-inline" aria-label={t('search.scopeLabel')}>
+    <div className="lgw-scope-bar" role="group" aria-label={t('search.scopeLabel')}>
+      <M3eChipSet aria-label={t('search.scopeLabel')} className="lgw-filter-chip-strip">
         {onOpenPicker && (
           <M3eAssistChip title={t('search.scopePickerAria', '打开搜索范围选择器')} onClick={onOpenPicker}>
             <M3eIcon variant="rounded" name="tune" slot="icon" />
@@ -103,15 +103,14 @@ export function SearchScopeBar({
             {item.label}
           </M3eFilterChip>
         ))}
-      </div>
+      </M3eChipSet>
       {!onOpenPicker && sources && onSelectSource ? (
-        <M3eDropdown
+        <M3eDropdown floatLabel="always"
           label={t('header.sources', '书源')}
           value={encodeDropdownValue(selectedSourceId)}
           aria-label={t('search.singleSourceAria')}
           hideSubscript="always"
-          className="m3-filter-field"
-          style={{ width: 180 }}
+          className="lgw-toolbar-select"
           onChange={e => {
             const nextValue = decodeDropdownValue((e.currentTarget as M3eDropdownElement).value)
             if (nextValue !== selectedSourceId) {

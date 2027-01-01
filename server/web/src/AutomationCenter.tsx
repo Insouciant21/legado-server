@@ -66,14 +66,14 @@ export function AutomationCenter({
   if (!hasActivity) return null
 
   return (
-    <M3eCard variant="outlined" className="m3-card">
-      <div slot="content" className="m3-stack m3-gap-2-5" aria-label="后台任务">
+    <M3eCard variant="outlined" className="lgw-entity-card">
+      <div className="lgw-entity-body" style={{ paddingTop: 14, paddingBottom: 14, gap: 10 }} aria-label="后台任务">
         <div className="m3-between m3-wrap m3-gap-2">
           <div className="m3-row-wrap">
             {cacheTasks.length > 0 && (
               <M3eButton
                 variant="tonal"
-                size="extra-small"
+               
                 type="button"
                 title={`缓存中 ${cacheTasks.length} 本 · ${cacheTasks[0].name} (${cacheTasks[0].cachedChapters}/${cacheTasks[0].totalChapters || '?'})`}
                 className="m3-btn m3-btn-xs m3-cache-task-button"
@@ -114,7 +114,7 @@ export function AutomationCenter({
           {(hasCacheListItems || kindleBadge) && (
             <M3eButton
               variant="text"
-              size="extra-small"
+             
               type="button"
               className="m3-btn m3-btn-xs"
               onClick={e => {
@@ -140,11 +140,10 @@ export function AutomationCenter({
               <M3eButton
                 key={`${item.sourceId}\u0000${item.bookUrl}`}
                 variant="outlined"
-                size="extra-small"
+               
                 type="button"
                 title={item.name}
-                data-tone="neutral"
-                className="m3-btn m3-btn-xs m3-automation-problem-btn"
+                                className="m3-btn m3-btn-xs m3-automation-problem-btn"
                 onClick={e => {
                   if (e.defaultPrevented) return
                   onOpenBook(item)

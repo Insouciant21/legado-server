@@ -12,9 +12,7 @@ import { M3eIcon } from '@m3e/react/icon'
 import { M3eIconButton } from '@m3e/react/icon-button'
 import { M3eLoadingIndicator } from '@m3e/react/loading-indicator'
 import { M3eMenuTrigger, M3eMenu, M3eMenuGap, M3eMenuItem } from '@m3e/react/menu'
-import { M3eOption } from '@m3e/react/option'
 import { M3eLinearProgressIndicator } from '@m3e/react/progress-indicator'
-import { M3eButtonSegment, M3eSegmentedButton } from '@m3e/react/segmented-button'
 import { M3eSplitButton } from '@m3e/react/split-button'
 import { useTranslation } from 'react-i18next'
 import {
@@ -27,7 +25,6 @@ import {
   SearchResult,
   SourceSummary,
 } from '../../api'
-import { M3eDropdown, type M3eDropdownElement } from '@m3e/react/dropdown'
 import { confirmDialog } from '../../ConfirmDialog'
 import { AutomationCenter } from '../../AutomationCenter'
 import { BookCover } from '../../BookCover'
@@ -45,6 +42,9 @@ import { SHELF_MODAL_SHELF, shelfItemKey, shelfModalReducer } from '../../shelfM
 import { SourceSwitchModal } from '../../sourceSwitch'
 import { toast } from '../../Toast'
 
+import { M3eButtonSegment, M3eSegmentedButton } from '@m3e/react/segmented-button'
+import { M3eChip, M3eChipSet, M3eFilterChipSet } from '@m3e/react/chips'
+import { GroupMenuButton, LgwEmptyState, LgwKpiCard, StatusPill } from '../../ui/EntityPrimitives'
 import {
   BatchMoveGroupModal,
   BookManageModal,
@@ -120,6 +120,17 @@ function formatRelativeTime(timestampMs?: number): string {
   return new Date(timestampMs).toLocaleDateString()
 }
 
+function isShelfInteractiveTarget(event: Event) {
+  const path = event.composedPath ? event.composedPath() : [event.target]
+  for (const n of path) {
+    if (n === event.currentTarget) break
+    if (n instanceof HTMLElement) {
+      if (n.closest('m3e-button, m3e-icon-button, m3e-switch, m3e-checkbox, m3e-menu') || n.tagName === 'BUTTON') return true
+    }
+  }
+  return false
+}
+
 export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange, onRefreshRunningChange, sources }: {
   onOpenBook: (item: BookshelfItem) => void
   onOpenTasks: (section?: DeviceTaskTab) => void
@@ -129,6 +140,7 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
 }) {
   const { t } = useTranslation()
   const updateMenuId = useId()
+  const sortMenuId = useId()
   const [items, setItems] = useState<BookshelfItem[]>([])
   const [shelfLoaded, setShelfLoaded] = useState(false)
   const [groups, setGroups] = useState<BookGroup[]>([])
@@ -731,18 +743,72 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
         if (e.dataTransfer.files && e.dataTransfer.files.length > 0) openUploadDialog(e.dataTransfer.files)
       }}
     >
-      <div className="m3-page-toolbar m3-shelf-toolbar">
-        <div className="m3-row-wrap">
-          <span
+            <div className="lgw-view-toolbar">
+        <div className="lgw-view-toolbar-left">
+          <M3eSearchBar
+            className="lgw-search-bar"
+            clearable
+            clearLabel="清空"
+            onClear={() => setSearchQuery('')}
+          >
+            <M3eIcon slot="leading" variant="rounded" name="search" />
+            <input
+              slot="input"
+              type="text"
+              aria-label="筛选书名、作者或书源"
+              placeholder="书名、作者或书源"
+              value={searchQuery}
+              autoComplete="off"
+              onChange={event => setSearchQuery(event.currentTarget.value)}
+            />
+          </M3eSearchBar>
+
+          <M3eFilterChipSet aria-label="阅读状态筛选" className="lgw-filter-chip-strip">
+            {(
+              [
+                ['all', '全部', statusCounts.all],
+                ['reading', '在读', statusCounts.reading],
+                ['unread', '未读', statusCounts.unread],
+                ['finished', '已读', statusCounts.finished],
+                ...(statusCounts.attention > 0 || statusFilter === 'attention'
+                  ? [['attention', '需处理', statusCounts.attention] as const]
+                  : []),
+              ] as ReadonlyArray<readonly ['all' | 'unread' | 'reading' | 'finished' | 'attention', string, number]>
+            ).map(([key, label, count]) => (
+              <M3eFilterChip
+                key={key}
+                selected={statusFilter === key}
+                onBeforeInput={e => e.preventDefault()}
+                onClick={() => setStatusFilter(key)}
+              >
+                {`${label} (${count})`}
+              </M3eFilterChip>
+            ))}
+          </M3eFilterChipSet>
+
+          <GroupMenuButton
+            allLabel="全部分组"
+            totalCount={groupCounts.all}
+            selected={selectedGroup === 'all' ? '' : selectedGroup}
+            onSelect={val => setSelectedGroup(val === '' ? 'all' : val)}
+            options={[
+              ...groups.map(g => ({ value: g.name, label: g.name, count: g.bookCount })),
+              ...(groupCounts.ungrouped > 0 || selectedGroup === '__ungrouped__'
+                ? [{ value: '__ungrouped__', label: '未分组', count: groupCounts.ungrouped }]
+                : []),
+            ]}
+          />
+        </div>
+
+        <div className="lgw-view-toolbar-actions">
+<span
             className="m3-split-button-root"
             style={{ display: 'inline-flex', alignItems: 'center', position: 'relative' }}
           >
-            <M3eSplitButton variant="outlined" size="small">
+            <M3eSplitButton variant="tonal">
               <M3eButton
                 slot="leading-button"
-                className="m3-btn"
-                data-tone="neutral"
-                loading={refreshRunning}
+                                loading={refreshRunning}
                 disabled={refreshRunning}
                 onClick={e => {
                   if (e.defaultPrevented || refreshRunning || refreshRunning) return
@@ -754,9 +820,7 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
                 }}
               >
                 <M3eLoadingIndicator slot="loading-indicator" />
-                <span slot="icon" className="m3-slot-icon">
-                  {<M3eIcon variant="rounded" name="refresh" />}
-                </span>
+                <M3eIcon slot="icon" variant="rounded" name="refresh" />
                 {refreshRunning
                   ? `${refreshStatus?.completed ?? 0}/${refreshStatus?.total ?? 0}`
                   : onlyFinishedRefresh
@@ -779,6 +843,12 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
                     key: 'only-finished',
                     label: `${onlyFinishedRefresh ? '✓ ' : ''}仅更新已读完`,
                     onClick: () => setOnlyFinished(!onlyFinishedRefresh),
+                  },
+                  {
+                    key: 'import-books',
+                    label: '导入本地书籍',
+                    icon: <M3eIcon variant="rounded" name="upload" />,
+                    onClick: () => openUploadDialog(),
                   },
                   {
                     key: 'manage-groups',
@@ -816,31 +886,53 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
               ))}
             </M3eMenu>
           </span>
-
-          <M3eButton
-            variant="outlined"
-            size="small"
-            type="button"
-            data-tone="neutral"
-            className="m3-btn m3-btn-sm"
-            onClick={e => {
-              if (e.defaultPrevented) return
-              openUploadDialog()
-            }}
-          >
-            <span slot="icon" className="m3-slot-icon">
-              {<M3eIcon variant="rounded" name="upload" />}
-            </span>
-            导入
+          <M3eButton variant="tonal" type="button" className="lgw-sort-menu-btn" aria-label="排序方式">
+            <M3eIcon slot="icon" variant="rounded" name="sort" />
+            {({ lastRead: '最近阅读', latestUpdate: '最近更新', progress: '阅读进度', name: '书名排序' } as Record<ShelfSortMode, string>)[sortMode] || '排序'}
+            <M3eMenuTrigger htmlFor={sortMenuId} />
+            <M3eIcon slot="trailing-icon" variant="rounded" name="keyboard_arrow_down" />
           </M3eButton>
+          <M3eMenu id={sortMenuId} positionX="before" positionY="below" aria-label="排序方式">
+            {(
+              [
+                { value: 'lastRead', label: '最近阅读' },
+                { value: 'latestUpdate', label: '最近更新' },
+                { value: 'progress', label: '阅读进度' },
+                { value: 'name', label: '书名排序' },
+              ] as Array<{ value: ShelfSortMode; label: string }>
+            ).map(opt => (
+              <M3eMenuItem key={opt.value} onClick={() => setSortMode(opt.value)}>
+                {opt.value === sortMode ? <M3eIcon slot="icon" variant="rounded" name="check" /> : null}
+                {opt.label}
+              </M3eMenuItem>
+            ))}
+          </M3eMenu>
 
+          <M3eSegmentedButton aria-label="视图切换" className="lgw-shelf-view-switch" hideSelectionIndicator>
+            <M3eButtonSegment
+              value="grid"
+              aria-label="网格视图"
+              checked={viewMode === 'grid'}
+              onBeforeInput={e => e.preventDefault()}
+              onClick={() => { if (viewMode !== 'grid') handleViewModeChange('grid') }}
+            >
+              <M3eIcon slot="icon" variant="rounded" name="grid_view" />
+            </M3eButtonSegment>
+            <M3eButtonSegment
+              value="list"
+              aria-label="列表视图"
+              checked={viewMode === 'list'}
+              onBeforeInput={e => e.preventDefault()}
+              onClick={() => { if (viewMode !== 'list') handleViewModeChange('list') }}
+            >
+              <M3eIcon slot="icon" variant="rounded" name="format_list_bulleted" />
+            </M3eButtonSegment>
+          </M3eSegmentedButton>
           <M3eButton
             variant={batchMode ? 'filled' : 'tonal'}
-            size="small"
             type="button"
-            className="m3-btn m3-btn-sm"
-            onClick={e => {
-              if (e.defaultPrevented) return
+            aria-label={batchMode ? '完成批量选择' : '批量管理书籍'}
+            onClick={() => {
               if (batchMode) {
                 setBatchMode(false)
                 setSelectedKeys(new Set())
@@ -849,127 +941,105 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
               }
             }}
           >
-            <span slot="icon" className="m3-slot-icon">
-              {<M3eIcon variant="rounded" name={batchMode ? 'check' : 'format_list_bulleted'} />}
-            </span>
+            <M3eIcon slot="icon" variant="rounded" name={batchMode ? 'check' : 'format_list_bulleted'} />
             {batchMode ? '完成' : '批量'}
           </M3eButton>
         </div>
       </div>
 
       {/* High-Signal Bookshelf Overview Tiles */}
+      {/* Bento KPI cards (BotGateway overview style) */}
       {items.length > 0 && (
-        <div className="m3-grid-stats">
-          <M3eCard variant="outlined">
-            <div slot="content" className="m3-stat-tile">
-              <span className="m3-stat-label">藏书 · {groups.length} 分组</span>
-              <span className="m3-stat-value">{shelfMetrics.total}</span>
-            </div>
-          </M3eCard>
-          <M3eCard variant="outlined">
-            <div slot="content" className="m3-stat-tile">
-              <span className="m3-stat-label">在读 · 已读 {shelfMetrics.finished}</span>
-              <span className="m3-stat-value">{shelfMetrics.reading}</span>
-            </div>
-          </M3eCard>
-          <M3eCard variant="outlined">
-            <div slot="content" className="m3-stat-tile">
-              <span className="m3-stat-label">已全本离线</span>
-              <span className="m3-stat-value">{shelfMetrics.cached}</span>
-            </div>
-          </M3eCard>
-          <M3eCard
-            variant="outlined"
-            actionable={shelfMetrics.interrupted > 0}
-            className={shelfMetrics.interrupted > 0 ? 'm3-stat-attention' : undefined}
+        <section className="lgw-bento-kpi" aria-label="书架概览">
+          <LgwKpiCard
+            label={`藏书 · ${groups.length} 分组`}
+            value={shelfMetrics.total}
+            icon="menu_book"
+            shape="4-leaf-clover"
+            tone="primary"
+            meta={<><span className="lgw-kpi-badge on">藏书 {shelfMetrics.total}</span><span>未读 {shelfMetrics.unread} 本</span></>}
+            onClick={() => { setSelectedGroup('all'); setStatusFilter('all'); setSearchQuery('') }}
+          />
+          <LgwKpiCard
+            label="在读"
+            value={shelfMetrics.reading}
+            icon="import_contacts"
+            shape="9-sided-cookie"
+            tone="secondary"
+            meta={<><span className="lgw-kpi-badge on">在读 {shelfMetrics.reading}</span><span>已读 {shelfMetrics.finished} 本</span></>}
+            onClick={() => setStatusFilter(statusFilter === 'reading' ? 'all' : 'reading')}
+          />
+          <LgwKpiCard
+            label="已全本离线"
+            value={shelfMetrics.cached}
+            icon="cloud_download"
+            shape="4-sided-cookie"
+            tone="tertiary"
+            meta={<><span className={shelfMetrics.cached > 0 ? "lgw-kpi-badge on" : "lgw-kpi-badge off"}>{shelfMetrics.cached > 0 ? "可离线" : "未缓存"}</span><span>全本离线可读</span></>}
+          />
+          <LgwKpiCard
+            label={shelfMetrics.interrupted > 0 ? '需处理异常' : (shelfMetrics.updated > 0 ? '有新章节' : '未读')}
+            value={shelfMetrics.interrupted > 0 ? shelfMetrics.interrupted : (shelfMetrics.updated > 0 ? shelfMetrics.updated : shelfMetrics.unread)}
+            icon={shelfMetrics.interrupted > 0 ? 'warning' : 'schedule'}
+            shape="flower"
+            tone="origin"
+            meta={<span>{shelfMetrics.interrupted > 0 ? '点击查看异常书籍' : shelfMetrics.updated > 0 ? '有目录更新' : '点击筛出未读'}</span>}
             onClick={() => {
-              if (shelfMetrics.interrupted > 0) setStatusFilter('attention')
+              if (shelfMetrics.interrupted > 0) {
+                setStatusFilter(statusFilter === 'attention' ? 'all' : 'attention')
+              } else {
+                setStatusFilter(statusFilter === 'unread' ? 'all' : 'unread')
+              }
             }}
-          >
-            <div slot="content" className="m3-stat-tile">
-              <span className="m3-stat-label">
-                {shelfMetrics.interrupted > 0 ? '需处理异常' : shelfMetrics.updated > 0 ? '有新章节' : '未读'}
-              </span>
-              <span className="m3-stat-value">
-                {shelfMetrics.interrupted > 0
-                  ? shelfMetrics.interrupted
-                  : shelfMetrics.updated > 0
-                    ? shelfMetrics.updated
-                    : shelfMetrics.unread}
-              </span>
-            </div>
-          </M3eCard>
-        </div>
+          />
+        </section>
       )}
 
       {/* Continue Reading Strip */}
-      {continueReading.length > 0 && (
-        <div className="m3-stack m3-gap-2">
-          <span className="m3-body-xs m3-muted m3-strong">继续阅读</span>
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 260px), 1fr))',
-              gap: 10,
-            }}
-          >
+      {/* Continue Reading Strip (horizontal scroll on mobile) */}
+      {continueReading.length > 0 && !batchMode && (
+        <div className="lgw-continue-section">
+          <div className="lgw-section-head">
+            <span className="lgw-section-title">继续阅读</span>
+          </div>
+          <div className="lgw-continue-grid">
             {continueReading.map(item => {
               const total = item.catalogChapters || item.totalChapters || 0
               const current = total > 0 ? Math.min(total, (item.chapterIndex ?? 0) + 1) : 0
               const pct = total > 0 ? Math.round((current / total) * 100) : 0
-              const readTime = formatRelativeTime(item.lastReadAt)
               return (
                 <M3eCard
                   key={`${item.sourceId}\u0000${item.bookUrl}`}
                   variant="filled"
-                  actionable={true}
-                  className="m3-card m3-card-filled"
+                  className="lgw-continue-card"
+                  style={{ cursor: 'pointer' }}
                   onClick={e => {
-                    const path = e.composedPath ? e.composedPath() : [e.target]
-                    for (const n of path) {
-                      if (n === e.currentTarget) break
-                      if (n instanceof HTMLElement) {
-                        if (
-                          n.closest(
-                            'm3e-button, m3e-icon-button, m3e-switch, m3e-checkbox, m3e-dropdown, m3e-menu, m3e-slider, m3e-filter-chip, m3e-assist-chip',
-                          ) ||
-                          n.tagName === 'BUTTON' ||
-                          n.tagName === 'INPUT' ||
-                          (n.tagName === 'A' && n.getAttribute('href'))
-                        )
-                          return
-                      }
-                    }
+                    if (isShelfInteractiveTarget(e)) return
                     onOpenBook(item)
                   }}
                 >
-                  <div slot="content" className="m3-card-body">
-                    <div className="m3-row m3-gap-3">
-                      <div style={{ width: 44 }} className="legado-cover-frame">
-                        <BookCover coverKey={item.coverKey} coverUrl={item.coverUrl} name={item.name} />
-                      </div>
-                      <div className="m3-stack m3-flex-1 m3-gap-1">
-                        <div className="m3-between m3-gap-1-5">
-                          <span className="m3-title-sm m3-truncate">{item.name}</span>
-                          {readTime && <span className="m3-body-xs m3-muted m3-shrink-0">{readTime}</span>}
-                        </div>
-                        <span className="m3-body-xs m3-muted m3-truncate">
-                          {current > 0 ? `第 ${current}/${total || '?'} 章` : '未开始'}
-                          {total > 0 ? ` · ${pct}%` : ''}
-                          {item.author ? ` · ${item.author}` : ''}
-                        </span>
-                        {total > 0 && (
-                          <M3eLinearProgressIndicator
-                            variant="flat"
-                            mode="determinate"
-                            value={pct}
-                            max={100}
-                            style={{ width: '100%' }}
-                          />
-                        )}
-                      </div>
-                      <M3eIcon variant="rounded" name="chevron_right" />
+                  <div className="lgw-continue-body">
+                    <div className="lgw-continue-cover legado-cover-frame">
+                      <BookCover coverKey={item.coverKey} coverUrl={item.coverUrl} name={item.name} />
                     </div>
+                    <div className="m3-stack" style={{ flex: 1, minWidth: 0, gap: 4 }}>
+                      <span className="m3-title-sm m3-truncate">{item.name}</span>
+                      <span className="m3-body-xs m3-muted m3-truncate">
+                        {current > 0 ? `第 ${current}/${total || '?'} 章` : '未开始'}
+                        {total > 0 ? ` · ${pct}%` : ''}
+                        {item.author ? ` · ${item.author}` : ''}
+                      </span>
+                      {total > 0 && (
+                        <M3eLinearProgressIndicator
+                          variant="flat"
+                          mode="determinate"
+                          value={pct}
+                          max={100}
+                          style={{ width: '100%', '--m3e-linear-progress-indicator-thickness': '3px' } as CSSProperties}
+                        />
+                      )}
+                    </div>
+                    <M3eIcon variant="rounded" name="chevron_right" />
                   </div>
                 </M3eCard>
               )
@@ -986,173 +1056,7 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
       />
 
       {/* Group Chips + Search/Sort/View Controls */}
-      <div className="m3-stack m3-gap-4">
-        <div className="m3-between m3-gap-2">
-          <div
-            role="group"
-            className="m3-chip-set-inline m3-chip-set-scrollable m3-flex-1"
-            aria-label="书架分组筛选"
-          >
-            {[
-              {
-                key: 'all',
-                label: `全部 (${groupCounts.all})`,
-                selected: selectedGroup === 'all',
-                onClick: () => setSelectedGroup('all'),
-              },
-              {
-                key: '__ungrouped__',
-                label: `未分组 (${groupCounts.ungrouped})`,
-                selected: selectedGroup === '__ungrouped__',
-                onClick: () => setSelectedGroup('__ungrouped__'),
-              },
-              ...groups.map(g => ({
-                key: String(g.id),
-                label: `${g.name} (${g.bookCount})`,
-                selected: selectedGroup === g.name,
-                onClick: () => setSelectedGroup(g.name),
-              })),
-            ].map(item => (
-              <M3eFilterChip
-                key={item.key}
-                selected={item.selected}
-                onBeforeInput={event => event.preventDefault()}
-                onClick={item.onClick}
-              >
-                {item.label}
-              </M3eFilterChip>
-            ))}
-          </div>
-          <M3eIconButton
-            variant="standard"
-            size="extra-small"
-            title="管理分组"
-            aria-label="管理分组"
-            className="m3-icon-btn m3-icon-btn-sm"
-            onClick={e => {
-              if (e.defaultPrevented) return
-              setManagingGroups(true)
-            }}
-          >
-            <M3eIcon variant="rounded" name="settings" />
-          </M3eIconButton>
-        </div>
-
-        <div className="m3-shelf-filter-bar">
-          <div
-            role="group"
-            className="m3-chip-set-inline"
-            aria-label="阅读状态筛选"
-          >
-            {(
-              [
-                ['all', '全部'],
-                ['reading', '在读'],
-                ['unread', '未读'],
-                ['finished', '已读'],
-                ...(statusCounts.attention > 0 || statusFilter === 'attention'
-                  ? [['attention', '需处理'] as const]
-                  : []),
-              ] as ReadonlyArray<readonly ['all' | 'unread' | 'reading' | 'finished' | 'attention', string]>
-            )
-              .map(([key, label]) => ({
-                key,
-                label: `${label} ${statusCounts[key]}`,
-                selected: statusFilter === key,
-                onClick: () => setStatusFilter(key),
-              }))
-              .map(item => (
-                <M3eFilterChip
-                  key={item.key}
-                  selected={item.selected}
-                  onBeforeInput={event => event.preventDefault()}
-                  onClick={item.onClick}
-                >
-                  {item.label}
-                </M3eFilterChip>
-              ))}
-          </div>
-
-          <div className="m3-shelf-controls">
-            <M3eSearchBar
-              className="m3-filter-search m3-shelf-search"
-              clearable
-              clearLabel="清空"
-              onClear={() => setSearchQuery('')}
-            >
-              <M3eIcon slot="leading" variant="rounded" name="search" />
-              <input
-                slot="input"
-                type="search"
-                aria-label="筛选书名、作者或书源"
-                placeholder="书名、作者或书源"
-                value={searchQuery}
-                autoComplete="off"
-                onChange={event => setSearchQuery(event.currentTarget.value)}
-              />
-            </M3eSearchBar>
-            <div className="m3-shelf-sort-view">
-              <M3eDropdown
-                label="排序"
-                value={sortMode}
-                aria-label="排序方式"
-                hideSubscript="always"
-                className="m3-filter-field m3-shelf-sort"
-                onChange={e => {
-                  const value = (e.currentTarget as M3eDropdownElement).value
-                  const nextValue = typeof value === 'string' ? value : ''
-                  if (nextValue !== sortMode) {
-                    setSortMode((nextValue as ShelfSortMode) || 'lastRead')
-                  }
-                }}
-              >
-                {(
-                  [
-                    { value: 'lastRead', label: '最近阅读' },
-                    { value: 'latestUpdate', label: '最近更新' },
-                    { value: 'progress', label: '阅读进度' },
-                    { value: 'name', label: '书名排序' },
-                  ] as Array<{ value: string; label: string; disabled?: boolean }>
-                ).map(opt => (
-                  <M3eOption key={opt.value} value={opt.value} disabled={opt.disabled}>
-                    {opt.label}
-                  </M3eOption>
-                ))}
-              </M3eDropdown>
-              <M3eSegmentedButton className="m3-connected-group" aria-label="视图切换">
-                {(
-                  [
-                    { value: 'grid', label: '网格', icon: <M3eIcon variant="rounded" name="grid_view" /> },
-                    { value: 'list', label: '列表', icon: <M3eIcon variant="rounded" name="format_list_bulleted" /> },
-                  ] as ReadonlyArray<{
-                    value: ShelfViewMode
-                    label: string
-                    icon?: ReactNode
-                    disabled?: boolean
-                  }>
-                ).map(option => (
-                  <M3eButtonSegment
-                    key={option.value}
-                    value={option.value}
-                    checked={option.value === viewMode}
-                    disabled={option.disabled}
-                    onBeforeInput={e => e.preventDefault()}
-                    onClick={() => {
-                      if (option.disabled) return
-                      if (option.value !== viewMode) {
-                        handleViewModeChange(option.value)
-                      }
-                    }}
-                  >
-                    {option.icon ? <span slot="icon">{option.icon}</span> : null}
-                    {option.label}
-                  </M3eButtonSegment>
-                ))}
-              </M3eSegmentedButton>
-            </div>
-          </div>
-        </div>
-      </div>
+      
 
       {message && (
         <M3eCallout variant="tertiary" role="status">
@@ -1228,45 +1132,28 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
         )}
 
       {/* Shelf Items */}
-      {items.length === 0 && !message ? (
-        <M3eCard variant="filled" className="m3-card m3-empty-card">
-          <div slot="content" className="m3-card-body m3-empty-card-body">
-            <div className="m3-empty">
-              <div className="m3-empty-icon">{<M3eIcon variant="rounded" name="menu_book" />}</div>
-              <div className="m3-empty-title">{t('shelf.emptyTitle', '书架为空')}</div>
-              <div className="m3-empty-action">
-                {
-                  <M3eButton
-                    variant="filled"
-                    size="small"
-                    type="button"
-                    className="m3-btn"
-                    onClick={e => {
-                      if (e.defaultPrevented) return
-                      openUploadDialog()
-                    }}
-                  >
-                    <span slot="icon" className="m3-slot-icon">
-                      {<M3eIcon variant="rounded" name="upload" />}
-                    </span>
-                    导入本地书籍
-                  </M3eButton>
-                }
-              </div>
-            </div>
-          </div>
-        </M3eCard>
-      ) : visibleItems.length === 0 ? (
-        <M3eCard variant="filled" className="m3-card m3-empty-card">
-          <div slot="content" className="m3-card-body m3-empty-card-body">
-            <div className="m3-empty">
-              <div className="m3-empty-icon">{<M3eIcon variant="rounded" name="search" />}</div>
-              <div className="m3-empty-title">{t('shelf.emptyFilterTitle', '无匹配书籍')}</div>
-            </div>
-          </div>
-        </M3eCard>
-      ) : viewMode === 'list' ? (
-        <div className="m3-stack m3-gap-2-5">
+      {items.length === 0 && !message ? <LgwEmptyState
+          icon="menu_book"
+          shape="soft-burst"
+          title={t('shelf.emptyTitle', '书架为空')}
+          description="在找书页搜索并加入书架，或直接导入本地 TXT / EPUB 书籍。"
+          action={
+            <M3eButton variant="filled" type="button" onClick={() => openUploadDialog()}>
+              <M3eIcon slot="icon" variant="rounded" name="upload" />
+              导入本地书籍
+            </M3eButton>
+          }
+        /> : visibleItems.length === 0 ? <LgwEmptyState
+          icon="search"
+          shape="4-leaf-clover"
+          title={t('shelf.emptyFilterTitle', '无匹配书籍')}
+          description="尝试清空搜索关键词或切换分组、阅读状态筛选。"
+          action={
+            <M3eButton variant="tonal" type="button" onClick={() => { setSearchQuery(''); setStatusFilter('all'); setSelectedGroup('all') }}>
+              重置筛选
+            </M3eButton>
+          }
+        /> : viewMode === 'list' ? <div className="m3-stack m3-gap-2-5">
           {visibleItems.map(item => {
             const itemKey = `${item.sourceId}\u0000${item.bookUrl}`
             const isSelected = selectedKeys.has(itemKey)
@@ -1294,20 +1181,16 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
               <M3eCard
                 key={itemKey}
                 variant="outlined"
-                actionable
                 aria-label={batchMode ? `选择《${item.name}》` : `阅读《${item.name}》`}
-                aria-pressed={batchMode ? isSelected : undefined}
                 className={[
-                  'm3-card',
-                  'm3-card-outlined',
+                  'lgw-entity-card',
                   isSelected && 'm3-card-selected',
                 ]
                   .filter(Boolean)
                   .join(' ')}
                 style={
                   {
-                    '--legado-card-border-color':
-                      !isSelected && item.updateError ? 'var(--md-sys-color-error)' : undefined,
+                    cursor: 'pointer',
                     '--m3e-outlined-card-outline-color':
                       !isSelected && item.updateError ? 'var(--md-sys-color-error)' : undefined,
                   } as CSSProperties
@@ -1332,10 +1215,10 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
                   else onOpenBook(item)
                 }}
               >
-                <div slot="content" className="m3-card-body">
-                  <div className="m3-row" style={{ alignItems: 'flex-start', gap: 14 }}>
+                <div className="lgw-entity-header">
+                  <div className="lgw-entity-title-row" style={{ alignItems: 'flex-start' }}>
                     {batchMode && (
-                      <span onClick={e => e.stopPropagation()} style={{ paddingTop: 2 }}>
+                      <span onClick={e => e.stopPropagation()} style={{ paddingTop: 8 }}>
                         <M3eCheckbox
                           checked={isSelected}
                           onBeforeInput={e => e.preventDefault()}
@@ -1347,135 +1230,89 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
                         />
                       </span>
                     )}
-
-                    <div
-                      className="legado-cover-frame"
-                      style={{ width: 64 }}
-                    >
+                    <div className="legado-cover-frame lgw-list-cover">
                       <BookCover coverKey={item.coverKey} coverUrl={item.coverUrl} name={item.name} />
                       <ShelfKindTag bookKind={item.bookKind} local={isLocalBook(item)} />
                     </div>
-
-                    <div className="m3-stack m3-flex-1 m3-gap-1-5">
-                      <div className="m3-between m3-wrap m3-gap-2">
-                        <div className="m3-row" style={{ gap: 8, flex: 1, minWidth: 160 }}>
-                          <span className="m3-title-md m3-truncate">
-                            {item.name}
-                          </span>
-                          {item.lastCheckCount > 0 && (
-                            <M3eBadge className="m3-tag m3-tag-filled m3-tag-primary">+{item.lastCheckCount} 新章</M3eBadge>
-                          )}
-                        </div>
-                        <div className="m3-row m3-gap-1-5">
-                          {lastReadLabel && <span className="m3-body-xs m3-muted">读于 {lastReadLabel}</span>}
-                          {lastUpdateLabel && (
-                            <span className="m3-body-xs m3-muted">· 更于 {lastUpdateLabel}</span>
-                          )}
-                        </div>
-                      </div>
-
-                      <div className="m3-row-wrap m3-gap-1-5">
-                        <span className="m3-body-xs m3-muted">
-                          {item.author || t('common.unknownAuthor', '未知作者')} · {srcLabel}
-                        </span>
-                        {item.groupName && (
-                          <M3eBadge className="m3-tag m3-tag-outlined m3-tag-neutral">{item.groupName}</M3eBadge>
-                        )}
-                        {cacheMeta && (
-                          <M3eBadge
-                            className={[
-                              'm3-tag',
-                              'm3-tag-' + 'tonal',
-                              'm3-tag-' + cacheMeta.tone,
-                            ]
-                              .filter(Boolean)
-                              .join(' ')}
-                          >{cacheMeta.label}</M3eBadge>
-                        )}
-                        {item.canUpdate === false && !isLocalBook(item) && (
-                          <M3eBadge className="m3-tag m3-tag-tonal m3-tag-neutral">已停更</M3eBadge>
-                        )}
-                        {item.updateError && (
-                          <M3eBadge className="m3-tag m3-tag-tonal m3-tag-error">更新失败</M3eBadge>
-                        )}
-                      </div>
-
+                    <div className="lgw-entity-names" style={{ gap: 4 }}>
+                      <span className="lgw-entity-name">{item.name}</span>
+                      <span className="lgw-entity-sub m3-truncate" title={`${item.author || '未知作者'} · ${srcLabel}`}>
+                        {item.author || t('common.unknownAuthor', '未知作者')} · {srcLabel}
+                      </span>
                       {item.latestChapterTitle && (
                         <span className="m3-body-xs m3-muted m3-truncate" title={item.latestChapterTitle}>
                           最新：{item.latestChapterTitle}
                         </span>
                       )}
-
-                      <div className="m3-row m3-gap-2-5">
-                        <div style={{ flex: 1, maxWidth: 260 }}>
-                          <M3eLinearProgressIndicator
-                            variant={(isCaching ? 'wavy' : 'flat') === 'flat' ? 'flat' : 'wavy'}
-                            mode="determinate"
-                            value={isCaching ? cachePct : readingPct}
-                            max={100}
-                            style={{ width: '100%' }}
-                          />
-                        </div>
-                        <span className="m3-body-xs m3-muted" style={{ fontVariantNumeric: 'tabular-nums' }}>
-                          {item.isReadFinished
-                            ? `已读完 (${readingTotal} 章)`
-                            : readingTotal > 0
-                              ? `第 ${readingChapter}/${readingTotal} 章 (${readingPct}%)`
-                              : '未开始'}
-                        </span>
-                      </div>
                     </div>
+                  </div>
+                  <div className="lgw-entity-header-side">
+                    {item.lastCheckCount > 0 && <StatusPill tone="primary">+{item.lastCheckCount} 新章</StatusPill>}
+                    {item.updateError ? <StatusPill tone="error">更新失败</StatusPill> : item.isReading ? <StatusPill tone="on">在读</StatusPill> : null}
+                  </div>
+                </div>
 
+                <div className="lgw-entity-body">
+                  <M3eChipSet>
+                    {item.groupName ? (
+                      <M3eChip variant="elevated">
+                        <M3eIcon slot="icon" variant="rounded" name="folder" />
+                        {item.groupName}
+                      </M3eChip>
+                    ) : null}
+                    {cacheMeta ? <M3eChip>{cacheMeta.label}</M3eChip> : null}
+                    {item.canUpdate === false && !isLocalBook(item) ? <M3eChip>已停更</M3eChip> : null}
+                  </M3eChipSet>
+                  <div className="lgw-progress-row">
+                    <M3eLinearProgressIndicator
+                      variant={isCaching ? 'wavy' : 'flat'}
+                      mode="determinate"
+                      value={isCaching ? cachePct : (item.isReadFinished ? 100 : readingPct)}
+                      max={100}
+                      style={{ flex: 1, minWidth: 80, '--m3e-linear-progress-indicator-thickness': '3px' } as CSSProperties}
+                    />
+                    <span className="m3-body-xs m3-muted" style={{ fontVariantNumeric: 'tabular-nums' }}>
+                      {item.isReadFinished
+                        ? `已读完 (${readingTotal} 章)`
+                        : readingTotal > 0
+                          ? `${readingChapter}/${readingTotal} 章 · ${readingPct}%`
+                          : '未开始'}
+                      {lastReadLabel ? ` · ${lastReadLabel}` : lastUpdateLabel ? ` · 更于${lastUpdateLabel}` : ''}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="lgw-entity-actions" onClick={e => e.stopPropagation()}>
+                  <div className="lgw-action-row">
                     {!batchMode && (
-                      <div className="m3-row" style={{ gap: 4, flexShrink: 0, alignSelf: 'center' }}>
-                        <M3eButton
-                          variant="tonal"
-                          size="extra-small"
-                          type="button"
-                          className="m3-btn m3-btn-xs"
-                          onClick={e => {
-                            if (e.defaultPrevented) return
-                            onOpenBook(item)
-                          }}
-                        >
-                          {item.isReading ? '继续' : '阅读'}
-                        </M3eButton>
-                        <M3eIconButton
-                          variant="standard"
-                          size="extra-small"
-                          title="书籍详情"
-                          aria-label="书籍详情"
-                          className="m3-icon-btn m3-icon-btn-sm"
-                          onClick={e => {
-                            if (e.defaultPrevented) return
-                            openDetailFromShelf(item, e.currentTarget as HTMLElement)
-                          }}
-                        >
-                          <M3eIcon variant="rounded" name="description" />
-                        </M3eIconButton>
-                        <M3eIconButton
-                          variant="standard"
-                          size="extra-small"
-                          title="书籍管理"
-                          aria-label="书籍管理"
-                          className="m3-icon-btn m3-icon-btn-sm"
-                          onClick={e => {
-                            if (e.defaultPrevented) return
-                            openManageFromShelf(item, e.currentTarget as HTMLElement)
-                          }}
-                        >
-                          <M3eIcon variant="rounded" name="more_horiz" />
-                        </M3eIconButton>
-                      </div>
+                      <M3eButton variant="tonal" size="small" type="button" onClick={() => onOpenBook(item)}>
+                        {item.isReading ? '继续阅读' : '阅读'}
+                      </M3eButton>
                     )}
                   </div>
+                  {!batchMode && (
+                    <div className="lgw-action-end">
+                      <M3eIconButton
+                        aria-label="书籍详情"
+                        title="书籍详情"
+                        onClick={e => openDetailFromShelf(item, e.currentTarget as HTMLElement)}
+                      >
+                        <M3eIcon variant="rounded" name="description" />
+                      </M3eIconButton>
+                      <M3eIconButton
+                        aria-label="书籍管理"
+                        title="书籍管理"
+                        onClick={e => openManageFromShelf(item, e.currentTarget as HTMLElement)}
+                      >
+                        <M3eIcon variant="rounded" name="more_horiz" />
+                      </M3eIconButton>
+                    </div>
+                  )}
                 </div>
               </M3eCard>
             )
           })}
-        </div>
-      ) : (
-        <div className="m3-grid-books">
+        </div> : <div className="m3-grid-books">
           {visibleItems.map(item => {
             const cacheMeta = cacheStatusMeta(item)
             const isCaching = item.cacheState === 'caching'
@@ -1503,12 +1340,9 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
               <M3eCard
                 key={itemKey}
                 variant="outlined"
-                actionable
-                aria-label={batchMode ? `选择《${item.name}》` : `阅读《${item.name}》`}
-                aria-pressed={batchMode ? isSelected : undefined}
                 className={[
-                  'm3-card',
-                  'm3-card-outlined',
+                  'lgw-entity-card',
+                  'lgw-book-grid-card',
                   isSelected && 'm3-card-selected',
                   'legado-book-card',
                 ]
@@ -1516,8 +1350,7 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
                   .join(' ')}
                 style={
                   {
-                    '--legado-card-border-color':
-                      !isSelected && item.updateError ? 'var(--md-sys-color-error)' : undefined,
+                    cursor: 'pointer',
                     '--m3e-outlined-card-outline-color':
                       !isSelected && item.updateError ? 'var(--md-sys-color-error)' : undefined,
                   } as CSSProperties
@@ -1542,57 +1375,24 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
                   else onOpenBook(item)
                 }}
               >
-                <div slot="content" className="m3-card-body">
-                  <div className="legado-book-card-body">
-                    {/* Cover */}
-                    <div className="legado-cover-frame">
+                <div className="lgw-entity-header">
+                  <div className="lgw-entity-title-row" style={{ alignItems: 'flex-start' }}>
+                    {batchMode && (
+                      <span onClick={e => e.stopPropagation()} style={{ paddingTop: 8 }}>
+                        <M3eCheckbox
+                          checked={isSelected}
+                          onBeforeInput={e => e.preventDefault()}
+                          aria-label={`选择《${item.name}》`}
+                          onClick={e => {
+                            if (e.defaultPrevented) return
+                            toggleSelectKey(itemKey)
+                          }}
+                        />
+                      </span>
+                    )}
+                    <div className="legado-cover-frame lgw-list-cover">
                       <BookCover coverKey={item.coverKey} coverUrl={item.coverUrl} name={item.name} />
                       <ShelfKindTag bookKind={item.bookKind} local={isLocalBook(item)} />
-
-                      {batchMode && (
-                        <div
-                          style={{ position: 'absolute', top: 6, left: 6, zIndex: 3 }}
-                          onClick={e => e.stopPropagation()}
-                        >
-                          <M3eCheckbox
-                            checked={isSelected}
-                            onBeforeInput={e => e.preventDefault()}
-                            aria-label={`选择《${item.name}》`}
-                            onClick={e => {
-                              if (e.defaultPrevented) return
-                              toggleSelectKey(itemKey)
-                            }}
-                          />
-                        </div>
-                      )}
-
-                      {!batchMode && item.lastCheckCount > 0 && (
-                        <M3eBadge
-                          className="m3-tag m3-tag-filled m3-tag-primary"
-                          style={{ position: 'absolute', top: 6, left: 6, zIndex: 3 }}
-                          aria-label={`新增 ${item.lastCheckCount} 章`}
-                        >{`+${item.lastCheckCount}`}</M3eBadge>
-                      )}
-
-                      {cacheMeta && (
-                        <M3eBadge
-                          className={['m3-tag', 'm3-tag-' + 'filled', 'm3-tag-' + cacheMeta.tone]
-                            .filter(Boolean)
-                            .join(' ')}
-                          style={
-                            {
-                              ...{
-                                position: 'absolute',
-                                bottom: isCaching ? 12 : 6,
-                                left: 6,
-                                zIndex: 2,
-                                maxWidth: 'calc(100% - 12px)',
-                              },
-                            } as CSSProperties
-                          }
-                        >{cacheMeta.label}</M3eBadge>
-                      )}
-
                       {isRefreshingItem && (
                         <div
                           style={{
@@ -1600,211 +1400,135 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
                             inset: 0,
                             zIndex: 4,
                             display: 'flex',
-                            flexDirection: 'column',
                             alignItems: 'center',
                             justifyContent: 'center',
-                            gap: 6,
-                            background: 'color-mix(in srgb, var(--legado-surface-elevated) 84%, transparent)',
+                            background: 'color-mix(in srgb, var(--legado-surface-elevated) 80%, transparent)',
                           }}
                         >
                           <M3eLoadingIndicator
                             variant="uncontained"
-                            aria-label="Loading"
-                            className="m3-loading-indicator"
+                            aria-label="刷新中"
                             style={
                               {
-                                '--m3e-loading-indicator-active-indicator-size': '22px',
-                                '--m3e-loading-indicator-container-size': '22px',
-                                width: '22px',
-                                height: '22px',
-                                flexShrink: 0,
+                                '--m3e-loading-indicator-active-indicator-size': '20px',
+                                '--m3e-loading-indicator-container-size': '20px',
+                                width: '20px',
+                                height: '20px',
                               } as CSSProperties
                             }
                           />
-                          <span className="m3-body-xs m3-strong">
-                            {refreshItemStatus?.state === 'running' ? '刷新中' : '排队中'}
-                          </span>
-                        </div>
-                      )}
-
-                      {isCaching && (
-                        <div
-                          style={{
-                            position: 'absolute',
-                            bottom: 0,
-                            left: 0,
-                            right: 0,
-                            zIndex: 3,
-                            lineHeight: 0,
-                          }}
-                        >
-                          <M3eLinearProgressIndicator
-                            variant="flat"
-                            mode="determinate"
-                            value={cachePct}
-                            max={100}
-                            style={{ width: '100%' }}
-                          />
                         </div>
                       )}
                     </div>
-
-                    {/* Rich Structured Metadata */}
-                    <div className="m3-stack" style={{ flex: 1, gap: 5 }}>
-                      <span
-                        className="m3-title-sm m3-truncate"
-                        title={item.name}
-                      >
-                        {item.name}
-                      </span>
-
-                      <span
-                        className="m3-body-xs m3-muted m3-truncate"
-                        title={`${item.author || '未知作者'} · ${srcLabel}`}
-                      >
+                    <div className="lgw-entity-names" style={{ gap: 4 }}>
+                      <span className="lgw-entity-name" title={item.name}>{item.name}</span>
+                      <span className="lgw-entity-sub m3-truncate" title={`${item.author || '未知作者'} · ${srcLabel}`}>
                         {item.author || '未知作者'} · {srcLabel}
                       </span>
-
-                      {item.latestChapterTitle && (
-                        <span className="m3-body-xs m3-muted m3-truncate" title={item.latestChapterTitle}>
-                          最新：{item.latestChapterTitle}
-                        </span>
-                      )}
-
-                      {/* Reading Progress Bar + Numbers */}
-                      <div className="m3-stack" style={{ gap: 3, marginTop: 'auto', paddingTop: 2 }}>
-                        <div className="m3-between m3-gap-1">
-                          <span
-                            className="m3-body-xs m3-muted"
-                            style={{ fontVariantNumeric: 'tabular-nums' }}
-                          >
-                            {item.isReadFinished
-                              ? '已读完'
-                              : readingTotal > 0
-                                ? `${readingChapter}/${readingTotal} 章 · ${readingPct}%`
-                                : '未读'}
-                          </span>
-                          {timeLabel && <span className="m3-body-xs m3-muted">{timeLabel}</span>}
-                        </div>
-                        {readingTotal > 0 && (
-                          <M3eLinearProgressIndicator
-                            variant="flat"
-                            mode="determinate"
-                            value={item.isReadFinished ? 100 : readingPct}
-                            max={100}
-                            style={{ width: '100%' }}
-                          />
-                        )}
-                      </div>
-
-                      {/* Status / Group / Error Chips */}
-                      <div className="m3-row-wrap m3-gap-1">
-                        {item.groupName && (
-                          <M3eBadge className="m3-tag m3-tag-outlined m3-tag-neutral">{item.groupName}</M3eBadge>
-                        )}
-                        {item.canUpdate === false && !isLocalBook(item) && (
-                          <M3eBadge className="m3-tag m3-tag-tonal m3-tag-neutral">停更</M3eBadge>
-                        )}
-                        {item.updateError && (
-                          <M3eBadge className="m3-tag m3-tag-tonal m3-tag-error">更新失败</M3eBadge>
-                        )}
-                      </div>
-
-                      {(item.cacheState === 'failed' || item.cacheState === 'paused') && !batchMode && (
-                        <M3eButton
-                          variant="tonal"
-                          size="extra-small"
-                          type="button"
-                          data-tone="danger"
-                          className="m3-btn m3-btn-xs m3-btn-full"
-                          style={{ width: '100%' }}
-                          onClick={e => {
-                            if (e.defaultPrevented) return
-                            e.stopPropagation()
-                            openManageFromShelf(item, e.currentTarget as HTMLElement)
-                          }}
-                        >
-                          <span slot="icon" className="m3-slot-icon">
-                            {<M3eIcon variant="rounded" name="warning" />}
-                          </span>
-                          {item.cacheError || '缓存中断'}
-                        </M3eButton>
-                      )}
-
-                      {item.updateError && !batchMode && canRefreshBook(item) && (
-                        <M3eButton
-                          variant="tonal"
-                          size="extra-small"
-                          type="button"
-                          disabled={refreshRunning || !refreshableBookKeys.has(itemKey)}
-                          data-tone="danger"
-                          className="m3-btn m3-btn-xs m3-btn-full"
-                          style={{ width: '100%' }}
-                          onClick={e => {
-                            if (e.defaultPrevented || refreshRunning || !refreshableBookKeys.has(itemKey))
-                              return
-                            e.stopPropagation()
-                            void refreshBooks([item], { onlyFinished: false, concurrency: 1 })
-                          }}
-                        >
-                          <span slot="icon" className="m3-slot-icon">
-                            {<M3eIcon variant="rounded" name="refresh" />}
-                          </span>
-                          重试目录
-                        </M3eButton>
-                      )}
                     </div>
+                  </div>
+                  {item.lastCheckCount > 0 && !batchMode ? (
+                    <StatusPill tone="primary">+{item.lastCheckCount}</StatusPill>
+                  ) : item.updateError ? (
+                    <StatusPill tone="error">异常</StatusPill>
+                  ) : item.isReading ? (
+                    <StatusPill tone="on">在读</StatusPill>
+                  ) : null}
+                </div>
 
-                    {/* Card Actions */}
+                <div className="lgw-entity-body lgw-book-grid-body">
+                  {(item.groupName || cacheMeta || item.canUpdate === false) ? (
+                    <M3eChipSet className="lgw-book-mini-chips">
+                      {item.groupName ? (
+                        <M3eChip variant="elevated">
+                          <M3eIcon slot="icon" variant="rounded" name="folder" />
+                          {item.groupName}
+                        </M3eChip>
+                      ) : null}
+                      {cacheMeta ? <M3eChip>{cacheMeta.label}</M3eChip> : null}
+                      {item.canUpdate === false && !isLocalBook(item) ? <M3eChip>停更</M3eChip> : null}
+                    </M3eChipSet>
+                  ) : null}
+
+                  {item.latestChapterTitle ? (
+                    <span className="lgw-entity-sub m3-truncate" title={item.latestChapterTitle}>
+                      最新：{item.latestChapterTitle}
+                    </span>
+                  ) : null}
+
+                  <div className="lgw-progress-col">
+                    {readingTotal > 0 && (
+                      <M3eLinearProgressIndicator
+                        variant={isCaching ? 'wavy' : 'flat'}
+                        mode="determinate"
+                        value={isCaching ? cachePct : (item.isReadFinished ? 100 : readingPct)}
+                        max={100}
+                        style={{ width: '100%', '--m3e-linear-progress-indicator-thickness': '3px' } as CSSProperties}
+                      />
+                    )}
+                    <div className="m3-between m3-gap-1">
+                      <span className="m3-body-xs m3-muted" style={{ fontVariantNumeric: 'tabular-nums' }}>
+                        {item.isReadFinished
+                          ? '已读完'
+                          : readingTotal > 0
+                            ? `${readingChapter}/${readingTotal} 章 · ${readingPct}%`
+                            : '未读'}
+                      </span>
+                      {timeLabel && <span className="m3-body-xs m3-muted">{timeLabel}</span>}
+                    </div>
+                  </div>
+
+                  {(item.cacheState === 'failed' || item.cacheState === 'paused') && !batchMode && (
+                    <M3eButton
+                      variant="tonal"
+                      size="small"
+                      type="button"
+                      className="m3-btn-danger"
+                      onClick={e => {
+                        e.stopPropagation()
+                        openManageFromShelf(item, e.currentTarget as HTMLElement)
+                      }}
+                    >
+                      <M3eIcon slot="icon" variant="rounded" name="warning" />
+                      缓存中断
+                    </M3eButton>
+                  )}
+                </div>
+
+                <div className="lgw-entity-actions" onClick={e => e.stopPropagation()}>
+                  <div className="lgw-action-row">
                     {!batchMode && (
-                      <div className="m3-row legado-book-card-actions m3-gap-0-5">
-                        <M3eButton
-                          variant="tonal"
-                          size="extra-small"
-                          type="button"
-                          className="m3-btn m3-btn-xs legado-book-card-read-btn"
-                          onClick={e => {
-                            if (e.defaultPrevented) return
-                            onOpenBook(item)
-                          }}
-                        >
-                          {item.isReading ? '继续阅读' : '阅读'}
-                        </M3eButton>
+                      <M3eButton variant="tonal" size="small" type="button" onClick={() => onOpenBook(item)}>
+                        <M3eIcon slot="icon" variant="rounded" name="menu_book" />
+                        {item.isReading ? '继续阅读' : '开始阅读'}
+                      </M3eButton>
+                    )}
+                  </div>
+                  <div className="lgw-action-end">
+                    {!batchMode && (
+                      <>
                         <M3eIconButton
-                          variant="standard"
-                          size="extra-small"
-                          title="书籍详情"
                           aria-label="书籍详情"
-                          className="m3-icon-btn m3-icon-btn-sm"
-                          onClick={e => {
-                            if (e.defaultPrevented) return
-                            openDetailFromShelf(item, e.currentTarget as HTMLElement)
-                          }}
+                          title="书籍详情"
+                          onClick={e => openDetailFromShelf(item, e.currentTarget as HTMLElement)}
                         >
                           <M3eIcon variant="rounded" name="description" />
                         </M3eIconButton>
                         <M3eIconButton
-                          variant="standard"
-                          size="extra-small"
-                          title="书籍管理"
                           aria-label="书籍管理"
-                          className="m3-icon-btn m3-icon-btn-sm"
-                          onClick={e => {
-                            if (e.defaultPrevented) return
-                            openManageFromShelf(item, e.currentTarget as HTMLElement)
-                          }}
+                          title="书籍管理"
+                          onClick={e => openManageFromShelf(item, e.currentTarget as HTMLElement)}
                         >
                           <M3eIcon variant="rounded" name="more_horiz" />
                         </M3eIconButton>
-                      </div>
+                      </>
                     )}
                   </div>
                 </div>
               </M3eCard>
             )
           })}
-        </div>
-      )}
+        </div>}
 
       {/* Floating Batch Toolbar */}
       {batchMode && (

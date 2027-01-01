@@ -126,7 +126,7 @@ export function BookExportModal({ item, onClose }: Props) {
 
           {format === 'txt' ? (
             <div className="m3-grid-2">
-              <M3eDropdown
+              <M3eDropdown floatLabel="always"
                 label="文件编码"
                 value={charset}
                 aria-label="文件编码"

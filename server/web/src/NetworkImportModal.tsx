@@ -241,7 +241,7 @@ export const NetworkImportModal: React.FC<NetworkImportModalProps> = ({
           {groupOpen && (
             <M3eCard variant="outlined" className="m3-card">
               <div slot="content" className="m3-grid-2">
-                <M3eDropdown
+                <M3eDropdown floatLabel="always"
                   label="目标分组"
                   value={groupChoice}
                   aria-label="目标分组"

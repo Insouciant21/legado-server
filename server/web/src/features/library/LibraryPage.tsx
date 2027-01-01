@@ -7,6 +7,8 @@ import { M3eButton } from '@m3e/react/button'
 import { M3eSearchBar } from '@m3e/react/search'
 import { M3eIcon } from '@m3e/react/icon'
 import { M3eCard } from '@m3e/react/card'
+import { M3eChip, M3eChipSet } from '@m3e/react/chips'
+import { LgwEmptyState, StatusPill, MenuFilterButton } from '../../ui/EntityPrimitives'
 import { M3eCheckbox } from '@m3e/react/checkbox'
 import { M3eDialog } from '@m3e/react/dialog'
 import { M3eIconButton } from '@m3e/react/icon-button'
@@ -400,51 +402,15 @@ function BookDetailModal({
     <>
       <M3eDialog
         open
-        className="m3-dialog m3-dialog-xl m3-book-detail  "
+        className="lgw-dialog lgw-dialog-xl"
+        dismissible
+        closeLabel={t('common.close', '关闭')}
         disableClose={childDialogOpen}
         onClosed={handleClose}
       >
-        <div slot="header" className="m3-dialog-header-slot">
-          {
-            <div className="m3-between">
-              <span className="m3-clamp-2" title={book.details.name}>
-                {book.details.name}
-              </span>
-              <div className="m3-row m3-shrink-0">
-                {canLogin && (
-                  <M3eButton
-                    variant="text"
-                    size="extra-small"
-                    type="button"
-                    disabled={loading}
-                    className="m3-btn m3-btn-xs"
-                    onClick={e => {
-                      if (e.defaultPrevented || loading) return
-                      setLoginOpen(true)
-                    }}
-                  >
-                    <span slot="icon" className="m3-slot-icon">
-                      {<M3eIcon variant="rounded" name="key" />}
-                    </span>
-                    {t('source.loginButton', '登录')}
-                  </M3eButton>
-                )}
-                <M3eIconButton
-                  variant="standard"
-                  size="extra-small"
-                  aria-label={t('common.close', '关闭')}
-                  className="m3-icon-btn m3-icon-btn-sm"
-                  onClick={e => {
-                    if (e.defaultPrevented) return
-                    handleClose?.()
-                  }}
-                >
-                  <M3eIcon variant="rounded" name="close" />
-                </M3eIconButton>
-              </div>
-            </div>
-          }
-        </div>
+        <span slot="header" className="lgw-dialog-title-row" title={book.details.name}>
+            {book.details.name}
+          </span>
         <div className="m3-dialog-body">
           <div className="m3-stack m3-gap-4">
             <div className="m3-row-wrap" style={{ alignItems: 'flex-start', gap: 16 }}>
@@ -475,81 +441,7 @@ function BookDetailModal({
                     最新：{book.details.lastChapter || latestChapter!.title}
                   </span>
                 )}
-                <div className="m3-row-wrap" style={{ paddingTop: 4 }}>
-                  <M3eButton
-                    variant={inShelf ? 'tonal' : 'filled'}
-                    size="small"
-                    type="button"
-                    disabled={shelfBusy || inShelf === null || loading || Boolean(error)}
-                    className="m3-btn m3-btn-sm"
-                    onClick={e => {
-                      if (
-                        e.defaultPrevented ||
-                        shelfBusy ||
-                        inShelf === null ||
-                        loading ||
-                        Boolean(error) ||
-                        false
-                      )
-                        return
-                      if (inShelf) {
-                        onOpenShelf()
-                      } else {
-                        toggleShelf()
-                      }
-                    }}
-                  >
-                    <span slot="icon" className="m3-slot-icon">
-                      {<M3eIcon variant="rounded" name={inShelf ? 'check' : 'add'} />}
-                    </span>
-                    {inShelf ? '在书架中' : '加入书架'}
-                  </M3eButton>
-                  <M3eButton
-                    variant="outlined"
-                    size="small"
-                    type="button"
-                    loading={cacheBusy}
-                    disabled={loading || Boolean(error) || cacheBusy || shelfBusy}
-                    data-tone="neutral"
-                    className="m3-btn m3-btn-sm"
-                    onClick={e => {
-                      if (
-                        e.defaultPrevented ||
-                        loading ||
-                        Boolean(error) ||
-                        cacheBusy ||
-                        shelfBusy ||
-                        cacheBusy
-                      )
-                        return
-                      if ((book.details.bookKind ?? 'novel') === 'novel') setCacheConcurrencyOpen(true)
-                      else void cacheBook()
-                    }}
-                  >
-                    <M3eLoadingIndicator slot="loading-indicator" />
-                    <span slot="icon" className="m3-slot-icon">
-                      {<M3eIcon variant="rounded" name="cloud_download" />}
-                    </span>
-                    {cacheBusy ? t('shelf.startingCache', '启动中...') : '缓存全本'}
-                  </M3eButton>
-                  <M3eButton
-                    variant="text"
-                    size="small"
-                    type="button"
-                    disabled={loading || Boolean(error) || book.chapters.length === 0}
-                    className="m3-btn m3-btn-sm"
-                    onClick={e => {
-                      if (e.defaultPrevented || loading || Boolean(error) || book.chapters.length === 0)
-                        return
-                      onRead(book)
-                    }}
-                  >
-                    <span slot="icon" className="m3-slot-icon">
-                      {<M3eIcon variant="rounded" name="auto_stories" />}
-                    </span>
-                    阅读
-                  </M3eButton>
-                </div>
+                
               </div>
             </div>
 
@@ -604,9 +496,9 @@ function BookDetailModal({
                       {book.details.intro.length > 120 && (
                         <M3eButton
                           variant="text"
-                          size="extra-small"
+                          
                           type="button"
-                          className="m3-btn m3-btn-xs"
+                          
                           style={{ alignSelf: 'flex-start' }}
                           onClick={e => {
                             if (e.defaultPrevented) return
@@ -672,6 +564,84 @@ function BookDetailModal({
             )}
           </div>
         </div>
+
+<div slot="actions" className="lgw-dialog-actions lgw-detail-footer">
+            <div className="lgw-action-row">
+              {canLogin && (
+                <M3eButton variant="tonal" type="button" disabled={loading} onClick={() => setLoginOpen(true)}>
+                  <M3eIcon slot="icon" variant="rounded" name="key" />
+                  {t('source.loginButton', '登录')}
+                </M3eButton>
+              )}
+            </div>
+            <div className="lgw-dialog-actions-end">
+
+                  <M3eButton
+                    variant={inShelf ? 'tonal' : 'filled'}
+                    type="button"
+                    disabled={shelfBusy || inShelf === null || loading || Boolean(error)}
+                    onClick={e => {
+                      if (
+                        e.defaultPrevented ||
+                        shelfBusy ||
+                        inShelf === null ||
+                        loading ||
+                        Boolean(error) ||
+                        false
+                      )
+                        return
+                      if (inShelf) {
+                        onOpenShelf()
+                      } else {
+                        toggleShelf()
+                      }
+                    }}
+                  >
+                    <M3eIcon variant="rounded" name={inShelf ? 'check' : 'add'} />
+                    {inShelf ? '在书架中' : '加入书架'}
+                  </M3eButton>
+                  <M3eButton
+                    variant="outlined"
+                    type="button"
+                    loading={cacheBusy}
+                    disabled={loading || Boolean(error) || cacheBusy || shelfBusy}
+                    onClick={e => {
+                      if (
+                        e.defaultPrevented ||
+                        loading ||
+                        Boolean(error) ||
+                        cacheBusy ||
+                        shelfBusy ||
+                        cacheBusy
+                      )
+                        return
+                      if ((book.details.bookKind ?? 'novel') === 'novel') setCacheConcurrencyOpen(true)
+                      else void cacheBook()
+                    }}
+                  >
+                    <M3eLoadingIndicator slot="loading-indicator" />
+                    <M3eIcon variant="rounded" name="cloud_download" />
+                    {cacheBusy ? t('shelf.startingCache', '启动中...') : '缓存全本'}
+                  </M3eButton>
+                  <M3eButton
+                    variant="filled"
+                    type="button"
+                    disabled={loading || Boolean(error) || book.chapters.length === 0}
+                    onClick={e => {
+                      if (e.defaultPrevented || loading || Boolean(error) || book.chapters.length === 0)
+                        return
+                      onRead(book)
+                    }}
+                  >
+                    <M3eIcon variant="rounded" name="auto_stories" />
+                    阅读
+                  </M3eButton>
+                
+              <M3eButton variant="text" type="button" onClick={handleClose}>
+                关闭
+              </M3eButton>
+            </div>
+          </div>
       </M3eDialog>
 
       {loginOpen && (
@@ -767,22 +737,33 @@ export default function LibraryPage({
 
   return (
     <div className="m3-stack" style={{ gap: 18 }}>
-      <div className={`m3-stack${isInitialLanding ? ' m3-search-landing' : ''}`} style={{ gap: 14 }}>
-        <div className="m3-page-toolbar">
-          <SearchBox
+      <div className="m3-stack" style={{ gap: 18, minWidth: 0 }}>
+        <div className="lgw-view-toolbar">
+          <div className="lgw-view-toolbar-left">
+            <div className="lgw-search-form-wrap">
+              <SearchBox
             keyword={search.keyword}
             loading={search.loading}
             onChange={search.setKeyword}
             onSubmit={() => search.startSearch()}
             onStop={search.stopSearch}
           />
-          <M3eBadge className="m3-tag m3-tag-tonal m3-tag-neutral">{t('library.enabledSourceTag', '{{enabled}} / {{total}} 已启用', {
+            </div>
+            <StatusPill tone={enabledSources > 0 ? 'on' : 'off'}>
+              {t('library.enabledSourceTag', '{{enabled}} / {{total}} 已启用', {
                 enabled: enabledSources,
                 total: scopeSources.length,
-              })}</M3eBadge>
+              })}
+            </StatusPill>
+          </div>
+          <M3eButton variant="tonal" type="button" onClick={() => setShowScopePicker(true)}>
+            <M3eIcon slot="icon" variant="rounded" name="tune" />
+            搜索范围
+          </M3eButton>
         </div>
 
-        <SearchScopeBar
+        <div className="lgw-scope-bar-row">
+          <SearchScopeBar
           groups={sourceGroups}
           sources={scopeSources}
           selectedGroups={search.selectedGroups}
@@ -809,7 +790,29 @@ export default function LibraryPage({
           }}
           onOpenPicker={() => setShowScopePicker(true)}
         />
+        </div>
       </div>
+
+      {isInitialLanding && (
+        <LgwEmptyState
+          icon="import_contacts"
+          shape="4-leaf-clover"
+          title="搜索全网书源，找到你想读的书"
+          description={`将从已选范围（${search.selectedGroups.length || search.selectedSourceIds.length ? '自定义书源分组' : `${enabledSources} 个已启用书源`}）并发检索，结果按书名与作者自动聚合、去重。`}
+          action={
+            <>
+              <M3eButton variant="tonal" type="button" onClick={() => setShowScopePicker(true)}>
+                <M3eIcon slot="icon" variant="rounded" name="tune" />
+                调整书源范围
+              </M3eButton>
+              <M3eButton variant="outlined" type="button" onClick={onOpenShelf}>
+                <M3eIcon slot="icon" variant="rounded" name="library_books" />
+                前往书架
+              </M3eButton>
+            </>
+          }
+        />
+      )}
 
       {showScopePicker && (
         <SearchScopePickerModal
@@ -821,9 +824,9 @@ export default function LibraryPage({
       )}
 
       {(search.loading || search.stopped) && (
-        <M3eCard variant="outlined" className="m3-card">
-          <div slot="content" className="m3-stack m3-gap-2">
-            <span className="m3-body-xs m3-muted">
+        <div className="lgw-progress-banner" role="status">
+          <div className="m3-stack m3-gap-2">
+            <span className="m3-body-sm m3-muted">
               {search.stopped
                 ? `已停止 · ${groups.length} 本`
                 : `${groups.length} 本 · ${completed}/${total} 书源` +
@@ -840,18 +843,16 @@ export default function LibraryPage({
               />
             )}
           </div>
-        </M3eCard>
+        </div>
       )}
 
       {searchFinished && groups.length === 0 && (
-        <M3eCard variant="filled" className="m3-card m3-empty-card">
-          <div slot="content" className="m3-card-body m3-empty-card-body">
-            <div className="m3-empty">
-              <div className="m3-empty-icon">{<M3eIcon variant="rounded" name="search" />}</div>
-              <div className="m3-empty-title">{t('library.noMatches', '没有匹配结果')}</div>
-            </div>
-          </div>
-        </M3eCard>
+        <LgwEmptyState
+          icon="search"
+          shape="4-leaf-clover"
+          title={t('library.noMatches', '没有匹配结果')}
+          description="尝试更换关键词、减少过滤条件，或检查已启用书源是否可用。"
+        />
       )}
 
       {search.sourceFailures.length > 0 && (
@@ -885,11 +886,10 @@ export default function LibraryPage({
 
       {groups.length > 0 && (
         <div className="m3-stack m3-gap-3-5">
-          <M3eCard variant="outlined" className="m3-card">
-            <div slot="content" aria-label={t('library.filterResults', '筛选搜索结果')}>
-              <div className="m3-row-wrap m3-gap-2-5">
+          <div className="lgw-view-toolbar" aria-label={t('library.filterResults', '筛选搜索结果')}>
+              <div className="lgw-view-toolbar-left">
                 <M3eSearchBar
-                  className="m3-filter-search m3-results-search"
+                  className="lgw-search-bar"
                   clearable
                   clearLabel="清空"
                   onClear={() => search.setFilters(current => ({ ...current, query: '' }))}
@@ -897,7 +897,7 @@ export default function LibraryPage({
                   <M3eIcon slot="leading" variant="rounded" name="search" />
                   <input
                     slot="input"
-                    type="search"
+                    type="text"
                     aria-label={t('library.filterPlaceholder', '筛选结果')}
                     placeholder={t('library.filterPlaceholder', '筛选结果')}
                     value={search.filters.query}
@@ -908,75 +908,44 @@ export default function LibraryPage({
                     }}
                   />
                 </M3eSearchBar>
-                <M3eDropdown
+                <MenuFilterButton<SortMode>
                   label={t('library.sortLabel', '排序')}
                   value={search.filters.sortMode}
-                  aria-label={t('library.sortLabel', '排序')}
-                  hideSubscript="always"
-                  className="m3-filter-field"
-                  style={{ width: 140 }}
-                  onChange={e => {
-                    const value = (e.currentTarget as M3eDropdownElement).value
-                    const nextValue = typeof value === 'string' ? value : ''
-                    if (nextValue !== search.filters.sortMode) {
-                      search.setFilters(current => ({
-                        ...current,
-                        sortMode: (nextValue as SortMode) || 'smart',
-                      }))
-                    }
+                  icon="sort"
+                  options={[
+                    { value: 'smart', label: t('library.sortSmart', '智能排序') },
+                    { value: 'sources', label: t('library.sortSources', '书源最多') },
+                    { value: 'exact', label: t('library.sortExact', '精准优先') },
+                    { value: 'name', label: t('library.sortName', '书名 A-Z') },
+                  ]}
+                  onSelect={nextValue => {
+                    search.setFilters(current => ({
+                      ...current,
+                      sortMode: nextValue || 'smart',
+                    }))
                   }}
-                >
-                  {(
-                    [
-                      { value: 'smart', label: t('library.sortSmart', '智能排序') },
-                      { value: 'sources', label: t('library.sortSources', '书源最多') },
-                      { value: 'exact', label: t('library.sortExact', '精准优先') },
-                      { value: 'name', label: t('library.sortName', '书名 A-Z') },
-                    ] as Array<{ value: string; label: string; disabled?: boolean }>
-                  ).map(opt => (
-                    <M3eOption key={opt.value} value={opt.value} disabled={opt.disabled}>
-                      {opt.label}
-                    </M3eOption>
-                  ))}
-                </M3eDropdown>
-                <M3eDropdown
+                />
+                <MenuFilterButton<string>
                   label={t('library.minSourcesLabel', '最少书源')}
+                  prefixLabel={t('library.minSourcesLabel', '书源数')}
                   value={String(search.filters.minimumSources)}
-                  aria-label={t('header.sources', '书源')}
-                  hideSubscript="always"
-                  className="m3-filter-field"
-                  style={{ width: 132 }}
-                  onChange={e => {
-                    const value = (e.currentTarget as M3eDropdownElement).value
-                    const nextValue = typeof value === 'string' ? value : ''
-                    if (nextValue !== String(search.filters.minimumSources)) {
-                      search.setFilters(current => ({
-                        ...current,
-                        minimumSources: Number(nextValue || 1) as SearchFilters['minimumSources'],
-                      }))
-                    }
+                  options={[
+                    { value: '1', label: t('common.all', '全部') },
+                    { value: '2', label: t('library.minSources2', '≥ 2 源') },
+                    { value: '3', label: t('library.minSources3', '≥ 3 源') },
+                  ]}
+                  onSelect={nextValue => {
+                    search.setFilters(current => ({
+                      ...current,
+                      minimumSources: Number(nextValue || 1) as SearchFilters['minimumSources'],
+                    }))
                   }}
-                >
-                  {(
-                    [
-                      { value: '1', label: t('common.all', '全部书源数') },
-                      { value: '2', label: t('library.minSources2', '≥ 2 源') },
-                      { value: '3', label: t('library.minSources3', '≥ 3 源') },
-                    ] as Array<{ value: string; label: string; disabled?: boolean }>
-                  ).map(opt => (
-                    <M3eOption key={opt.value} value={opt.value} disabled={opt.disabled}>
-                      {opt.label}
-                    </M3eOption>
-                  ))}
-                </M3eDropdown>
+                />
                 <label className="m3-control-label">
                   <M3eCheckbox
                     checked={search.filters.withIntro}
                     onBeforeInput={e => e.preventDefault()}
-                    onClick={e => {
-                      if (e.defaultPrevented) return
-                      search.setFilters(current => ({ ...current, withIntro: !search.filters.withIntro }))
-                    }}
+                    onClick={() => search.setFilters(current => ({ ...current, withIntro: !current.withIntro }))}
                   />
                   <span>{t('library.withIntro', '有简介')}</span>
                 </label>
@@ -984,51 +953,38 @@ export default function LibraryPage({
                   <M3eCheckbox
                     checked={search.filters.withCover}
                     onBeforeInput={e => e.preventDefault()}
-                    onClick={e => {
-                      if (e.defaultPrevented) return
-                      search.setFilters(current => ({ ...current, withCover: !search.filters.withCover }))
-                    }}
+                    onClick={() => search.setFilters(current => ({ ...current, withCover: !current.withCover }))}
                   />
                   <span>{t('library.withCover', '有封面')}</span>
                 </label>
+              </div>
+
+              <div className="lgw-view-toolbar-actions">
+                <span className="m3-body-sm m3-muted">
+                  {visibleGroups.length}{hasFilters ? ` / ${groups.length}` : ''} 本
+                </span>
                 {hasFilters && (
                   <M3eButton
                     variant="text"
-                    size="extra-small"
                     type="button"
-                    data-tone="neutral"
-                    className="m3-btn m3-btn-xs"
-                    onClick={e => {
-                      if (e.defaultPrevented) return
-                      search.setFilters({
-                        query: '',
-                        minimumSources: 1,
-                        withIntro: false,
-                        withCover: false,
-                        sortMode: 'smart',
-                      })
-                    }}
+                    onClick={() => search.setFilters({
+                      query: '',
+                      minimumSources: 1,
+                      withIntro: false,
+                      withCover: false,
+                      sortMode: 'smart',
+                    })}
                   >
                     重置
                   </M3eButton>
                 )}
               </div>
             </div>
-          </M3eCard>
 
-          <div className="m3-between">
-            <span className="m3-body-sm m3-muted">
-              {visibleGroups.length}
-              {hasFilters ? ` / ${groups.length}` : ''} 本
-            </span>
-          </div>
+          
 
           <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 310px), 1fr))',
-              gap: 12,
-            }}
+            className="lgw-card-grid"
           >
             {visibleGroups.map(group => {
               const isExact = isExactMatch(group, search.keyword)
@@ -1043,7 +999,7 @@ export default function LibraryPage({
                   key={group.key}
                   variant="outlined"
                   actionable={!search.detailLoading}
-                  className="m3-card m3-card-outlined"
+                  className="lgw-entity-card"
                   style={
                     {
                       '--legado-card-border-color': isExact ? 'var(--md-sys-color-primary)' : undefined,
@@ -1071,46 +1027,58 @@ export default function LibraryPage({
                     if (!search.detailLoading) void search.openGroup(group)
                   }}
                 >
-                  <div slot="content" className="m3-card-body">
-                    <div className="m3-row" style={{ alignItems: 'flex-start', gap: 12 }}>
-                      <div style={{ width: 64 }} className="legado-cover-frame">
-                        <BookCover coverUrl={coverUrl} name={group.name} />
-                      </div>
-                      <div className="m3-stack" style={{ flex: 1, gap: 5 }}>
-                        <div className="m3-row m3-gap-1-5">
-                          <span className="m3-title-sm m3-truncate m3-flex-1">
+                  <>
+                    <div className="lgw-entity-header">
+                      <div className="lgw-entity-title-row" style={{ alignItems: 'flex-start' }}>
+                        <div className="lgw-search-result-cover legado-cover-frame">
+                          <BookCover coverUrl={coverUrl} name={group.name} />
+                        </div>
+                        <div className="lgw-entity-names" style={{ gap: 4 }}>
+                          <span className="lgw-entity-name">
                             <HighlightText text={group.name} keyword={search.keyword} />
                           </span>
-                          {isExact && (
-                            <M3eBadge className="m3-tag m3-tag-tonal m3-tag-primary">精准</M3eBadge>
-                          )}
-                          {isPopular && (
-                            <M3eBadge className="m3-tag m3-tag-tonal m3-tag-warning">{group.sources.length} 源</M3eBadge>
-                          )}
+                          <span className="lgw-entity-sub">
+                            <HighlightText
+                              text={group.author || t('common.unknownAuthor', '未知作者')}
+                              keyword={search.keyword}
+                            />
+                          </span>
                         </div>
-                        <span className="m3-body-xs m3-muted m3-truncate">
-                          <HighlightText
-                            text={group.author || t('common.unknownAuthor', '未知作者')}
-                            keyword={search.keyword}
-                          />
-                          {!isPopular && ` · ${group.sources.length} 源`}
-                        </span>
-                        {(kind || wordCount) && (
-                          <div className="m3-row-wrap m3-gap-1">
-                            {kind && (
-                              <M3eBadge className="m3-tag m3-tag-tonal m3-tag-neutral">{kind}</M3eBadge>
-                            )}
-                            {wordCount && (
-                              <M3eBadge className="m3-tag m3-tag-tonal m3-tag-neutral">{wordCount}</M3eBadge>
-                            )}
-                          </div>
-                        )}
-                        {lastChapter && (
-                          <span className="m3-body-xs m3-muted m3-truncate">{lastChapter}</span>
-                        )}
+                      </div>
+                      {isExact ? (
+                        <StatusPill tone="primary">精准</StatusPill>
+                      ) : isPopular ? (
+                        <StatusPill tone="secondary">{group.sources.length} 源</StatusPill>
+                      ) : null}
+                    </div>
+
+                    <div className="lgw-entity-body">
+                      {(kind || wordCount) && (
+                        <M3eChipSet>
+                          {kind ? <M3eChip variant="elevated">{kind}</M3eChip> : null}
+                          {wordCount ? <M3eChip>{wordCount}</M3eChip> : null}
+                          <M3eChip>{group.sources.length} 个可用源</M3eChip>
+                        </M3eChipSet>
+                      )}
+                      {lastChapter && (
+                        <p className="lgw-entity-desc" style={{ WebkitLineClamp: 1 }}>最新：{lastChapter}</p>
+                      )}
+                    </div>
+
+                    <div className="lgw-entity-actions" onClick={e => e.stopPropagation()}>
+                      <div className="lgw-action-row">
+                        <M3eButton variant="tonal" size="small" type="button" disabled={search.detailLoading} onClick={() => { if (!search.detailLoading) void search.openGroup(group) }}>
+                          <M3eIcon slot="icon" variant="rounded" name="description" />
+                          详情与书源
+                        </M3eButton>
+                      </div>
+                      <div className="lgw-action-end">
+                        <M3eIconButton aria-label={`查看 ${group.name}`} disabled={search.detailLoading} onClick={() => { if (!search.detailLoading) void search.openGroup(group) }}>
+                          <M3eIcon variant="rounded" name="chevron_right" />
+                        </M3eIconButton>
                       </div>
                     </div>
-                  </div>
+                    </>
                 </M3eCard>
               )
             })}

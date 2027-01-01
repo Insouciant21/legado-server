@@ -10,7 +10,6 @@ import { M3eExpansionPanel } from '@m3e/react/expansion-panel'
 import { M3eFormField } from '@m3e/react/form-field'
 import { M3eTextarea, type M3eTextareaElement } from '@m3e/react/textarea'
 import { M3eIconButton } from '@m3e/react/icon-button'
-import { M3eLoadingIndicator } from '@m3e/react/loading-indicator'
 import { M3eMenuTrigger, M3eMenu, M3eMenuGap, M3eMenuItem } from '@m3e/react/menu'
 import { M3eOption } from '@m3e/react/option'
 import { M3eButtonSegment, M3eSegmentedButton } from '@m3e/react/segmented-button'
@@ -45,6 +44,7 @@ import {
   SourceTabId,
 } from './sourceSchema'
 import { openMenuOnArrowDown } from '../../ui/menuKeyboard'
+import { StatusPill } from '../../ui/EntityPrimitives'
 
 type EditorMode = 'form' | 'json'
 
@@ -164,25 +164,27 @@ function CodeModal({
 export function SourceEditor({
   selected,
   isCreating,
-  listCollapsed,
-  onToggleListCollapsed,
   onSaved,
   onCreated,
   onDeleted,
   onOpenLogin,
   onBack,
   onDirtyChange,
+  inDialog,
+  onCloseDialog,
+  onRequestLogin,
 }: {
   selected: SourceSummary | null
   isCreating: boolean
-  listCollapsed: boolean
-  onToggleListCollapsed: () => void
   onSaved: () => void
   onCreated: (created: SourceRecord) => void
   onDeleted: () => void
   onOpenLogin?: (source: SourceSummary) => void
   onBack?: () => void
   onDirtyChange?: (dirty: boolean) => void
+  inDialog?: boolean
+  onCloseDialog?: () => void
+  onRequestLogin?: (source: SourceSummary) => void
 }) {
   const menuId = useId()
   const { t } = useTranslation()
@@ -199,6 +201,10 @@ export function SourceEditor({
   const [expandedField, setExpandedField] = useState<SourceFieldSpec | null>(null)
   const [showDebugModal, setShowDebugModal] = useState(false)
   const [showVariableModal, setShowVariableModal] = useState(false)
+  const [dialogOpen, setDialogOpen] = useState(true)
+  const isDirtyCheckingRef = useRef(false)
+  const savingRef = useRef(saving)
+  savingRef.current = saving
 
   const isDirty = rawText !== savedText
   const isDirtyRef = useRef(isDirty)
@@ -314,26 +320,64 @@ export function SourceEditor({
     }
   }, [isCreating, onCreated, onSaved, rawText, record, saving, selected, t])
 
+  const dialogClosingRef = useRef(false)
+  const dialogElRef = useRef<HTMLElement | null>(null)
+  const pendingClosedActionRef = useRef<'saved' | 'deleted' | null>(null)
+
+  const closeEditorDialogNow = useCallback(() => {
+    dialogClosingRef.current = true
+    setDialogOpen(false)
+    const host = dialogElRef.current as unknown as { hide?: () => Promise<void> } | null
+    if (host && typeof host.hide === 'function') void host.hide()
+  }, [])
+
+  const handleDialogSave = useCallback(async () => {
+    if (dialogClosingRef.current) return
+    const saved = await save()
+    if (saved) {
+      pendingClosedActionRef.current = 'saved'
+      closeEditorDialogNow()
+    }
+  }, [save, closeEditorDialogNow])
+
+  const requestDialogClose = async () => {
+    if (dialogClosingRef.current || isDirtyCheckingRef.current || savingRef.current) return
+    if (isDirtyRef.current) {
+      isDirtyCheckingRef.current = true
+      let confirmed = false
+      try {
+        confirmed = await confirmDialog({
+          title: '放弃未保存修改',
+          message: '当前书源有未保存的修改，确定放弃吗？',
+          confirmLabel: '放弃',
+          tone: 'danger',
+        })
+      } finally {
+        isDirtyCheckingRef.current = false
+      }
+      if (!confirmed) return
+    }
+    closeEditorDialogNow()
+  }
+
+
   // Ctrl+S / Cmd+S 保存快捷键（模态弹窗或确认框打开时暂停，防止穿透触发保存）
   useEffect(() => {
-    if (!selected && !isCreating) return
-    const hasOpenModalDialog = () => {
-      if (isConfirmDialogOpen()) return true
-      for (const dlg of document.querySelectorAll('m3e-dialog')) {
-        if (dlg.shadowRoot?.querySelector('dialog[open]')) return true
-      }
-      return false
-    }
+    if (!inDialog) return
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
-        if (hasOpenModalDialog()) return
+        if (isConfirmDialogOpen() || !dialogOpen) return
+        const openDialogs = Array.from(document.querySelectorAll('m3e-dialog')).filter(dlg =>
+          dlg.shadowRoot?.querySelector('dialog[open]'),
+        )
+        if (openDialogs.some(dlg => !dlg.hasAttribute('data-source-editor-dialog'))) return
         e.preventDefault()
-        void save()
+        void handleDialogSave()
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [selected, isCreating, save])
+  }, [inDialog, dialogOpen, handleDialogSave])
 
   // 对齐 Android：调试 / 登录 / 设置源变量前若有改动先自动保存
   const ensureSavedThen = async (action: (id: string) => void) => {
@@ -435,7 +479,12 @@ export function SourceEditor({
     try {
       await api.remove(selected.id)
       toast.success(`已删除“${selected.name}”`)
-      onDeleted()
+      if (inDialog) {
+        pendingClosedActionRef.current = 'deleted'
+        closeEditorDialogNow()
+      } else {
+        onDeleted()
+      }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : '删除失败')
     }
@@ -571,462 +620,103 @@ export function SourceEditor({
     )
   }
 
-  return (
+  const modeSegmented = (
+    <M3eSegmentedButton className="m3-connected-group" aria-label="编辑模式">
+      {(
+        [
+          { value: 'form', label: '表单' },
+          { value: 'json', label: 'JSON' },
+        ] as ReadonlyArray<{ value: EditorMode; label: string }>
+      ).map(option => (
+        <M3eButtonSegment
+          key={option.value}
+          value={option.value}
+          checked={option.value === mode}
+          onBeforeInput={e => e.preventDefault()}
+          onClick={() => {
+            if (option.value !== mode) handleModeChange(option.value)
+          }}
+        >
+          {option.label}
+        </M3eButtonSegment>
+      ))}
+    </M3eSegmentedButton>
+  )
+
+  const moreMenu = (
     <>
-      <M3eCard variant="outlined" className="m3-card m3-card-outlined m3-source-editor-card">
-        <div slot="content" className="m3-card-body">
-          <div className="m3-stack">
-            {/* 顶部工具栏：标题与更多菜单同行，操作按钮独立成行，避免窄屏出现孤立的更多按钮 */}
-            <div className="m3-source-editor-header">
-              <div className="m3-source-header-top">
-                {onBack && (
-                  <div className="m3-mobile-only">
-                    <M3eIconButton
-                      variant="standard"
-                      size="extra-small"
-                      title="返回列表"
-                      aria-label="返回列表"
-                      className="m3-icon-btn m3-icon-btn-sm"
-                      onClick={e => {
-                        if (e.defaultPrevented) return
-                        onBack?.()
-                      }}
-                    >
-                      <M3eIcon variant="rounded" name="arrow_back" />
-                    </M3eIconButton>
-                  </div>
-                )}
-                <div className="m3-desktop-only">
-                  <M3eIconButton
-                    variant="standard"
-                    size="extra-small"
-                    toggle
-                    selected={listCollapsed}
-                    title={listCollapsed ? '展开书源列表' : '收起书源列表'}
-                    aria-label={listCollapsed ? '展开书源列表' : '收起书源列表'}
-                    className="m3-icon-btn m3-icon-btn-sm"
-                    onClick={e => {
-                      if (e.defaultPrevented) return
-                      onToggleListCollapsed?.()
-                    }}
-                  >
-                    <M3eIcon variant="rounded" name="view_sidebar" />
-                  </M3eIconButton>
-                </div>
-                <div className="m3-stack m3-flex-1 m3-gap-0-5">
-                  <div className="m3-row-wrap m3-gap-1-5">
-                    <span className="m3-title-md m3-truncate">{currentName || '未命名书源'}</span>
-                    {isDirty && (
-                      <M3eBadge className="m3-tag m3-tag-tonal m3-tag-warning">未保存</M3eBadge>
-                    )}
-                    {!enabledFlag && (
-                      <M3eBadge className="m3-tag m3-tag-tonal m3-tag-neutral">停用</M3eBadge>
-                    )}
-                  </div>
-                  {currentUrl && (
-                    <span className="m3-body-xs m3-muted m3-mono m3-truncate">{currentUrl}</span>
-                  )}
-                </div>
-                <div className="m3-source-header-more">
-                  <M3eIconButton
-                    variant="standard"
-                    size="extra-small"
-                    title="更多操作"
-                    aria-label="更多操作"
-                    className="m3-icon-btn m3-icon-btn-sm"
-                    onKeyDown={openMenuOnArrowDown}
-                  >
-                    <M3eIcon variant="rounded" name="more_horiz" />
-                    <M3eMenuTrigger htmlFor={menuId} />
-                  </M3eIconButton>
-                  <M3eMenu id={menuId} positionX="before" positionY="below">
-                    {(
-                      [
-                        {
-                          key: 'variable',
-                          label: '设置源变量',
-                          icon: <M3eIcon variant="rounded" name="data_object" />,
-                          onClick: () => void ensureSavedThen(() => setShowVariableModal(true)),
-                        },
-                        {
-                          key: 'validate',
-                          label: '结构校验',
-                          icon: <M3eIcon variant="rounded" name="check_circle" />,
-                          onClick: () => void handleValidate(),
-                        },
-                        {
-                          key: 'copy',
-                          label: '复制 JSON',
-                          icon: <M3eIcon variant="rounded" name="content_copy" />,
-                          onClick: () => void handleCopyJson(),
-                        },
-                        {
-                          key: 'paste',
-                          label: '粘贴覆盖',
-                          icon: <M3eIcon variant="rounded" name="content_paste" />,
-                          onClick: () => void handlePasteJson(),
-                        },
-                        ...(!isCreating && selected
-                          ? [
-                              {
-                                key: 'clear-cookie',
-                                label: '清空登录与 Cookie',
-                                icon: <M3eIcon variant="rounded" name="cookie" />,
-                                onClick: () => void handleClearCookie(),
-                              },
-                              {
-                                key: 'delete',
-                                label: '删除书源',
-                                icon: <M3eIcon variant="rounded" name="delete" />,
-                                danger: true,
-                                onClick: () => void handleDelete(),
-                              },
-                            ]
-                          : []),
-                      ] as Array<{
-                        key: string
-                        label: string
-                        icon?: ReactNode
-                        danger?: boolean
-                        disabled?: boolean
-                        dividerBefore?: boolean
-                        onClick: () => void
-                      }>
-                    ).map(item => (
-                      <Fragment key={item.key}>
-                        {item.dividerBefore ? <M3eMenuGap /> : null}
-                        <M3eMenuItem
-                          disabled={item.disabled}
-                          className={item.danger ? 'm3-menu-item-danger' : undefined}
-                          onClick={() => {
-                            if (!item.disabled) item.onClick()
-                          }}
-                        >
-                          {item.icon ? (
-                            <span slot="icon" className="m3-menu-item-icon">
-                              {item.icon}
-                            </span>
-                          ) : null}
-                          {item.label}
-                        </M3eMenuItem>
-                      </Fragment>
-                    ))}
-                  </M3eMenu>
-                </div>
-              </div>
+      <M3eIconButton type="button" aria-label="更多操作" title="更多操作" onKeyDown={openMenuOnArrowDown}>
+        <M3eIcon variant="rounded" name="more_vert" />
+        <M3eMenuTrigger htmlFor={menuId} />
+      </M3eIconButton>
+      <M3eMenu id={menuId} positionX="before" positionY="below">
+        {(
+          [
+            {
+              key: 'variable',
+              label: '设置源变量',
+              icon: <M3eIcon variant="rounded" name="data_object" />,
+              onClick: () => void ensureSavedThen(() => setShowVariableModal(true)),
+            },
+            {
+              key: 'validate',
+              label: '结构校验',
+              icon: <M3eIcon variant="rounded" name="check_circle" />,
+              onClick: () => void handleValidate(),
+            },
+            {
+              key: 'copy',
+              label: '复制 JSON',
+              icon: <M3eIcon variant="rounded" name="content_copy" />,
+              onClick: () => void handleCopyJson(),
+            },
+            {
+              key: 'paste',
+              label: '粘贴覆盖',
+              icon: <M3eIcon variant="rounded" name="content_paste" />,
+              onClick: () => void handlePasteJson(),
+            },
+            ...(!isCreating && selected
+              ? [
+                  {
+                    key: 'clear-cookie',
+                    label: '清空登录与 Cookie',
+                    icon: <M3eIcon variant="rounded" name="cookie" />,
+                    onClick: () => void handleClearCookie(),
+                  },
+                  {
+                    key: 'delete',
+                    label: '删除书源',
+                    icon: <M3eIcon variant="rounded" name="delete" />,
+                    danger: true,
+                    dividerBefore: true,
+                    onClick: () => void handleDelete(),
+                  },
+                ]
+              : []),
+          ] as Array<{
+            key: string
+            label: string
+            icon?: ReactNode
+            danger?: boolean
+            dividerBefore?: boolean
+            onClick: () => void
+          }>
+        ).map(item => (
+          <Fragment key={item.key}>
+            {item.dividerBefore ? <M3eMenuGap /> : null}
+            <M3eMenuItem className={item.danger ? 'm3-menu-item-danger' : undefined} onClick={item.onClick}>
+              <span slot="icon" className="m3-menu-item-icon">{item.icon}</span>
+              {item.label}
+            </M3eMenuItem>
+          </Fragment>
+        ))}
+      </M3eMenu>
+    </>
+  )
 
-              <div className="m3-source-header-actions">
-                <M3eSegmentedButton className="m3-connected-group" aria-label="编辑模式">
-                  {(
-                    [
-                      { value: 'form', label: '表单' },
-                      { value: 'json', label: 'JSON' },
-                    ] as ReadonlyArray<{
-                      value: EditorMode
-                      label: string
-                      icon?: ReactNode
-                      disabled?: boolean
-                    }>
-                  ).map(option => (
-                    <M3eButtonSegment
-                      key={option.value}
-                      value={option.value}
-                      checked={option.value === mode}
-                      disabled={option.disabled}
-                      onBeforeInput={e => e.preventDefault()}
-                      onClick={() => {
-                        if (option.disabled) return
-                        if (option.value !== mode) {
-                          handleModeChange(option.value)
-                        }
-                      }}
-                    >
-                      {option.icon ? <span slot="icon">{option.icon}</span> : null}
-                      {option.label}
-                    </M3eButtonSegment>
-                  ))}
-                </M3eSegmentedButton>
-
-                <M3eButton
-                  variant="tonal"
-                  size="small"
-                  type="button"
-                  disabled={loading || saving}
-                  data-tone="neutral"
-                  className="m3-btn m3-btn-sm"
-                  onClick={e => {
-                    if (e.defaultPrevented || loading || saving) return
-                    void ensureSavedThen(() => setShowDebugModal(true))
-                  }}
-                >
-                  <span slot="icon" className="m3-slot-icon">
-                    {<M3eIcon variant="rounded" name="bug_report" />}
-                  </span>
-                  调试
-                </M3eButton>
-
-                {loginCapable && (
-                  <M3eButton
-                    variant="tonal"
-                    size="small"
-                    type="button"
-                    disabled={loading || saving}
-                    className="m3-btn m3-btn-sm"
-                    onClick={e => {
-                      if (e.defaultPrevented || loading || saving) return
-                      void ensureSavedThen(() => {
-                        if (selected) onOpenLogin?.(selected)
-                      })
-                    }}
-                  >
-                    <span slot="icon" className="m3-slot-icon">
-                      {<M3eIcon variant="rounded" name="key" />}
-                    </span>
-                    登录
-                  </M3eButton>
-                )}
-
-                <M3eButton
-                  variant="filled"
-                  size="small"
-                  type="button"
-                  loading={saving}
-                  disabled={loading}
-                  className="m3-btn m3-btn-sm"
-                  onClick={e => {
-                    if (e.defaultPrevented || loading || saving) return
-                    void save()
-                  }}
-                >
-                  <M3eLoadingIndicator slot="loading-indicator" />
-                  <span slot="icon" className="m3-slot-icon">
-                    {<M3eIcon variant="rounded" name="save" />}
-                  </span>
-                  保存
-                </M3eButton>
-              </div>
-            </div>
-
-            {status && (
-              <M3eCallout variant={status.isError ? 'error' : 'secondary'} role={status.isError ? 'alert' : 'status'}>
-                {status.message}
-              </M3eCallout>
-            )}
-
-            {loading ? (
-              <div className="m3-muted m3-body-sm" style={{ padding: '40px 0', textAlign: 'center' }}>
-                加载书源中…
-              </div>
-            ) : mode === 'form' && sourceObj ? (
-              <div className="m3-stack m3-gap-3-5">
-                {/* 元开关条（对齐 Android BookSourceEditActivity 顶部） */}
-                <M3eCard variant="outlined" className="m3-card">
-                  <div slot="content" className="m3-source-meta-bar">
-                    <div className="m3-source-switches">
-                      <label className="m3-control-label">
-                        <M3eSwitch
-                          checked={enabledFlag}
-                          onBeforeInput={e => e.preventDefault()}
-                          aria-label="启用"
-                          onClick={e => {
-                            if (e.defaultPrevented) return
-                            updateObject(patchTopLevelValue(sourceObj, 'enabled', !enabledFlag))
-                          }}
-                        />
-                        <span>{'启用'}</span>
-                      </label>
-                      <label className="m3-control-label">
-                        <M3eSwitch
-                          checked={exploreFlag}
-                          onBeforeInput={e => e.preventDefault()}
-                          aria-label="发现"
-                          onClick={e => {
-                            if (e.defaultPrevented) return
-                            updateObject(patchTopLevelValue(sourceObj, 'enabledExplore', !exploreFlag))
-                          }}
-                        />
-                        <span>{'发现'}</span>
-                      </label>
-                      <label className="m3-control-label">
-                        <M3eSwitch
-                          checked={cookieJarFlag}
-                          onBeforeInput={e => e.preventDefault()}
-                          aria-label="CookieJar"
-                          onClick={e => {
-                            if (e.defaultPrevented) return
-                            updateObject(patchTopLevelValue(sourceObj, 'enabledCookieJar', !cookieJarFlag))
-                          }}
-                        />
-                        <span>{'CookieJar'}</span>
-                      </label>
-                    </div>
-                    <div className="m3-source-type-select">
-                      <M3eDropdown
-                        label="书源类型"
-                        value={sourceTypeVal}
-                        aria-label="书源类型"
-                        hideSubscript="always"
-                        className="m3-filter-field"
-                        onChange={e => {
-                          const value = (e.currentTarget as M3eDropdownElement).value
-                          const nextValue = typeof value === 'string' ? value : ''
-                          if (nextValue !== sourceTypeVal) {
-                            const num = Number.parseInt(nextValue, 10)
-                            updateObject(
-                              patchTopLevelValue(sourceObj, 'bookSourceType', Number.isFinite(num) ? num : 0),
-                            )
-                          }
-                        }}
-                      >
-                        {(
-                          SOURCE_TYPE_OPTIONS as Array<{ value: string; label: string; disabled?: boolean }>
-                        ).map(opt => (
-                          <M3eOption key={opt.value} value={opt.value} disabled={opt.disabled}>
-                            {opt.label}
-                          </M3eOption>
-                        ))}
-                      </M3eDropdown>
-                    </div>
-                  </div>
-                </M3eCard>
-
-                {/* 6 个规则分栏（对齐 Android） */}
-                <div className="m3-tabs-wrap">
-                  <M3eTabs className="m3-tabs" variant="secondary" stretch={false}>
-                    {(
-                      SOURCE_TABS.map(tab => {
-                        const filled = countTabFilled(sourceObj, tab)
-                        return {
-                          value: tab.id,
-                          label: filled > 0 ? `${tab.label} (${filled})` : tab.label,
-                        }
-                      }) as ReadonlyArray<{ value: string; label: string; icon?: ReactNode; badge?: number }>
-                    ).map(tabItem => (
-                      <M3eTab
-                        key={tabItem.value}
-                        selected={tabItem.value === activeTab}
-                        onClick={() => {
-                          if (tabItem.value !== activeTab) {
-                            setActiveTab(tabItem.value as SourceTabId)
-                          }
-                        }}
-                      >
-                        {tabItem.icon ? (
-                          <span slot="icon" className="m3-tab-icon">
-                            {tabItem.icon}
-                          </span>
-                        ) : null}
-                        {tabItem.label}
-                        {typeof tabItem.badge === 'number' && tabItem.badge > 0 ? (
-                          <M3eBadge className="m3-tab-badge">{tabItem.badge > 99 ? '99+' : tabItem.badge}</M3eBadge>
-                        ) : null}
-                      </M3eTab>
-                    ))}
-                  </M3eTabs>
-                </div>
-
-                {/* 当前分栏：常用字段 */}
-                <div className="m3-source-field-grid">{primaryFields.map(renderField)}</div>
-
-                {/* 当前分栏：高级字段折叠区 */}
-                {advancedFields.length > 0 && (
-                  <M3eExpansionPanel
-                    key={currentTabSpec.id}
-                    open={isAdvancedOpen}
-                    onOpening={() => setAdvancedOpen(prev => ({ ...prev, [currentTabSpec.id]: true }))}
-                    onClosing={() => setAdvancedOpen(prev => ({ ...prev, [currentTabSpec.id]: false }))}
-                  >
-                    <span slot="header">高级字段 ({advancedFilledCount}/{advancedFields.length})</span>
-                    <div className="m3-source-field-grid">{advancedFields.map(renderField)}</div>
-                  </M3eExpansionPanel>
-                )}
-              </div>
-            ) : (
-              /* 原始 JSON 源码模式 */
-              <div className="m3-stack m3-gap-2">
-                <div className="m3-between m3-wrap m3-gap-2">
-                  <div className="m3-row-wrap m3-gap-1-5">
-                    {parsed.error ? (
-                      <M3eBadge className="m3-tag m3-tag-tonal m3-tag-error">JSON 语法错误</M3eBadge>
-                    ) : (
-                      <M3eBadge className="m3-tag m3-tag-tonal m3-tag-success">JSON 有效</M3eBadge>
-                    )}
-                    <span className="m3-body-xs m3-muted m3-mono">{rawText.length} 字符</span>
-                  </div>
-                  <div className="m3-row m3-gap-1-5">
-                    <M3eButton
-                      variant="text"
-                      size="extra-small"
-                      type="button"
-                      data-tone="neutral"
-                      className="m3-btn m3-btn-xs"
-                      onClick={e => {
-                        if (e.defaultPrevented) return
-                        setJsonWrap(v => !v)
-                      }}
-                    >
-                      {jsonWrap ? '关闭换行' : '自动换行'}
-                    </M3eButton>
-                    <M3eButton
-                      variant="outlined"
-                      size="extra-small"
-                      type="button"
-                      data-tone="neutral"
-                      className="m3-btn m3-btn-xs"
-                      onClick={e => {
-                        if (e.defaultPrevented) return
-                        const pretty = prettyPrintRawJson(rawText)
-                        if (!pretty) {
-                          toast.error(parsed.error || 'JSON 语法错误')
-                          return
-                        }
-                        setRawText(pretty)
-                        toast.success('已格式化')
-                      }}
-                    >
-                      格式化
-                    </M3eButton>
-                  </div>
-                </div>
-
-                {parsed.error && (
-                  <M3eCallout variant="error" role="alert">
-                    {parsed.error}
-                  </M3eCallout>
-                )}
-
-                <M3eFormField variant="outlined" hideSubscript="always" className="m3-code-field">
-                  <textarea
-                    aria-label={t('source.editorAria', '书源 JSON 编辑器')}
-                    className="m3-code-area m3-code-area-json"
-                    value={rawText}
-                    spellCheck={false}
-                    style={{ whiteSpace: jsonWrap ? 'pre-wrap' : 'pre' }}
-                    onChange={e => {
-                      setRawText(e.target.value)
-                      setStatus(null)
-                    }}
-                    onKeyDown={e => {
-                      if (e.key === 'Tab') {
-                        e.preventDefault()
-                        const el = e.currentTarget
-                        const start = el.selectionStart
-                        const end = el.selectionEnd
-                        const next = rawText.slice(0, start) + '  ' + rawText.slice(end)
-                        setRawText(next)
-                        window.requestAnimationFrame(() => {
-                          el.selectionStart = el.selectionEnd = start + 2
-                        })
-                      }
-                    }}
-                  />
-                </M3eFormField>
-              </div>
-            )}
-          </div>
-        </div>
-      </M3eCard>
-
+  const secondaryModals = (
+    <>
       <CodeModal
         field={expandedField}
         value={expandedField ? readFieldValue(sourceObj, expandedField) : ''}
@@ -1055,6 +745,560 @@ export function SourceEditor({
         fallbackComment={variableCommentVal}
         onClose={() => setShowVariableModal(false)}
       />
+    </>
+  )
+
+  if (inDialog) {
+    return (
+      <>
+        <M3eDialog
+          open={dialogOpen}
+          dismissible
+          closeLabel="关闭"
+          className="lgw-dialog lgw-dialog-xl"
+          data-source-editor-dialog="true"
+          ref={el => { dialogElRef.current = el as unknown as HTMLElement | null }}
+          onClosing={event => {
+            if (dialogClosingRef.current) return
+            event.preventDefault()
+            void requestDialogClose()
+          }}
+          onClosed={() => {
+            const action = pendingClosedActionRef.current
+            pendingClosedActionRef.current = null
+            if (action === 'saved') onSaved()
+            else if (action === 'deleted') onDeleted()
+            onCloseDialog?.()
+          }}
+        >
+          <span slot="header">
+            <span className="lgw-dialog-title-row">
+              <span>{isCreating ? '新建书源' : currentName || '编辑书源'}</span>
+              {isDirty ? <StatusPill tone="warn">未保存</StatusPill> : null}
+              {!enabledFlag ? <StatusPill tone="off">停用</StatusPill> : null}
+            </span>
+          </span>
+          <div className="lgw-dialog-body">
+            <div className="lgw-toolbar-row" style={{ justifyContent: 'space-between' }}>
+              <span className="m3-body-xs m3-muted m3-mono m3-truncate" style={{ flex: '1 1 220px' }}>
+                {currentUrl || '填写 bookSourceUrl 作为唯一标识'}
+              </span>
+              {modeSegmented}
+            </div>
+
+            {status && (
+  <M3eCallout variant={status.isError ? 'error' : 'secondary'} role={status.isError ? 'alert' : 'status'}>
+    {status.message}
+  </M3eCallout>
+)}
+
+{loading ? (
+  <div className="m3-muted m3-body-sm" style={{ padding: '40px 0', textAlign: 'center' }}>
+    加载书源中…
+  </div>
+) : mode === 'form' && sourceObj ? (
+  <div className="m3-stack m3-gap-3-5">
+    {/* 元开关条（对齐 Android BookSourceEditActivity 顶部） */}
+    <M3eCard variant="outlined" className="m3-card">
+      <div slot="content" className="m3-source-meta-bar">
+        <div className="lgw-editor-switch-grid">
+          <div className="lgw-switch-row lgw-editor-switch-row"><div className="lgw-switch-text"><strong>{'启用'}</strong></div><M3eSwitch
+              checked={enabledFlag}
+              onBeforeInput={e => e.preventDefault()}
+              aria-label="启用"
+              onClick={e => {
+                if (e.defaultPrevented) return
+                updateObject(patchTopLevelValue(sourceObj, 'enabled', !enabledFlag))
+              }}
+            /></div>
+          <div className="lgw-switch-row lgw-editor-switch-row"><div className="lgw-switch-text"><strong>{'发现'}</strong></div><M3eSwitch
+              checked={exploreFlag}
+              onBeforeInput={e => e.preventDefault()}
+              aria-label="发现"
+              onClick={e => {
+                if (e.defaultPrevented) return
+                updateObject(patchTopLevelValue(sourceObj, 'enabledExplore', !exploreFlag))
+              }}
+            /></div>
+          <div className="lgw-switch-row lgw-editor-switch-row"><div className="lgw-switch-text"><strong>{'CookieJar'}</strong></div><M3eSwitch
+              checked={cookieJarFlag}
+              onBeforeInput={e => e.preventDefault()}
+              aria-label="CookieJar"
+              onClick={e => {
+                if (e.defaultPrevented) return
+                updateObject(patchTopLevelValue(sourceObj, 'enabledCookieJar', !cookieJarFlag))
+              }}
+            /></div>
+        </div>
+        <div className="m3-source-type-select">
+          <M3eDropdown floatLabel="always"
+            label="书源类型"
+            value={sourceTypeVal}
+            aria-label="书源类型"
+            hideSubscript="always"
+            className="m3-filter-field"
+            onChange={e => {
+              const value = (e.currentTarget as M3eDropdownElement).value
+              const nextValue = typeof value === 'string' ? value : ''
+              if (nextValue !== sourceTypeVal) {
+                const num = Number.parseInt(nextValue, 10)
+                updateObject(
+                  patchTopLevelValue(sourceObj, 'bookSourceType', Number.isFinite(num) ? num : 0),
+                )
+              }
+            }}
+          >
+            {(
+              SOURCE_TYPE_OPTIONS as Array<{ value: string; label: string; disabled?: boolean }>
+            ).map(opt => (
+              <M3eOption key={opt.value} value={opt.value} disabled={opt.disabled}>
+                {opt.label}
+              </M3eOption>
+            ))}
+          </M3eDropdown>
+        </div>
+      </div>
+    </M3eCard>
+
+    {/* 6 个规则分栏（对齐 Android） */}
+    <div className="m3-tabs-wrap">
+      <M3eTabs className="m3-tabs" variant="secondary" stretch={false}>
+        {(
+          SOURCE_TABS.map(tab => {
+            const filled = countTabFilled(sourceObj, tab)
+            return {
+              value: tab.id,
+              label: filled > 0 ? `${tab.label} (${filled})` : tab.label,
+            }
+          }) as ReadonlyArray<{ value: string; label: string; icon?: ReactNode; badge?: number }>
+        ).map(tabItem => (
+          <M3eTab
+            key={tabItem.value}
+            selected={tabItem.value === activeTab}
+            onClick={() => {
+              if (tabItem.value !== activeTab) {
+                setActiveTab(tabItem.value as SourceTabId)
+              }
+            }}
+          >
+            {tabItem.icon ? (
+              <span slot="icon" className="m3-tab-icon">
+                {tabItem.icon}
+              </span>
+            ) : null}
+            {tabItem.label}
+            {typeof tabItem.badge === 'number' && tabItem.badge > 0 ? (
+              <M3eBadge className="m3-tab-badge">{tabItem.badge > 99 ? '99+' : tabItem.badge}</M3eBadge>
+            ) : null}
+          </M3eTab>
+        ))}
+      </M3eTabs>
+    </div>
+
+    {/* 当前分栏：常用字段 */}
+    <div className="m3-source-field-grid">{primaryFields.map(renderField)}</div>
+
+    {/* 当前分栏：高级字段折叠区 */}
+    {advancedFields.length > 0 && (
+      <M3eExpansionPanel
+        key={currentTabSpec.id}
+        open={isAdvancedOpen}
+        onOpening={() => setAdvancedOpen(prev => ({ ...prev, [currentTabSpec.id]: true }))}
+        onClosing={() => setAdvancedOpen(prev => ({ ...prev, [currentTabSpec.id]: false }))}
+      >
+        <span slot="header">高级字段 ({advancedFilledCount}/{advancedFields.length})</span>
+        <div className="m3-source-field-grid">{advancedFields.map(renderField)}</div>
+      </M3eExpansionPanel>
+    )}
+  </div>
+) : (
+  /* 原始 JSON 源码模式 */
+  <div className="m3-stack m3-gap-2">
+    <div className="m3-between m3-wrap m3-gap-2">
+      <div className="m3-row-wrap m3-gap-1-5">
+        {parsed.error ? (
+          <M3eBadge className="m3-tag m3-tag-tonal m3-tag-error">JSON 语法错误</M3eBadge>
+        ) : (
+          <M3eBadge className="m3-tag m3-tag-tonal m3-tag-success">JSON 有效</M3eBadge>
+        )}
+        <span className="m3-body-xs m3-muted m3-mono">{rawText.length} 字符</span>
+      </div>
+      <div className="m3-row m3-gap-1-5">
+        <M3eButton
+          variant="text"
+          size="extra-small"
+          type="button"
+          data-tone="neutral"
+          className="m3-btn m3-btn-xs"
+          onClick={e => {
+            if (e.defaultPrevented) return
+            setJsonWrap(v => !v)
+          }}
+        >
+          {jsonWrap ? '关闭换行' : '自动换行'}
+        </M3eButton>
+        <M3eButton
+          variant="outlined"
+          size="extra-small"
+          type="button"
+          data-tone="neutral"
+          className="m3-btn m3-btn-xs"
+          onClick={e => {
+            if (e.defaultPrevented) return
+            const pretty = prettyPrintRawJson(rawText)
+            if (!pretty) {
+              toast.error(parsed.error || 'JSON 语法错误')
+              return
+            }
+            setRawText(pretty)
+            toast.success('已格式化')
+          }}
+        >
+          格式化
+        </M3eButton>
+      </div>
+    </div>
+
+    {parsed.error && (
+      <M3eCallout variant="error" role="alert">
+        {parsed.error}
+      </M3eCallout>
+    )}
+
+    <M3eFormField variant="outlined" hideSubscript="always" className="m3-code-field">
+      <textarea
+        aria-label={t('source.editorAria', '书源 JSON 编辑器')}
+        className="m3-code-area m3-code-area-json"
+        value={rawText}
+        spellCheck={false}
+        style={{ whiteSpace: jsonWrap ? 'pre-wrap' : 'pre' }}
+        onChange={e => {
+          setRawText(e.target.value)
+          setStatus(null)
+        }}
+        onKeyDown={e => {
+          if (e.key === 'Tab') {
+            e.preventDefault()
+            const el = e.currentTarget
+            const start = el.selectionStart
+            const end = el.selectionEnd
+            const next = rawText.slice(0, start) + '  ' + rawText.slice(end)
+            setRawText(next)
+            window.requestAnimationFrame(() => {
+              el.selectionStart = el.selectionEnd = start + 2
+            })
+          }
+        }}
+      />
+    </M3eFormField>
+  </div>
+)}
+          </div>
+          <div slot="actions" className="lgw-dialog-actions">
+            <div className="lgw-action-row">
+              <M3eButton
+                variant="tonal"
+                type="button"
+                disabled={loading || saving}
+                onClick={() => void ensureSavedThen(() => setShowDebugModal(true))}
+              >
+                <M3eIcon slot="icon" variant="rounded" name="bug_report" />
+                调试
+              </M3eButton>
+              {loginCapable ? (
+                <M3eButton
+                  variant="tonal"
+                  type="button"
+                  disabled={loading || saving}
+                  onClick={() => {
+                    void ensureSavedThen(() => {
+                      const target = selected
+                      if (!target) return
+                      if (onRequestLogin) onRequestLogin(target)
+                      else onOpenLogin?.(target)
+                    })
+                  }}
+                >
+                  <M3eIcon slot="icon" variant="rounded" name="key" />
+                  登录
+                </M3eButton>
+              ) : null}
+              {moreMenu}
+            </div>
+            <div className="lgw-dialog-actions-end">
+              <M3eButton variant="text" type="button" disabled={saving} onClick={() => void requestDialogClose()}>
+                取消
+              </M3eButton>
+              <M3eButton
+                variant="filled"
+                type="button"
+                loading={saving}
+                disabled={loading || saving}
+                onClick={() => void handleDialogSave()}
+              >
+                保存
+              </M3eButton>
+            </div>
+          </div>
+        </M3eDialog>
+        {secondaryModals}
+      </>
+    )
+  }
+
+  return (
+    <>
+      <M3eCard variant="outlined" className="m3-card m3-card-outlined m3-source-editor-card">
+        <div slot="content" className="m3-card-body">
+          <div className="m3-stack">
+            <div className="m3-source-editor-header">
+              <div className="m3-source-header-top">
+                {onBack && (
+                  <div className="m3-mobile-only">
+                    <M3eIconButton variant="standard" size="extra-small" aria-label="返回列表" onClick={() => onBack?.()}>
+                      <M3eIcon variant="rounded" name="arrow_back" />
+                    </M3eIconButton>
+                  </div>
+                )}
+                <div className="m3-stack m3-flex-1 m3-gap-0-5">
+                  <div className="m3-row-wrap m3-gap-1-5">
+                    <span className="m3-title-md m3-truncate">{currentName || '未命名书源'}</span>
+                    {isDirty && <M3eBadge className="m3-tag m3-tag-tonal m3-tag-warning">未保存</M3eBadge>}
+                  </div>
+                  {currentUrl && <span className="m3-body-xs m3-muted m3-mono m3-truncate">{currentUrl}</span>}
+                </div>
+                <div className="m3-source-header-more">{moreMenu}</div>
+              </div>
+              <div className="m3-source-header-actions">
+                {modeSegmented}
+                <M3eButton
+                  variant="tonal"
+                  size="small"
+                  type="button"
+                  disabled={loading || saving}
+                  onClick={() => void ensureSavedThen(() => setShowDebugModal(true))}
+                >
+                  <span slot="icon" className="m3-slot-icon"><M3eIcon variant="rounded" name="bug_report" /></span>
+                  调试
+                </M3eButton>
+                <M3eButton variant="filled" size="small" type="button" loading={saving} disabled={loading} onClick={() => void save()}>
+                  保存
+                </M3eButton>
+              </div>
+            </div>
+
+            {status && (
+  <M3eCallout variant={status.isError ? 'error' : 'secondary'} role={status.isError ? 'alert' : 'status'}>
+    {status.message}
+  </M3eCallout>
+)}
+
+{loading ? (
+  <div className="m3-muted m3-body-sm" style={{ padding: '40px 0', textAlign: 'center' }}>
+    加载书源中…
+  </div>
+) : mode === 'form' && sourceObj ? (
+  <div className="m3-stack m3-gap-3-5">
+    {/* 元开关条（对齐 Android BookSourceEditActivity 顶部） */}
+    <M3eCard variant="outlined" className="m3-card">
+      <div slot="content" className="m3-source-meta-bar">
+        <div className="lgw-editor-switch-grid">
+          <div className="lgw-switch-row lgw-editor-switch-row"><div className="lgw-switch-text"><strong>{'启用'}</strong></div><M3eSwitch
+              checked={enabledFlag}
+              onBeforeInput={e => e.preventDefault()}
+              aria-label="启用"
+              onClick={e => {
+                if (e.defaultPrevented) return
+                updateObject(patchTopLevelValue(sourceObj, 'enabled', !enabledFlag))
+              }}
+            /></div>
+          <div className="lgw-switch-row lgw-editor-switch-row"><div className="lgw-switch-text"><strong>{'发现'}</strong></div><M3eSwitch
+              checked={exploreFlag}
+              onBeforeInput={e => e.preventDefault()}
+              aria-label="发现"
+              onClick={e => {
+                if (e.defaultPrevented) return
+                updateObject(patchTopLevelValue(sourceObj, 'enabledExplore', !exploreFlag))
+              }}
+            /></div>
+          <div className="lgw-switch-row lgw-editor-switch-row"><div className="lgw-switch-text"><strong>{'CookieJar'}</strong></div><M3eSwitch
+              checked={cookieJarFlag}
+              onBeforeInput={e => e.preventDefault()}
+              aria-label="CookieJar"
+              onClick={e => {
+                if (e.defaultPrevented) return
+                updateObject(patchTopLevelValue(sourceObj, 'enabledCookieJar', !cookieJarFlag))
+              }}
+            /></div>
+        </div>
+        <div className="m3-source-type-select">
+          <M3eDropdown floatLabel="always"
+            label="书源类型"
+            value={sourceTypeVal}
+            aria-label="书源类型"
+            hideSubscript="always"
+            className="m3-filter-field"
+            onChange={e => {
+              const value = (e.currentTarget as M3eDropdownElement).value
+              const nextValue = typeof value === 'string' ? value : ''
+              if (nextValue !== sourceTypeVal) {
+                const num = Number.parseInt(nextValue, 10)
+                updateObject(
+                  patchTopLevelValue(sourceObj, 'bookSourceType', Number.isFinite(num) ? num : 0),
+                )
+              }
+            }}
+          >
+            {(
+              SOURCE_TYPE_OPTIONS as Array<{ value: string; label: string; disabled?: boolean }>
+            ).map(opt => (
+              <M3eOption key={opt.value} value={opt.value} disabled={opt.disabled}>
+                {opt.label}
+              </M3eOption>
+            ))}
+          </M3eDropdown>
+        </div>
+      </div>
+    </M3eCard>
+
+    {/* 6 个规则分栏（对齐 Android） */}
+    <div className="m3-tabs-wrap">
+      <M3eTabs className="m3-tabs" variant="secondary" stretch={false}>
+        {(
+          SOURCE_TABS.map(tab => {
+            const filled = countTabFilled(sourceObj, tab)
+            return {
+              value: tab.id,
+              label: filled > 0 ? `${tab.label} (${filled})` : tab.label,
+            }
+          }) as ReadonlyArray<{ value: string; label: string; icon?: ReactNode; badge?: number }>
+        ).map(tabItem => (
+          <M3eTab
+            key={tabItem.value}
+            selected={tabItem.value === activeTab}
+            onClick={() => {
+              if (tabItem.value !== activeTab) {
+                setActiveTab(tabItem.value as SourceTabId)
+              }
+            }}
+          >
+            {tabItem.icon ? (
+              <span slot="icon" className="m3-tab-icon">
+                {tabItem.icon}
+              </span>
+            ) : null}
+            {tabItem.label}
+            {typeof tabItem.badge === 'number' && tabItem.badge > 0 ? (
+              <M3eBadge className="m3-tab-badge">{tabItem.badge > 99 ? '99+' : tabItem.badge}</M3eBadge>
+            ) : null}
+          </M3eTab>
+        ))}
+      </M3eTabs>
+    </div>
+
+    {/* 当前分栏：常用字段 */}
+    <div className="m3-source-field-grid">{primaryFields.map(renderField)}</div>
+
+    {/* 当前分栏：高级字段折叠区 */}
+    {advancedFields.length > 0 && (
+      <M3eExpansionPanel
+        key={currentTabSpec.id}
+        open={isAdvancedOpen}
+        onOpening={() => setAdvancedOpen(prev => ({ ...prev, [currentTabSpec.id]: true }))}
+        onClosing={() => setAdvancedOpen(prev => ({ ...prev, [currentTabSpec.id]: false }))}
+      >
+        <span slot="header">高级字段 ({advancedFilledCount}/{advancedFields.length})</span>
+        <div className="m3-source-field-grid">{advancedFields.map(renderField)}</div>
+      </M3eExpansionPanel>
+    )}
+  </div>
+) : (
+  /* 原始 JSON 源码模式 */
+  <div className="m3-stack m3-gap-2">
+    <div className="m3-between m3-wrap m3-gap-2">
+      <div className="m3-row-wrap m3-gap-1-5">
+        {parsed.error ? (
+          <M3eBadge className="m3-tag m3-tag-tonal m3-tag-error">JSON 语法错误</M3eBadge>
+        ) : (
+          <M3eBadge className="m3-tag m3-tag-tonal m3-tag-success">JSON 有效</M3eBadge>
+        )}
+        <span className="m3-body-xs m3-muted m3-mono">{rawText.length} 字符</span>
+      </div>
+      <div className="m3-row m3-gap-1-5">
+        <M3eButton
+          variant="text"
+          size="extra-small"
+          type="button"
+          data-tone="neutral"
+          className="m3-btn m3-btn-xs"
+          onClick={e => {
+            if (e.defaultPrevented) return
+            setJsonWrap(v => !v)
+          }}
+        >
+          {jsonWrap ? '关闭换行' : '自动换行'}
+        </M3eButton>
+        <M3eButton
+          variant="outlined"
+          size="extra-small"
+          type="button"
+          data-tone="neutral"
+          className="m3-btn m3-btn-xs"
+          onClick={e => {
+            if (e.defaultPrevented) return
+            const pretty = prettyPrintRawJson(rawText)
+            if (!pretty) {
+              toast.error(parsed.error || 'JSON 语法错误')
+              return
+            }
+            setRawText(pretty)
+            toast.success('已格式化')
+          }}
+        >
+          格式化
+        </M3eButton>
+      </div>
+    </div>
+
+    {parsed.error && (
+      <M3eCallout variant="error" role="alert">
+        {parsed.error}
+      </M3eCallout>
+    )}
+
+    <M3eFormField variant="outlined" hideSubscript="always" className="m3-code-field">
+      <textarea
+        aria-label={t('source.editorAria', '书源 JSON 编辑器')}
+        className="m3-code-area m3-code-area-json"
+        value={rawText}
+        spellCheck={false}
+        style={{ whiteSpace: jsonWrap ? 'pre-wrap' : 'pre' }}
+        onChange={e => {
+          setRawText(e.target.value)
+          setStatus(null)
+        }}
+        onKeyDown={e => {
+          if (e.key === 'Tab') {
+            e.preventDefault()
+            const el = e.currentTarget
+            const start = el.selectionStart
+            const end = el.selectionEnd
+            const next = rawText.slice(0, start) + '  ' + rawText.slice(end)
+            setRawText(next)
+            window.requestAnimationFrame(() => {
+              el.selectionStart = el.selectionEnd = start + 2
+            })
+          }
+        }}
+      />
+    </M3eFormField>
+  </div>
+)}
+          </div>
+        </div>
+      </M3eCard>
+
+      {secondaryModals}
     </>
   )
 }
