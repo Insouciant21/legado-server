@@ -163,13 +163,18 @@ function Store:_load(name, default)
     return decoded
 end
 
-function Store:_save(name, value)
+function Store:_encode(name, value)
     if name == "state" then
         value.state_revision = self:_new_state_revision()
     end
     local ok, data = pcall(self.json.encode, value)
     need(ok and type(data) == "string", "cannot encode device state")
     need(name ~= "state" or #data <= JSON_LIMIT, "local file exceeds size limit")
+    return data
+end
+
+function Store:_save(name, value, encoded)
+    local data = encoded or self:_encode(name, value)
     local written, err = self.fs:atomic_write(self.root .. "/" .. name .. ".json", data)
     need(written, err)
     if name == "state" then
@@ -295,8 +300,9 @@ function Store:state()
                     end
                 end
                 state.progress_stream_version = 2
+                local encoded = self:_encode("state", state)
                 need(self:_save("progress", progress))
-                need(self:_save("state", state))
+                need(self:_save("state", state, encoded))
             end)
         end
         return state
@@ -724,10 +730,10 @@ function Store:_cleanup_other_artifacts(book_id, active_descriptor, previous_des
     self:_cleanup_dir_artifacts(dir, active_name, previous_descriptor)
 end
 
-function Store:_cleanup_unreferenced_shelf_dirs(active_books)
+function Store:_cleanup_unreferenced_shelf_dirs(active_books, dirs)
     if type(self.fs.list) ~= "function" then return end
     local shelf_root = self.root .. "/shelf"
-    local dirs = self.fs:list(shelf_root)
+    dirs = dirs or self.fs:list(shelf_root)
     if type(dirs) ~= "table" then return end
     local active_hashes = {}
     for book_id in pairs(active_books or {}) do
@@ -1079,7 +1085,7 @@ function Store:apply_sync(response)
             end
             next_state = state
         end
-        self:_progress_transaction(function()
+        local encoded_state = self:_progress_transaction(function()
             local progress = self:_progress()
             if response.reset then progress.remote_positions = {} end
             local changed = {}
@@ -1121,9 +1127,12 @@ function Store:apply_sync(response)
             self:_apply_sync_meta(next_state, meta)
             next_state.publication_id = response.publication_id
             next_state.pending_ack = { sync_id = response.sync_id, next_cursor = response.next_cursor, applied_bundle_ids = applied_ids }
+            -- Reject an oversized V1 batch before committing any resume positions.
+            local encoded = self:_encode("state", next_state)
             need(self:_save("progress", progress))
+            return encoded
         end)
-        self:_save("state", next_state)
+        self:_save("state", next_state, encoded_state)
         -- Only clean up stale/deleted format artifacts AFTER the new shelf snapshot is durably saved.
         for book_index, book in ipairs(response.books) do
             local active_desc = not self:is_null(book.epub) and book.epub or nil
@@ -1184,8 +1193,12 @@ function Store:apply_v2_library(response)
         -- A reset replaces every book. Directory enumeration handles cleanup
         -- without holding the old and new chapter graphs at the same time.
         local previous_epubs = {}
+        local shelf_dirs
+        if response.reset and type(self.fs.list) == "function" then
+            shelf_dirs = self.fs:list(self.root .. "/shelf")
+        end
         local state
-        if not response.reset or type(self.fs.list) ~= "function" then
+        if type(shelf_dirs) ~= "table" then
             local state_err
             state, state_err = self:state()
             need(state, state_err)
@@ -1198,7 +1211,9 @@ function Store:apply_v2_library(response)
             end
         end
         local next_state = response.reset and { protocol_version = 1, books = {} } or state
-        self:_apply_sync_meta(next_state, meta)
+        -- A replacement shelf no longer matches the old V1 cursor. A later
+        -- fallback to V1 must request a full snapshot even if that cursor is valid.
+        if not response.reset then self:_apply_sync_meta(next_state, meta) end
         local changed, bundle_ids = {}, {}
         for book_index, wire_book in ipairs(response.books) do
             need(type(wire_book) == "table" and identifier(wire_book.book_id)
@@ -1259,7 +1274,7 @@ function Store:apply_v2_library(response)
             end
         end
         if response.reset then
-            self:_cleanup_unreferenced_shelf_dirs(next_state.books)
+            self:_cleanup_unreferenced_shelf_dirs(next_state.books, shelf_dirs)
         end
         return true, true
     end)
