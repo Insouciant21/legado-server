@@ -1278,11 +1278,7 @@ m3e-button.m3-source-control {
   display: none;
 }
 
-.m3-explore-books-grid {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 10px;
-}
+
 
 @media (max-width: 719px) {
   .m3-explore-layout[data-mobile-step='sources'] .m3-explore-content-pane {
@@ -1317,9 +1313,6 @@ m3e-button.m3-source-control {
   }
   .m3-explore-layout[data-list-collapsed='true'] .m3-explore-sources-pane {
     display: none;
-  }
-  .m3-explore-books-grid {
-    grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
   }
 }
 
@@ -3542,6 +3535,184 @@ m3e-card.lgw-shelf-poster-card {
 
 .lgw-shelf-list-cover .legado-cover-fallback {
   font-size: 1.5rem;
+}
+
+/* Cover-first Explore (发现) books poster grid — bounded aspect ratio via explorebooks container */
+.lgw-explore-books-container {
+  container-type: inline-size;
+  container-name: explorebooks;
+  min-width: 0;
+}
+
+.lgw-explore-poster-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  align-items: stretch;
+}
+
+@container explorebooks (min-width: 450px) {
+  .lgw-explore-poster-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 14px;
+  }
+}
+
+@container explorebooks (min-width: 720px) {
+  .lgw-explore-poster-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 16px;
+  }
+}
+
+@container explorebooks (min-width: 980px) {
+  .lgw-explore-poster-grid {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+}
+
+@container explorebooks (min-width: 1250px) {
+  .lgw-explore-poster-grid {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+}
+
+@container explorebooks (min-width: 1520px) {
+  .lgw-explore-poster-grid {
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+  }
+}
+
+@container explorebooks (min-width: 1800px) {
+  .lgw-explore-poster-grid {
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+  }
+}
+
+.lgw-explore-poster-grid > m3e-card.lgw-explore-poster-card {
+  --m3e-card-shape: 16px;
+  border-radius: 16px;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  background: var(--md-sys-color-surface-container-low);
+}
+
+.legado-cover-frame.lgw-explore-poster-cover {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 3 / 4;
+  border: 0;
+  border-radius: calc(var(--m3e-card-shape, 16px) - 1px) calc(var(--m3e-card-shape, 16px) - 1px) 0 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant) 35%, transparent);
+  flex: 0 0 auto;
+  background: var(--md-sys-color-surface-container-high);
+  overflow: hidden;
+}
+
+.lgw-explore-poster-cover .legado-cover-fallback {
+  font-size: 1.75rem;
+}
+
+.lgw-explore-poster-kind {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.lgw-explore-poster-badge {
+  position: absolute;
+  left: 6px;
+  top: 6px;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.45;
+  pointer-events: none;
+  white-space: nowrap;
+  max-width: calc(100% - 44px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lgw-explore-poster-badge.secondary {
+  background: color-mix(in srgb, var(--md-sys-color-primary-container) 94%, transparent);
+  color: var(--md-sys-color-on-primary-container);
+}
+
+.lgw-explore-poster-badge.muted {
+  background: rgba(24, 24, 28, 0.68);
+  color: #fff;
+}
+
+.lgw-explore-poster-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.lgw-explore-poster-title {
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.35;
+  color: var(--md-sys-color-on-surface);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.lgw-explore-poster-meta {
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--md-sys-color-on-surface-variant);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lgw-explore-poster-sub {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--md-sys-color-on-surface-variant);
+  opacity: 0.9;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lgw-explore-poster-actions {
+  display: flex;
+  align-items: center;
+  margin-top: auto;
+  padding: 4px 8px 8px;
+  min-width: 0;
+}
+
+.lgw-explore-poster-actions m3e-button {
+  width: 100%;
+  min-width: 0;
+  --m3e-button-small-leading-space: 8px;
+  --m3e-button-small-trailing-space: 8px;
+  --m3e-button-small-icon-label-space: 5px;
+}
+
+.lgw-explore-poster-actions m3e-button .label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* Cover-first Find Books (找书) poster grid — container-driven column counts bound card aspect ratio */
