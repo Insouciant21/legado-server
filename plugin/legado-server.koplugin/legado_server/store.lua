@@ -15,15 +15,12 @@ local ARTIFACT_MEDIA_EXTENSIONS = {
     ["application/vnd.comicbook-rar"] = "cbr",
 }
 
-local ARTIFACT_ALLOWED_EXTENSIONS = {
-    epub = true,
-    mobi = true,
-    azw = true,
-    azw3 = true,
-    pdf = true,
-    cbz = true,
-    cbr = true,
-}
+-- Use the wire mapping for stored names too. KOReader registers some MIME
+-- types under a different canonical suffix (notably AZW3 as AZW).
+local ARTIFACT_ALLOWED_EXTENSIONS = {}
+for media_type, extension in pairs(ARTIFACT_MEDIA_EXTENSIONS) do
+    ARTIFACT_ALLOWED_EXTENSIONS[extension] = true
+end
 
 local FIXED_LAYOUT_EXTENSIONS = {
     pdf = true,
@@ -119,10 +116,12 @@ end
 function Store.new(options)
     options = options or {}
     need(type(options.root) == "string" and options.root ~= "", "device storage root is required")
+    local json = options.json or require("rapidjson")
     local object = setmetatable({
         root = options.root:gsub("/+$", ""),
         fs = options.fs or require("legado_server/fs").new(),
-        json = options.json or require("rapidjson"),
+        json = json,
+        load_state_file = not options.fs and json.load,
         use_native_book_lookup = not options.fs,
         digest_file = options.digest_file or Digest.file,
         archive_open = options.archive_open,
@@ -149,19 +148,33 @@ end
 function Store:_load(name, default)
     local path = self.root .. "/" .. name .. ".json"
     if not self.fs:exists(path) then return copy(default) end
-    local data, err = self.fs:read(path, JSON_LIMIT)
-    need(data, err)
-    local ok, decoded = pcall(self.json.decode, data)
+    local ok, decoded
+    if name == "state" and self.load_state_file then
+        -- Avoid retaining the entire JSON string alongside the chapter graph.
+        local size = need(self.fs:size(path), "cannot inspect published shelf state")
+        need(size <= JSON_LIMIT, "local file exceeds size limit")
+        ok, decoded = pcall(self.load_state_file, path)
+    else
+        local data, err = self.fs:read(path, JSON_LIMIT)
+        need(data, err)
+        ok, decoded = pcall(self.json.decode, data)
+    end
     need(ok and type(decoded) == "table", "invalid persisted " .. name)
     return decoded
 end
 
-function Store:_save(name, value)
+function Store:_encode(name, value)
     if name == "state" then
         value.state_revision = self:_new_state_revision()
     end
     local ok, data = pcall(self.json.encode, value)
     need(ok and type(data) == "string", "cannot encode device state")
+    need(name ~= "state" or #data <= JSON_LIMIT, "local file exceeds size limit")
+    return data
+end
+
+function Store:_save(name, value, encoded)
+    local data = encoded or self:_encode(name, value)
     local written, err = self.fs:atomic_write(self.root .. "/" .. name .. ".json", data)
     need(written, err)
     if name == "state" then
@@ -257,14 +270,24 @@ local function import_position(book, remote)
     end
 end
 
+function Store:_read_state()
+    local state = self:_load("state", { protocol_version = 1, books = {} })
+    need(state.protocol_version == 1 and type(state.books) == "table", "unsupported local shelf version")
+    -- The snapshot records the pending batch for crash recovery. Apply the
+    -- matching sidecar's later ACK or reset before any migration or rewrite.
+    local loaded, meta = pcall(self._load, self, "sync-meta")
+    if loaded and self:_valid_sync_meta(meta) and meta.state_revision == state.state_revision then
+        self:_apply_sync_meta(state, meta)
+    end
+    return state
+end
+
 function Store:state()
     return checked(function()
-        local state = self:_load("state", { protocol_version = 1, books = {} })
-        need(state.protocol_version == 1 and type(state.books) == "table", "unsupported local shelf version")
+        local state = self:_read_state()
         if state.progress_stream_version ~= 2 then
             self:_progress_transaction(function()
-                state = self:_load("state", { protocol_version = 1, books = {} })
-                need(state.protocol_version == 1 and type(state.books) == "table", "unsupported local shelf version")
+                state = self:_read_state()
                 if state.progress_stream_version == 2 then return end
                 local progress = self:_progress()
                 for book_id, book in pairs(state.books) do
@@ -277,8 +300,9 @@ function Store:state()
                     end
                 end
                 state.progress_stream_version = 2
+                local encoded = self:_encode("state", state)
                 need(self:_save("progress", progress))
-                need(self:_save("state", state))
+                need(self:_save("state", state, encoded))
             end)
         end
         return state
@@ -338,6 +362,7 @@ function Store:_sync_meta_from_state(state, metadata)
         protocol_version = 1,
         state_revision = state.state_revision,
         state_size = metadata.size,
+        state_inode = metadata.inode,
         state_modification = metadata.modification,
         cursor = state.cursor or "0",
         pending_ack = copy(state.pending_ack),
@@ -382,21 +407,18 @@ function Store:_sync_meta(read_only)
             if self:_valid_sync_meta(meta) then return meta end
             return self:state()
         end
-        local revision = self:_load("state-revision", {})
         local metadata = self:_state_metadata()
-        if self:_valid_sync_meta(meta)
-                and revision.revision == meta.state_revision
-                and metadata and revision.size == metadata.size
-                and revision.modification == metadata.modification then
+        if metadata and self:_valid_sync_meta(meta) and type(meta.v2_library) == "table"
+                and meta.state_inode == metadata.inode
+                and self:_published_revision(metadata) == meta.state_revision then
             return meta
         end
 
-        -- Upgrade path: the first 0.3.x call derives the compact sidecar from
-        -- the legacy full state once. Every subsequent no-change sync stays on
-        -- the KB-sized sidecar.
-        local state = self:state()
-        need(state, "cannot migrate synchronization metadata")
-        need(metadata, "cannot inspect published shelf state")
+        -- Recover from legacy metadata or an interrupted atomic replacement.
+        -- state() may itself migrate (or create) the published file.
+        local state, err = self:state()
+        need(state, err)
+        metadata = need(self:_state_metadata(), "cannot inspect published shelf state")
         local revision_value = state.state_revision
             or ("legacy-" .. tostring(metadata.size) .. "-"
                 .. tostring(metadata.modification) .. "-" .. Digest.hex(state.cursor or "0"))
@@ -418,12 +440,12 @@ end
 
 function Store:reset_legacy_sync_ack()
     return checked(function()
-        local state, err = self:state()
-        need(state, err)
-        state.cursor = "0"
-        state.pending_ack = nil
-        state.last_sync_id = nil
-        need(self:_save("state", state))
+        local meta, err = self:_sync_meta()
+        need(meta, err)
+        meta.cursor = "0"
+        meta.pending_ack = nil
+        meta.last_sync_id = nil
+        need(self:_save("sync-meta", meta))
         return true
     end)
 end
@@ -431,10 +453,10 @@ end
 function Store:reset_v2_stream(stream_name)
     return checked(function()
         if stream_name == "library" then
-            local state, err = self:state()
-            need(state, err)
-            state.v2_library = { cursor = nil, pending_ack = nil, last_sync_id = nil }
-            need(self:_save("state", state))
+            local meta, err = self:_sync_meta()
+            need(meta, err)
+            meta.v2_library = {}
+            need(self:_save("sync-meta", meta))
             return true
         end
         need(stream_name == "progress", "invalid synchronization stream")
@@ -708,10 +730,10 @@ function Store:_cleanup_other_artifacts(book_id, active_descriptor, previous_des
     self:_cleanup_dir_artifacts(dir, active_name, previous_descriptor)
 end
 
-function Store:_cleanup_unreferenced_shelf_dirs(active_books)
+function Store:_cleanup_unreferenced_shelf_dirs(active_books, dirs)
     if type(self.fs.list) ~= "function" then return end
     local shelf_root = self.root .. "/shelf"
-    local dirs = self.fs:list(shelf_root)
+    dirs = dirs or self.fs:list(shelf_root)
     if type(dirs) ~= "table" then return end
     local active_hashes = {}
     for book_id in pairs(active_books or {}) do
@@ -1063,7 +1085,7 @@ function Store:apply_sync(response)
             end
             next_state = state
         end
-        self:_progress_transaction(function()
+        local encoded_state = self:_progress_transaction(function()
             local progress = self:_progress()
             if response.reset then progress.remote_positions = {} end
             local changed = {}
@@ -1105,9 +1127,12 @@ function Store:apply_sync(response)
             self:_apply_sync_meta(next_state, meta)
             next_state.publication_id = response.publication_id
             next_state.pending_ack = { sync_id = response.sync_id, next_cursor = response.next_cursor, applied_bundle_ids = applied_ids }
+            -- Reject an oversized V1 batch before committing any resume positions.
+            local encoded = self:_encode("state", next_state)
             need(self:_save("progress", progress))
+            return encoded
         end)
-        self:_save("state", next_state)
+        self:_save("state", next_state, encoded_state)
         -- Only clean up stale/deleted format artifacts AFTER the new shelf snapshot is durably saved.
         for book_index, book in ipairs(response.books) do
             local active_desc = not self:is_null(book.epub) and book.epub or nil
@@ -1146,21 +1171,16 @@ function Store:apply_v2_library(response)
             and type(response.books) == "table" and type(response.deleted_books) == "table"
             and type(response.bundles) == "table" and type(response.reset) == "boolean",
             "invalid v2 library response")
+        local meta, meta_err = self:_sync_meta()
+        need(meta, meta_err)
+        local stream = meta.v2_library or {}
         if self:is_null(response.batch_id) then
-            local meta, meta_err = self:_sync_meta()
-            need(meta, meta_err)
-            local stream = meta.v2_library or { cursor = nil, pending_ack = nil, last_sync_id = nil }
             need(not response.reset and #response.books == 0 and #response.deleted_books == 0
                 and #response.bundles == 0 and response.from_cursor == stream.cursor
                 and response.next_cursor == stream.cursor,
                 "invalid unchanged v2 library response")
             return true, false
         end
-        local state, state_err = self:state()
-        need(state, state_err)
-        state.v2_library = type(state.v2_library) == "table"
-            and state.v2_library or { cursor = nil, pending_ack = nil, last_sync_id = nil }
-        local stream = state.v2_library
         need(identifier(response.batch_id) and identifier(response.next_cursor), "invalid v2 library batch identity")
         if stream.pending_ack then
             need(stream.pending_ack.batch_id == response.batch_id
@@ -1170,19 +1190,30 @@ function Store:apply_v2_library(response)
         end
         if stream.last_sync_id == response.batch_id and stream.cursor == response.next_cursor then return true, false end
         if not response.reset then need(response.from_cursor == stream.cursor, "v2 library cursor mismatch") end
+        -- A reset replaces every book. Directory enumeration handles cleanup
+        -- without holding the old and new chapter graphs at the same time.
         local previous_epubs = {}
-        for prev_id, prev_book in pairs(state.books or {}) do
-            if type(prev_book) == "table" and not self:is_null(prev_book.epub) then
-                previous_epubs[prev_id] = prev_book.epub
+        local shelf_dirs
+        if response.reset and type(self.fs.list) == "function" then
+            shelf_dirs = self.fs:list(self.root .. "/shelf")
+        end
+        local state
+        if type(shelf_dirs) ~= "table" then
+            local state_err
+            state, state_err = self:state()
+            need(state, state_err)
+            need(not state.state_revision or state.state_revision == meta.state_revision,
+                "published shelf changed during synchronization")
+            for prev_id, prev_book in pairs(state.books) do
+                if type(prev_book) == "table" and not self:is_null(prev_book.epub) then
+                    previous_epubs[prev_id] = prev_book.epub
+                end
             end
         end
-        local next_state = response.reset and {
-            protocol_version = 1,
-            progress_stream_version = 2,
-            v2_library = stream,
-            publication_id = state.publication_id,
-            books = {},
-        } or state
+        local next_state = response.reset and { protocol_version = 1, books = {} } or state
+        -- A replacement shelf no longer matches the old V1 cursor. A later
+        -- fallback to V1 must request a full snapshot even if that cursor is valid.
+        if not response.reset then self:_apply_sync_meta(next_state, meta) end
         local changed, bundle_ids = {}, {}
         for book_index, wire_book in ipairs(response.books) do
             need(type(wire_book) == "table" and identifier(wire_book.book_id)
@@ -1243,7 +1274,7 @@ function Store:apply_v2_library(response)
             end
         end
         if response.reset then
-            self:_cleanup_unreferenced_shelf_dirs(next_state.books)
+            self:_cleanup_unreferenced_shelf_dirs(next_state.books, shelf_dirs)
         end
         return true, true
     end)
@@ -1302,9 +1333,9 @@ function Store:confirm_v2_ack(stream_name, response)
     return checked(function()
         need(type(response) == "table" and response.acked == true, "server did not acknowledge v2 synchronization")
         if stream_name == "library" then
-            local state, state_err = self:state()
-            need(state, state_err)
-            local stream = state.v2_library or { cursor = nil, pending_ack = nil }
+            local meta, err = self:_sync_meta()
+            need(meta, err)
+            local stream = meta.v2_library or {}
             if not stream.pending_ack then
                 need(stream.cursor == response.next_cursor, "unexpected v2 library acknowledgement")
                 return true
@@ -1313,8 +1344,7 @@ function Store:confirm_v2_ack(stream_name, response)
             stream.cursor = response.next_cursor
             stream.last_sync_id = stream.pending_ack.batch_id
             stream.pending_ack = nil
-            state.v2_library = stream
-            need(self:_save("state", state))
+            need(self:_save("sync-meta", meta))
             return true
         end
         need(stream_name == "progress", "invalid synchronization stream")
