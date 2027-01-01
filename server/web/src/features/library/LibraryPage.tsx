@@ -7,7 +7,6 @@ import { M3eButton } from '@m3e/react/button'
 import { M3eSearchBar } from '@m3e/react/search'
 import { M3eIcon } from '@m3e/react/icon'
 import { M3eCard } from '@m3e/react/card'
-import { M3eChip, M3eChipSet } from '@m3e/react/chips'
 import { LgwEmptyState, StatusPill, MenuFilterButton } from '../../ui/EntityPrimitives'
 import { M3eCheckbox } from '@m3e/react/checkbox'
 import { M3eDialog } from '@m3e/react/dialog'
@@ -983,9 +982,8 @@ export default function LibraryPage({
 
           
 
-          <div
-            className="lgw-card-grid"
-          >
+          <div className="lgw-search-grid-container">
+            <div className="lgw-search-poster-grid">
             {visibleGroups.map(group => {
               const isExact = isExactMatch(group, search.keyword)
               const isPopular = isPopularMatch(group)
@@ -993,16 +991,23 @@ export default function LibraryPage({
               const kind = group.sources.find(source => source.kind?.trim())?.kind
               const wordCount = group.sources.find(source => source.wordCount?.trim())?.wordCount
               const lastChapter = group.sources.find(source => source.lastChapter?.trim())?.lastChapter
+              const tagLine = [kind, wordCount].filter(Boolean).join(' · ')
+              const subLine = lastChapter ? `最新：${lastChapter}` : (tagLine || `${group.sources.length} 个可用源`)
+              const coverBadge =
+                group.sources.length > 1
+                  ? { label: `${group.sources.length} 源`, tone: isPopular ? 'primary' : 'secondary' }
+                  : isExact
+                    ? { label: '精准', tone: 'primary' }
+                    : null
 
               return (
                 <M3eCard
                   key={group.key}
                   variant="outlined"
                   actionable={!search.detailLoading}
-                  className="lgw-entity-card"
+                  className="lgw-search-poster-card"
                   style={
                     {
-                      '--legado-card-border-color': isExact ? 'var(--md-sys-color-primary)' : undefined,
                       '--m3e-outlined-card-outline-color': isExact
                         ? 'var(--md-sys-color-primary)'
                         : undefined,
@@ -1027,61 +1032,44 @@ export default function LibraryPage({
                     if (!search.detailLoading) void search.openGroup(group)
                   }}
                 >
-                  <>
-                    <div className="lgw-entity-header">
-                      <div className="lgw-entity-title-row" style={{ alignItems: 'flex-start' }}>
-                        <div className="lgw-search-result-cover legado-cover-frame">
-                          <BookCover coverUrl={coverUrl} name={group.name} />
-                        </div>
-                        <div className="lgw-entity-names" style={{ gap: 4 }}>
-                          <span className="lgw-entity-name">
-                            <HighlightText text={group.name} keyword={search.keyword} />
-                          </span>
-                          <span className="lgw-entity-sub">
-                            <HighlightText
-                              text={group.author || t('common.unknownAuthor', '未知作者')}
-                              keyword={search.keyword}
-                            />
-                          </span>
-                        </div>
-                      </div>
-                      {isExact ? (
-                        <StatusPill tone="primary">精准</StatusPill>
-                      ) : isPopular ? (
-                        <StatusPill tone="secondary">{group.sources.length} 源</StatusPill>
-                      ) : null}
-                    </div>
+                  <div className="lgw-search-poster-cover legado-cover-frame">
+                    <BookCover coverUrl={coverUrl} name={group.name} />
+                    {coverBadge ? (
+                      <span className={`lgw-search-poster-badge ${coverBadge.tone}`}>
+                        {coverBadge.label}
+                      </span>
+                    ) : null}
+                  </div>
 
-                    <div className="lgw-entity-body">
-                      {(kind || wordCount) && (
-                        <M3eChipSet>
-                          {kind ? <M3eChip variant="elevated">{kind}</M3eChip> : null}
-                          {wordCount ? <M3eChip>{wordCount}</M3eChip> : null}
-                          <M3eChip>{group.sources.length} 个可用源</M3eChip>
-                        </M3eChipSet>
-                      )}
-                      {lastChapter && (
-                        <p className="lgw-entity-desc" style={{ WebkitLineClamp: 1 }}>最新：{lastChapter}</p>
-                      )}
-                    </div>
+                  <div className="lgw-search-poster-body">
+                    <span className="lgw-search-poster-title" title={group.name}>
+                      <HighlightText text={group.name} keyword={search.keyword} />
+                    </span>
+                    <span className="lgw-search-poster-meta" title={group.author || undefined}>
+                      <HighlightText
+                        text={group.author || t('common.unknownAuthor', '未知作者')}
+                        keyword={search.keyword}
+                      />
+                    </span>
+                    <span className="lgw-search-poster-sub" title={subLine}>{subLine}</span>
+                  </div>
 
-                    <div className="lgw-entity-actions" onClick={e => e.stopPropagation()}>
-                      <div className="lgw-action-row">
-                        <M3eButton variant="tonal" size="small" type="button" disabled={search.detailLoading} onClick={() => { if (!search.detailLoading) void search.openGroup(group) }}>
-                          <M3eIcon slot="icon" variant="rounded" name="description" />
-                          详情与书源
-                        </M3eButton>
-                      </div>
-                      <div className="lgw-action-end">
-                        <M3eIconButton aria-label={`查看 ${group.name}`} disabled={search.detailLoading} onClick={() => { if (!search.detailLoading) void search.openGroup(group) }}>
-                          <M3eIcon variant="rounded" name="chevron_right" />
-                        </M3eIconButton>
-                      </div>
-                    </div>
-                    </>
+                  <div className="lgw-search-poster-actions" onClick={e => e.stopPropagation()}>
+                    <M3eButton
+                      variant="tonal"
+                      size="small"
+                      type="button"
+                      disabled={search.detailLoading}
+                      onClick={() => { if (!search.detailLoading) void search.openGroup(group) }}
+                    >
+                      <M3eIcon slot="icon" variant="rounded" name="description" />
+                      详情与书源
+                    </M3eButton>
+                  </div>
                 </M3eCard>
               )
             })}
+            </div>
           </div>
 
           {visibleGroups.length === 0 && (
