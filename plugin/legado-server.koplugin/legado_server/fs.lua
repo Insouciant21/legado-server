@@ -143,8 +143,9 @@ function FS:remove(path)
     return os.remove(path)
 end
 
-function FS:atomic_write(path, value)
+function FS:atomic_write(path, value, should_write)
     return self:with_lock(path .. ".lock", function()
+        if should_write and not should_write() then return false end
         local pending = path .. ".part"
         local ok, err = self:write(pending, value)
         if not ok then return nil, err end

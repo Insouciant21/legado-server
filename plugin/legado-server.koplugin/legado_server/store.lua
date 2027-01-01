@@ -476,6 +476,32 @@ local function book_ranges(data, json, revision)
     return require("legado_server/book_index").build(data, json, revision)
 end
 
+local function matches_shelf(index, metadata, revision)
+    return revision and type(index) == "table" and index.protocol_version == 3
+        and index.state_revision == revision and index.source_size == metadata.size
+        and index.source_modification == metadata.modification
+        and index.source_inode == metadata.inode and type(index.books) == "table"
+end
+
+function Store:_persist_shelf_index(index)
+    local data = self:_encode("shelf-index", index)
+    return self.fs:atomic_write(self.root .. "/shelf-index.json", data, function()
+        -- A foreground repair may have waited behind the publishing worker.
+        local metadata = self:_state_metadata()
+        if not metadata then return false end
+        local revision = self:_published_revision(metadata)
+        if not matches_shelf(index, metadata, revision) then return false end
+        if not index.book_ranges then
+            local ok, current = pcall(self._load, self, "shelf-index")
+            if ok and matches_shelf(current, metadata, revision) and type(current.book_ranges) == "table" then
+                self._shelf_index_cache = current
+                return false
+            end
+        end
+        return true
+    end)
+end
+
 function Store:_write_shelf_index(state, metadata, data)
     local index = self:_summarize_state(state)
     index.protocol_version = 3
@@ -488,20 +514,14 @@ function Store:_write_shelf_index(state, metadata, data)
         if ok then index.book_ranges = ranges end
     end
     self._shelf_index_cache = index
-    pcall(self._save, self, "shelf-index", index)
-    return index
+    pcall(self._persist_shelf_index, self, index)
+    return self._shelf_index_cache
 end
 
 function Store:_cached_shelf_index(metadata, revision)
-    local function matches(index)
-        return revision and type(index) == "table" and index.protocol_version == 3
-            and index.state_revision == revision and index.source_size == metadata.size
-            and index.source_modification == metadata.modification
-            and index.source_inode == metadata.inode and type(index.books) == "table"
-    end
-    if matches(self._shelf_index_cache) then return self._shelf_index_cache end
+    if matches_shelf(self._shelf_index_cache, metadata, revision) then return self._shelf_index_cache end
     local loaded, index = pcall(self._load, self, "shelf-index")
-    if loaded and matches(index) then
+    if loaded and matches_shelf(index, metadata, revision) then
         self._shelf_index_cache = index
         return index
     end
@@ -661,7 +681,8 @@ function Store:_indexed_book(book_id, metadata, revision)
     if snapshot then
         if self:_published_revision(current) ~= revision then return nil end
         index.book_ranges = ranges
-        pcall(self._save, self, "shelf-index", index)
+        local ok, written = pcall(self._persist_shelf_index, self, index)
+        if ok and written == false then return nil end
     end
     local book = self.json.decode(data)
     if type(book) == "table" and book.book_id == book_id then return book, data end
