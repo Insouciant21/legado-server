@@ -181,7 +181,7 @@ function Store:_save(name, value, encoded)
         need(self:_save("sync-meta", self:_sync_meta_from_state(value, metadata)))
         -- The shelf index is derived data. A failure to update it must never
         -- make an otherwise durable protocol-state write fail.
-        pcall(self._write_shelf_index, self, value, metadata)
+        pcall(self._write_shelf_index, self, value, metadata, data)
     end
     return true
 end
@@ -472,47 +472,78 @@ function Store:_published_revision(metadata)
     end
 end
 
-function Store:_write_shelf_index(state, metadata)
+local function book_ranges(data, json, revision)
+    return require("legado_server/book_index").build(data, json, revision)
+end
+
+local function matches_shelf(index, metadata, revision)
+    return revision and type(index) == "table" and index.protocol_version == 3
+        and index.state_revision == revision and index.source_size == metadata.size
+        and index.source_modification == metadata.modification
+        and index.source_inode == metadata.inode and type(index.books) == "table"
+end
+
+function Store:_persist_shelf_index(index)
+    local data = self:_encode("shelf-index", index)
+    return self.fs:atomic_write(self.root .. "/shelf-index.json", data, function()
+        -- A foreground repair may have waited behind the publishing worker.
+        local metadata = self:_state_metadata()
+        if not metadata then return false end
+        local revision = self:_published_revision(metadata)
+        if not matches_shelf(index, metadata, revision) then return false end
+        if not index.book_ranges then
+            local ok, current = pcall(self._load, self, "shelf-index")
+            if ok and matches_shelf(current, metadata, revision) and type(current.book_ranges) == "table" then
+                self._shelf_index_cache = current
+                return false
+            end
+        end
+        return true
+    end)
+end
+
+function Store:_write_shelf_index(state, metadata, data)
     local index = self:_summarize_state(state)
     index.protocol_version = 3
     index.state_revision = state.state_revision
     index.source_size = metadata.size
     index.source_modification = metadata.modification
     index.source_inode = metadata.inode
+    if data and self.fs.read_range and state.protocol_version == 1 then
+        local ok, ranges = pcall(book_ranges, data, self.json, state.state_revision)
+        if ok then index.book_ranges = ranges end
+    end
     self._shelf_index_cache = index
-    pcall(self._save, self, "shelf-index", index)
-    return index
+    pcall(self._persist_shelf_index, self, index)
+    return self._shelf_index_cache
+end
+
+function Store:_cached_shelf_index(metadata, revision)
+    if matches_shelf(self._shelf_index_cache, metadata, revision) then return self._shelf_index_cache end
+    local loaded, index = pcall(self._load, self, "shelf-index")
+    if loaded and matches_shelf(index, metadata, revision) then
+        self._shelf_index_cache = index
+        return index
+    end
 end
 
 function Store:_shelf_snapshot(active_book_id)
     local metadata = self:_state_metadata()
     if not metadata then return { books = {}, conflict_count = 0 } end
     local revision = self:_published_revision(metadata)
-    local function matches(index)
-        return revision and type(index) == "table" and index.protocol_version == 3
-            and index.state_revision == revision and index.source_size == metadata.size
-            and index.source_modification == metadata.modification
-            and index.source_inode == metadata.inode and type(index.books) == "table"
-    end
-    local cache = self._shelf_index_cache
-    if not matches(cache) then
-        local loaded, index = pcall(self._load, self, "shelf-index")
-        if loaded and matches(index) then
-            cache = index
-            self._shelf_index_cache = index
+    local cache = self:_cached_shelf_index(metadata, revision)
+    if not cache then
+        local state, state_err = self:state()
+        need(state, state_err)
+        if revision and state.state_revision == revision then
+            cache = self:_write_shelf_index(state, metadata)
         else
-            local state, state_err = self:state()
-            need(state, state_err)
-            if revision and state.state_revision == revision then
-                cache = self:_write_shelf_index(state, metadata)
-            else
-                -- A missing marker or a concurrent publication permits a read,
-                -- but cannot identify this snapshot for future cache hits.
-                cache = self:_summarize_state(state)
-            end
-            state = nil
-            collectgarbage("collect")
+            -- A missing marker or a concurrent publication permits a read,
+            -- but cannot identify this snapshot for future cache hits.
+            cache = self:_summarize_state(state)
         end
+        state = nil
+        collectgarbage("collect")
     end
     local active_book
     for book_index, book in ipairs(cache.books) do
@@ -620,6 +651,43 @@ local function published_book_cache(root, revision, inode)
     return book_cache
 end
 
+function Store:_indexed_book(book_id, metadata, revision)
+    local index = self:_cached_shelf_index(metadata, revision)
+    if not index then return nil end
+    local BookIndex = require("legado_server/book_index")
+    local path = self.root .. "/state.json"
+    local ranges = index.book_ranges
+    local snapshot
+    if ranges == nil then
+        -- Upgrade an existing shelf on first use, even when sync has no changes.
+        snapshot = self.fs:read(path, metadata.size)
+        if not snapshot or #snapshot ~= metadata.size then return nil end
+        ranges = BookIndex.build(snapshot, self.json, revision)
+    end
+    local range = type(ranges) == "table" and ranges[book_id]
+    if type(range) ~= "table" or not integer(range.offset) or not integer(range.length)
+            or range.length == 0 or range.offset + range.length > metadata.size then return nil end
+    local data
+    if snapshot then
+        data = snapshot:sub(range.offset + 1, range.offset + range.length)
+    else
+        data = self.fs:read_range(path, range.offset, range.length)
+        if not BookIndex.matches(data, range.hash) then return nil end
+    end
+    -- A sync can replace the file between reading the index and seeking.
+    local current = self:_state_metadata()
+    if not current or current.inode ~= metadata.inode or current.size ~= metadata.size
+            or current.modification ~= metadata.modification then return nil end
+    if snapshot then
+        if self:_published_revision(current) ~= revision then return nil end
+        index.book_ranges = ranges
+        local ok, written = pcall(self._persist_shelf_index, self, index)
+        if ok and written == false then return nil end
+    end
+    local book = self.json.decode(data)
+    if type(book) == "table" and book.book_id == book_id then return book, data end
+end
+
 function Store:book(book_id)
     local unavailable = "published book is not available locally"
     if not identifier(book_id) then return nil, unavailable end
@@ -635,6 +703,13 @@ function Store:book(book_id)
                 -- Each caller gets an independent, mutable chapter list.
                 local ok, book = pcall(self.json.decode, cached)
                 if ok and type(book) == "table" and book.book_id == book_id then return book end
+            end
+            if cache and self.fs.read_range then
+                local ok, book, data = pcall(self._indexed_book, self, book_id, metadata, revision)
+                if ok and book then
+                    if #data <= BOOK_CACHE_BYTES then cache:insert(book_id, data, #data) end
+                    return book
+                end
             end
             -- Parse the file in RapidJSON. Only convert the requested book and
             -- chapters into Lua tables, without allocating all other books.
