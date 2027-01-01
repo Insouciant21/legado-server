@@ -368,7 +368,7 @@ export function SourceGroupManagerModal({ mode = 'book', groups, onChanged, onCl
             </div>
 
             <div className="m3-row-wrap m3-gap-2-5">
-              <M3eDropdown
+              <M3eDropdown floatLabel="always"
                 label="目标分组"
                 value={target}
                 aria-label="目标分组"

@@ -1,8 +1,8 @@
 import { M3eIcon } from '@m3e/react/icon'
-import { M3eBadge } from '@m3e/react/badge'
-import { lazy, Suspense, useEffect, useState } from 'react'
-import type { ReactNode, CSSProperties } from 'react'
+import { lazy, Suspense } from 'react'
+import type { CSSProperties } from 'react'
 import { M3eLoadingIndicator } from '@m3e/react/loading-indicator'
+import { StatusPill } from '../../ui/EntityPrimitives'
 import { M3eButtonSegment, M3eSegmentedButton } from '@m3e/react/segmented-button'
 import type { DeviceTaskTab, SettingsTab } from '../../appRoutes'
 import type { SourceSummary } from '../../api'
@@ -41,28 +41,6 @@ export default function SettingsPage({
   onSelectRssSourceId,
   taskCount = 0,
 }: Props) {
-  const [isCompact, setIsCompact] = useState(() =>
-    typeof window !== 'undefined' ? window.matchMedia('(max-width: 839px)').matches : false,
-  )
-  const [isTiny, setIsTiny] = useState(() =>
-    typeof window !== 'undefined' ? window.matchMedia('(max-width: 419px)').matches : false,
-  )
-
-  useEffect(() => {
-    const mq = window.matchMedia('(max-width: 839px)')
-    const mqTiny = window.matchMedia('(max-width: 419px)')
-    const onChange = () => {
-      setIsCompact(mq.matches)
-      setIsTiny(mqTiny.matches)
-    }
-    mq.addEventListener('change', onChange)
-    mqTiny.addEventListener('change', onChange)
-    return () => {
-      mq.removeEventListener('change', onChange)
-      mqTiny.removeEventListener('change', onChange)
-    }
-  }, [])
-
   const loadingFallback = (
     <div className="m3-empty-state" style={{ minHeight: 280 }}>
       <div className="m3-row m3-gap-2-5">
@@ -86,58 +64,35 @@ export default function SettingsPage({
   )
 
   return (
-    <div className="m3-page m3-stack m3-gap-4">
-      <div className="m3-page-toolbar">
-        <M3eSegmentedButton
-          className={['m3-connected-group m3-settings-tabs', isCompact && 'm3-connected-group-full']
-            .filter(Boolean)
-            .join(' ')}
-          aria-label="设置分区"
-        >
-          {(
-            [
-              {
-                value: 'sources',
-                label: isTiny ? '书源' : '书源管理',
-                icon: isCompact ? undefined : <M3eIcon variant="rounded" name="sensors" />,
-              },
-              {
-                value: 'rss',
-                label: isTiny ? '订阅源' : '订阅源管理',
-                icon: isCompact ? undefined : <M3eIcon variant="rounded" name="rss_feed" />,
-              },
-              {
-                value: 'devices',
-                label: isTiny ? '设备' : '设备与任务',
-                icon: isCompact ? undefined : <M3eIcon variant="rounded" name="devices" />,
-              },
-            ] as ReadonlyArray<{
-              value: SettingsTab
-              label: string
-              icon?: ReactNode
-              disabled?: boolean
-            }>
-          ).map(option => (
+    <div className="m3-stack" style={{ gap: 24 }}>
+      <div className="lgw-view-toolbar lgw-settings-tabs-toolbar">
+        <div className="lgw-view-toolbar-left">
+          <M3eSegmentedButton aria-label="设置分区" hideSelectionIndicator>
             <M3eButtonSegment
-              key={option.value}
-              value={option.value}
-              checked={option.value === tab}
-              disabled={option.disabled}
-              onBeforeInput={e => e.preventDefault()}
-              onClick={() => {
-                if (option.disabled) return
-                if (option.value !== tab) {
-                  onTabChange(option.value)
-                }
-              }}
+              checked={tab === 'sources'}
+              onClick={() => { if (tab !== 'sources') onTabChange('sources') }}
             >
-              {option.icon ? <span slot="icon">{option.icon}</span> : null}
-              {option.label}
+              <M3eIcon slot="icon" variant="rounded" name="sensors" />
+              书源
             </M3eButtonSegment>
-          ))}
-        </M3eSegmentedButton>
+            <M3eButtonSegment
+              checked={tab === 'rss'}
+              onClick={() => { if (tab !== 'rss') onTabChange('rss') }}
+            >
+              <M3eIcon slot="icon" variant="rounded" name="rss_feed" />
+              订阅源
+            </M3eButtonSegment>
+            <M3eButtonSegment
+              checked={tab === 'devices'}
+              onClick={() => { if (tab !== 'devices') onTabChange('devices') }}
+            >
+              <M3eIcon slot="icon" variant="rounded" name="devices" />
+              设备与任务
+            </M3eButtonSegment>
+          </M3eSegmentedButton>
+        </div>
         {taskCount > 0 && (
-          <M3eBadge className="m3-tag m3-tag-tonal m3-tag-primary">设备任务 {taskCount}</M3eBadge>
+          <StatusPill tone="primary">设备任务 {taskCount}</StatusPill>
         )}
       </div>
 

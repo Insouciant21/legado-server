@@ -33,19 +33,18 @@ export function SearchBox({ keyword, loading, onChange, onSubmit, onStop }: Sear
       }}
     >
       <M3eSearchBar
-        className="m3-search-control"
+        className="lgw-search-bar lgw-search-wide"
         clearable
         clearLabel={t('common.clear', '清空')}
         onClear={() => {
           composingRef.current = false
           onChange('')
         }}
-        style={{ '--m3e-search-bar-width': '100%', minWidth: 0, width: '100%' } as React.CSSProperties}
       >
         <M3eIcon variant="rounded" name="search" slot="leading" />
         <input
           slot="input"
-          type="search"
+          type="text"
           value={keyword}
           placeholder={placeholder}
           aria-label={placeholder}
@@ -74,44 +73,34 @@ export function SearchBox({ keyword, loading, onChange, onSubmit, onStop }: Sear
           }}
         />
       </M3eSearchBar>
-      {loading && (
-        <span
-          className="m3-search-spinner"
-          role="status"
-          aria-label={t('library.searching', '正在搜索')}
-          style={{ display: 'inline-flex', alignItems: 'center', flexShrink: 0 }}
-        >
-          <M3eLoadingIndicator
-            style={
-              {
-                '--m3e-loading-indicator-active-indicator-size': '20px',
-                '--m3e-loading-indicator-container-size': '20px',
-                width: 20,
-                height: 20,
-              } as React.CSSProperties
-            }
-          />
-        </span>
-      )}
       {loading ? (
         <M3eButton
           type="button"
-          size="small"
           variant="tonal"
+          className="lgw-search-submit-btn"
           data-tone="danger"
-          className="m3-btn m3-btn-sm"
+          loading
           onClick={() => onStop()}
           style={{ flexShrink: 0 }}
         >
-          <M3eIcon variant="rounded" name="stop" slot="icon" />
-          {t('library.stopSearch', '停止')}
+          <M3eLoadingIndicator
+            slot="loading-indicator"
+            style={
+              {
+                '--m3e-loading-indicator-container-size': '18px',
+                '--m3e-loading-indicator-active-indicator-size': '14px',
+                width: 18,
+                height: 18,
+              } as React.CSSProperties
+            }
+          />
+          {t('library.stopSearch', '停止搜索')}
         </M3eButton>
       ) : (
         <M3eButton
           type="submit"
-          size="small"
           variant="filled"
-          className="m3-btn m3-btn-sm"
+          className="lgw-search-submit-btn"
           disabled={!canSubmit}
           style={{ flexShrink: 0 }}
         >

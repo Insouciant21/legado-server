@@ -11,6 +11,7 @@ import { M3eLoadingIndicator } from '@m3e/react/loading-indicator'
 import { useTranslation } from 'react-i18next'
 import { api, BookDetails, Chapter, SearchResult, SourceSummary } from '../../api'
 import { BookCover } from '../../BookCover'
+import { StatusPill } from '../../ui/EntityPrimitives'
 import { CacheConcurrencyDialog } from '../../CacheConcurrencyDialog'
 import '../../icons'
 import { applySourceLoginBookRefresh, type OpenBook } from '../../openBook'
@@ -177,46 +178,19 @@ export function ExploreBookDetailModal({
 
   return (
     <>
-      <M3eDialog open className="m3-dialog m3-dialog-lg  " disableClose={childDialogOpen} onClosed={onClose}>
-        <div slot="header" className="m3-dialog-header-slot">
-          {
-            <div className="m3-between" style={{ gap: 8, width: '100%' }}>
-              <span className="m3-truncate">{details.name}</span>
-              <div className="m3-row" style={{ flexShrink: 0, gap: 4 }}>
-                {source?.hasLogin && (
-                  <M3eButton
-                    variant="text"
-                    size="extra-small"
-                    type="button"
-                    disabled={loading}
-                    className="m3-btn m3-btn-xs"
-                    onClick={e => {
-                      if (e.defaultPrevented || loading) return
-                      setLoginOpen(true)
-                    }}
-                  >
-                    <span slot="icon" className="m3-slot-icon">
-                      {<M3eIcon variant="rounded" name="key" />}
-                    </span>
-                    登录
-                  </M3eButton>
-                )}
-                <M3eIconButton
-                  variant="standard"
-                  size="extra-small"
-                  aria-label="关闭"
-                  className="m3-icon-btn m3-icon-btn-sm"
-                  onClick={e => {
-                    if (e.defaultPrevented) return
-                    onClose?.()
-                  }}
-                >
-                  <M3eIcon variant="rounded" name="close" />
-                </M3eIconButton>
-              </div>
-            </div>
-          }
-        </div>
+      <M3eDialog
+        open
+        className="lgw-dialog lgw-dialog-wide"
+        dismissible
+        disableClose={childDialogOpen}
+        closeLabel="关闭"
+        onClosing={e => { if (childDialogOpen) e.preventDefault() }}
+        onClosed={onClose}
+      >
+        <span slot="header" className="lgw-dialog-title-row">
+          <span>{details.name}</span>
+          {inShelf ? <StatusPill tone="on">在书架</StatusPill> : null}
+        </span>
         <div className="m3-dialog-body">
           <div className="m3-stack m3-gap-4">
             <div className="m3-row" style={{ alignItems: 'flex-start', gap: 16 }}>
@@ -245,72 +219,7 @@ export function ExploreBookDetailModal({
                     最新：{details.lastChapter || latestChapter!.title}
                   </span>
                 )}
-                <div className="m3-row-wrap" style={{ gap: 8, paddingTop: 4 }}>
-                  <M3eButton
-                    variant={inShelf ? 'tonal' : 'filled'}
-                    size="small"
-                    type="button"
-                    disabled={shelfBusy || loading || Boolean(error)}
-                    className="m3-btn m3-btn-sm"
-                    onClick={e => {
-                      if (e.defaultPrevented || shelfBusy || loading || Boolean(error) || false) return
-                      if (inShelf) {
-                        onOpenShelf()
-                      } else {
-                        void addToShelf()
-                      }
-                    }}
-                  >
-                    <span slot="icon" className="m3-slot-icon">
-                      {<M3eIcon variant="rounded" name={inShelf ? 'check' : 'add'} />}
-                    </span>
-                    {inShelf ? '在书架中' : '加入书架'}
-                  </M3eButton>
-                  <M3eButton
-                    variant="outlined"
-                    size="small"
-                    type="button"
-                    loading={cacheBusy}
-                    disabled={loading || Boolean(error) || cacheBusy || shelfBusy}
-                    data-tone="neutral"
-                    className="m3-btn m3-btn-sm"
-                    onClick={e => {
-                      if (
-                        e.defaultPrevented ||
-                        loading ||
-                        Boolean(error) ||
-                        cacheBusy ||
-                        shelfBusy ||
-                        cacheBusy
-                      )
-                        return
-                      if ((details.bookKind ?? 'novel') === 'novel') setCacheConcurrencyOpen(true)
-                      else void cacheBook()
-                    }}
-                  >
-                    <M3eLoadingIndicator slot="loading-indicator" />
-                    <span slot="icon" className="m3-slot-icon">
-                      {<M3eIcon variant="rounded" name="cloud_download" />}
-                    </span>
-                    缓存全本
-                  </M3eButton>
-                  <M3eButton
-                    variant="text"
-                    size="small"
-                    type="button"
-                    disabled={loading || Boolean(error) || chapters.length === 0}
-                    className="m3-btn m3-btn-sm"
-                    onClick={e => {
-                      if (e.defaultPrevented || loading || Boolean(error) || chapters.length === 0) return
-                      onRead(openBook)
-                    }}
-                  >
-                    <span slot="icon" className="m3-slot-icon">
-                      {<M3eIcon variant="rounded" name="auto_stories" />}
-                    </span>
-                    阅读
-                  </M3eButton>
-                </div>
+
               </div>
             </div>
 
@@ -426,6 +335,82 @@ export function ExploreBookDetailModal({
                 )}
               </div>
             )}
+          </div>
+        </div>
+        <div slot="actions" className="lgw-dialog-actions">
+          <div className="lgw-action-row">
+            {source?.hasLogin && (
+              <M3eButton
+                variant="text"
+                type="button"
+                disabled={loading}
+                onClick={e => {
+                  if (e.defaultPrevented || loading) return
+                  setLoginOpen(true)
+                }}
+              >
+                登录书源
+              </M3eButton>
+            )}
+          </div>
+          <div className="lgw-dialog-actions-end">
+            <M3eButton variant="text" type="button" onClick={() => onClose?.()}>
+              关闭
+            </M3eButton>
+                          <div className="lgw-dialog-actions-end">
+                  <M3eButton
+                    variant={inShelf ? 'tonal' : 'filled'}
+                                        type="button"
+                    disabled={shelfBusy || loading || Boolean(error)}
+                    onClick={e => {
+                      if (e.defaultPrevented || shelfBusy || loading || Boolean(error) || false) return
+                      if (inShelf) {
+                        onOpenShelf()
+                      } else {
+                        void addToShelf()
+                      }
+                    }}
+                  >
+                    <M3eIcon slot="icon" variant="rounded" name={inShelf ? 'check' : 'add'} />
+                    {inShelf ? '在书架中' : '加入书架'}
+                  </M3eButton>
+                  <M3eButton
+                    variant="outlined"
+                                        type="button"
+                    loading={cacheBusy}
+                    disabled={loading || Boolean(error) || cacheBusy || shelfBusy}
+                    data-tone="neutral"
+                    onClick={e => {
+                      if (
+                        e.defaultPrevented ||
+                        loading ||
+                        Boolean(error) ||
+                        cacheBusy ||
+                        shelfBusy ||
+                        cacheBusy
+                      )
+                        return
+                      if ((details.bookKind ?? 'novel') === 'novel') setCacheConcurrencyOpen(true)
+                      else void cacheBook()
+                    }}
+                  >
+                    <M3eLoadingIndicator slot="loading-indicator" />
+                    <M3eIcon slot="icon" variant="rounded" name="cloud_download" />
+                    缓存全本
+                  </M3eButton>
+                  <M3eButton
+                    variant="text"
+                                        type="button"
+                    disabled={loading || Boolean(error) || chapters.length === 0}
+                    onClick={e => {
+                      if (e.defaultPrevented || loading || Boolean(error) || chapters.length === 0) return
+                      onRead(openBook)
+                    }}
+                  >
+                    <M3eIcon slot="icon" variant="rounded" name="auto_stories" />
+                    阅读
+                  </M3eButton>
+                </div>
           </div>
         </div>
       </M3eDialog>

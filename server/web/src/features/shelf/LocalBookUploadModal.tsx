@@ -368,7 +368,7 @@ export function LocalBookUploadModal({ open, initialFiles, onClose, onImported }
           )}
 
           <div className="m3-grid-2">
-            <M3eDropdown
+            <M3eDropdown floatLabel="always"
               label="Kindle 同步方式"
               value={deliveryMode}
               disabled={inputsLocked}
@@ -394,7 +394,7 @@ export function LocalBookUploadModal({ open, initialFiles, onClose, onImported }
                 </M3eOption>
               ))}
             </M3eDropdown>
-            <M3eDropdown
+            <M3eDropdown floatLabel="always"
               label="重复文件处理"
               value={duplicateAction}
               disabled={inputsLocked}

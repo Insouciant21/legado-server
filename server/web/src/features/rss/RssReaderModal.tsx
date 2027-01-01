@@ -265,7 +265,7 @@ export function RssReaderModal({
               }}
             >
               <div className="m3-row m3-wrap">
-                <M3eDropdown
+                <M3eDropdown floatLabel="always"
                   label="收藏分组"
                   value={
                     groupOptions.includes(starGroupChoice) || starGroupChoice === CUSTOM_GROUP_SENTINEL

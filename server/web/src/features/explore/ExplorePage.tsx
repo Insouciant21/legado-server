@@ -1,10 +1,10 @@
 import { M3eBadge } from '@m3e/react/badge'
+import { M3eChip, M3eChipSet, M3eFilterChip, M3eFilterChipSet } from '@m3e/react/chips'
 import { M3eCallout } from '@m3e/react/callout'
 import React from 'react'
 import { useId, useCallback, useEffect, useMemo, useRef, useState, Fragment } from 'react'
 import type { ReactNode, CSSProperties } from 'react'
 import { M3eButton } from '@m3e/react/button'
-import { M3eList, M3eListItem } from '@m3e/react/list'
 import { M3eSearchBar } from '@m3e/react/search'
 import { M3eIcon } from '@m3e/react/icon'
 import { M3eCard } from '@m3e/react/card'
@@ -25,7 +25,6 @@ import { M3eDropdown, type M3eDropdownElement } from '@m3e/react/dropdown'
 import { BookCover } from '../../BookCover'
 import { pushHistoryUrl, replaceHistoryUrl } from '../../appHistory'
 import { confirmDialog } from '../../ConfirmDialog'
-import { decodeDropdownValue, encodeDropdownValue } from '../../dropdownValue'
 import '../../icons'
 import type { OpenBook } from '../../openBook'
 import { cleanAuthor, cleanTitle } from '../../searchFilters'
@@ -39,11 +38,29 @@ import {
   mapFlexJustifyContent,
   mapFlexTextAlign,
 } from '../../ui/flexRowUi'
+import { GroupMenuButton, LgwEmptyState, ShapeIcon, StatusPill } from '../../ui/EntityPrimitives'
 
 import { ExploreBookDetailModal } from './ExploreBookDetailModal'
 import { openMenuOnArrowDown } from '../../ui/menuKeyboard'
 
 const isHttpUrl = (val?: string | null) => Boolean(val && /^https?:\/\//i.test(val.trim()))
+
+function isInteractiveCardTarget(event: Event) {
+  const path = event.composedPath ? event.composedPath() : [event.target]
+  for (const node of path) {
+    if (node === event.currentTarget) break
+    if (node instanceof HTMLElement) {
+      if (
+        node.closest('m3e-button, m3e-icon-button, m3e-switch, m3e-checkbox, m3e-dropdown, m3e-menu, m3e-menu-item') ||
+        node.tagName === 'BUTTON' ||
+        node.tagName === 'INPUT'
+      ) {
+        return true
+      }
+    }
+  }
+  return false
+}
 
 function sourceTypeLabel(type?: number): string | null {
   if (type === 1) return '听书'
@@ -110,7 +127,6 @@ export default function ExplorePage({
   const [sourcesLoading, setSourcesLoading] = useState(true)
   const [query, setQuery] = useState('')
   const [groupFilter, setGroupFilter] = useState('')
-  const [listCollapsed, setListCollapsed] = useState(false)
 
   const initialSelection = useMemo(() => readUrlSelection(), [])
   const [activeSourceId, setActiveSourceId] = useState<string | null>(initialSelection.sourceId)
@@ -383,16 +399,6 @@ export default function ExplorePage({
     syncUrlSelection(activeSourceId, item.id)
   }
 
-  const handleMobileBack = () => {
-    if (activeCatId && activeSourceId) {
-      setActiveCatId(null)
-      syncUrlSelection(activeSourceId, null)
-    } else if (activeSourceId) {
-      setActiveSourceId(null)
-      setActiveCatId(null)
-      syncUrlSelection(null, null)
-    }
-  }
 
   const handleControlAction = useCallback(async (
     item: ExploreKindItem,
@@ -692,7 +698,7 @@ export default function ExplorePage({
       const options = Array.from(new Set(item.chars ?? []))
       const currentVal = infoMap[item.title] || item.default || options[0] || ''
       return wrap(
-        <M3eDropdown
+        <M3eDropdown floatLabel="always"
           label={label}
           value={currentVal}
           disabled={actionBusyId !== null}
@@ -757,349 +763,159 @@ export default function ExplorePage({
   const isOtherSourceInShelf = (book: SearchResult) =>
     !isExactInShelf(book) && shelfTitleKeys.has(shelfKey(book.name, book.author))
 
-  const mobileStep: 'sources' | 'categories' | 'books' = !activeSourceId
-    ? 'sources'
-    : activeCatId
-      ? 'books'
-      : 'categories'
 
   return (
     <div className="m3-stack m3-gap-4">
-      <div className="m3-page-toolbar">
-        <div className="m3-row-wrap">
-          <M3eBadge className="m3-tag m3-tag-tonal m3-tag-primary">{exploreSources.length} 源</M3eBadge>
-          {allGroups.length > 0 && (
-            <M3eBadge className="m3-tag m3-tag-tonal m3-tag-neutral">{allGroups.length} 分组</M3eBadge>
-          )}
-        </div>
-        <M3eButton
-          variant="outlined"
-          size="small"
-          type="button"
-          data-tone="neutral"
-          className="m3-btn m3-btn-sm"
-          onClick={e => {
-            if (e.defaultPrevented) return
-            void loadExploreSources()
-          }}
-        >
-          <span slot="icon" className="m3-slot-icon">
-            {<M3eIcon variant="rounded" name="refresh" />}
-          </span>
-          刷新列表
-        </M3eButton>
-      </div>
+      
 
-      <div
-        className="m3-explore-layout"
-        data-mobile-step={mobileStep}
-        data-list-collapsed={listCollapsed ? 'true' : undefined}
-      >
-        {/* 左侧：支持发现的书源列表 */}
-        <M3eCard variant="outlined" className="m3-card m3-explore-sources-pane">
-          <div slot="content" className="m3-stack m3-gap-2-5">
-            <M3eSearchBar
-              className="m3-filter-search"
-              clearable
-              clearLabel="清空"
-              onClear={() => setQuery('')}
-            >
-              <M3eIcon slot="leading" variant="rounded" name="search" />
-              <input
-                slot="input"
-                type="search"
-                aria-label="筛选发现源"
-                placeholder="筛选发现源"
-                value={query}
-                autoComplete="off"
-                onChange={event => setQuery(event.currentTarget.value)}
-              />
-            </M3eSearchBar>
-
-            {allGroups.length > 0 && (
-              <M3eDropdown
-                label="分组"
-                value={encodeDropdownValue(groupFilter)}
-                aria-label="按分组筛选发现源"
-                hideSubscript="always"
-                className="m3-filter-field"
-                onChange={e => {
-                  const nextValue = decodeDropdownValue((e.currentTarget as M3eDropdownElement).value)
-                  if (nextValue !== groupFilter) {
-                    setGroupFilter(nextValue)
-                  }
-                }}
+      {!activeSource ? (
+        <>
+          <div className="lgw-view-toolbar">
+            <div className="lgw-view-toolbar-left">
+              <M3eSearchBar
+                className="lgw-search-bar"
+                clearable
+                clearLabel="清空"
+                onClear={() => setQuery('')}
               >
-                {(
-                  [
-                    { value: '', label: `全部分组 (${exploreSources.length})` },
-                    ...allGroups.map(g => ({
-                      value: g,
-                      label: `${g} (${exploreSources.filter(s => splitSourceGroups(s.group).some(tok => tok.toLowerCase() === g.toLowerCase())).length})`,
-                    })),
-                    {
-                      value: UNGROUPED_SOURCE_GROUP,
-                      label: `未分组 (${exploreSources.filter(s => splitSourceGroups(s.group).length === 0).length})`,
-                    },
-                  ] as Array<{ value: string; label: string; disabled?: boolean }>
-                ).map(opt => (
-                  <M3eOption key={opt.value} value={encodeDropdownValue(opt.value)} disabled={opt.disabled}>
-                    {opt.label}
-                  </M3eOption>
-                ))}
-              </M3eDropdown>
-            )}
+                <M3eIcon slot="leading" variant="rounded" name="search" />
+                <input
+                  slot="input"
+                  type="text"
+                  aria-label="筛选发现源"
+                  placeholder="搜索发现源名称、分组或 URL…"
+                  value={query}
+                  autoComplete="off"
+                  onChange={event => setQuery(event.currentTarget.value)}
+                />
+              </M3eSearchBar>
 
-            <div className="m3-sources-list-scroll">
-              {sourcesLoading ? (
-                <div className="m3-row" style={{ justifyContent: 'center', padding: '32px 0', gap: 8 }}>
-                  <M3eLoadingIndicator
-                    variant="uncontained"
-                    aria-label="Loading"
-                    className="m3-loading-indicator"
-                    style={
-                      {
-                        '--m3e-loading-indicator-active-indicator-size': '20px',
-                        '--m3e-loading-indicator-container-size': '20px',
-                        width: '20px',
-                        height: '20px',
-                        flexShrink: 0,
-                      } as CSSProperties
-                    }
-                  />
-                  <span className="m3-body-sm m3-muted">加载中…</span>
-                </div>
-              ) : filteredSources.length === 0 ? (
-                <div className="m3-muted m3-body-sm" style={{ padding: '24px 12px', textAlign: 'center' }}>
-                  暂无支持发现的书源
-                </div>
-              ) : (
-                <M3eList variant="segmented">
-                  {filteredSources.map(source => {
-                    const isCurrent = activeSourceId === source.id
-                    const typeTag = sourceTypeLabel(source.bookSourceType)
-                    // M3E resolves menu IDs with querySelector; source IDs can contain URLs.
-                    const encodedId = Array.from(source.id, char => char.codePointAt(0)!.toString(16)).join('-')
-                    const sourceMenuId = `${menuId}-source-${encodedId}`
-                    return (
-                      <M3eListItem key={source.id}>
-                        <M3eButton
-                          type="button"
-                          variant={isCurrent ? 'tonal' : 'text'}
-                          aria-current={isCurrent ? 'true' : undefined}
-                          size="medium"
-                          aria-label={source.name}
-                          onClick={event => {
-                            if (!event.defaultPrevented) handleSelectSource(source)
-                          }}
-                        >
-                          <span className="m3-source-row-label">
-                            <span className="m3-truncate m3-block">{source.name}</span>
-                            <span className="m3-truncate m3-block m3-body-xs m3-muted">{source.group || source.url}</span>
-                          </span>
-                        </M3eButton>
-                        <span slot="trailing">
-                          {
-                            <span
-                              className="m3-row"
-                              style={{ gap: 4, alignItems: 'center' }}
-                              onClick={e => e.stopPropagation()}
-                            >
-                              {typeTag && (
-                                <M3eBadge className="m3-tag m3-tag-tonal m3-tag-neutral">{typeTag}</M3eBadge>
-                              )}
-                              {source.hasLogin && (
-                                <M3eBadge className="m3-tag m3-tag-tonal m3-tag-primary">登录</M3eBadge>
-                              )}
-                              <M3eIconButton
-                                variant="standard"
-                                size="extra-small"
-                                title="书源操作"
-                                aria-label="书源操作"
-                                className="m3-icon-btn m3-icon-btn-sm"
-                                onKeyDown={openMenuOnArrowDown}
-                              >
-                                <M3eIcon variant="rounded" name="more_horiz" />
-                                <M3eMenuTrigger htmlFor={sourceMenuId} />
-                              </M3eIconButton>
-                              <M3eMenu id={sourceMenuId} positionX="before" positionY="below">
-                                {(
-                                  buildSourceMenuItems(source) as Array<{
-                                    key: string
-                                    label: string
-                                    icon?: ReactNode
-                                    danger?: boolean
-                                    disabled?: boolean
-                                    dividerBefore?: boolean
-                                    onClick: () => void
-                                  }>
-                                ).map(item => (
-                                  <Fragment key={item.key}>
-                                    {item.dividerBefore ? <M3eMenuGap /> : null}
-                                    <M3eMenuItem
-                                      disabled={item.disabled}
-                                      className={item.danger ? 'm3-menu-item-danger' : undefined}
-                                      onClick={() => {
-                                        if (!item.disabled) item.onClick()
-                                      }}
-                                    >
-                                      {item.icon ? (
-                                        <span slot="icon" className="m3-menu-item-icon">
-                                          {item.icon}
-                                        </span>
-                                      ) : null}
-                                      {item.label}
-                                    </M3eMenuItem>
-                                  </Fragment>
-                                ))}
-                              </M3eMenu>
-                            </span>
-                          }
-                        </span>
-                      </M3eListItem>
-                    )
-                  })}
-                </M3eList>
-              )}
+              <M3eFilterChipSet className="lgw-filter-chip-strip" aria-label="按分组筛选发现源">
+                <M3eFilterChip
+                  selected={groupFilter === ''}
+                  onBeforeInput={e => e.preventDefault()}
+                  onClick={() => setGroupFilter('')}
+                >
+                  {`全部 (${exploreSources.length})`}
+                </M3eFilterChip>
+              </M3eFilterChipSet>
+
+              <GroupMenuButton
+                options={[
+                  ...allGroups.map(g => ({
+                    value: g,
+                    label: g,
+                    count: exploreSources.filter(src => splitSourceGroups(src.group).some(tok => tok.toLowerCase() === g.toLowerCase())).length,
+                  })),
+                  ...(exploreSources.some(src => splitSourceGroups(src.group).length === 0)
+                    ? [{ value: UNGROUPED_SOURCE_GROUP, label: '未分组', count: exploreSources.filter(src => splitSourceGroups(src.group).length === 0).length }]
+                    : []),
+                ]}
+                totalCount={exploreSources.length}
+                selected={groupFilter}
+                onSelect={setGroupFilter}
+                allLabel="全部分组"
+              />
+            </div>
+
+            <div className="lgw-view-toolbar-actions">
+              <M3eButton variant="tonal" type="button" disabled={sourcesLoading} onClick={() => void loadExploreSources()}>
+                <M3eLoadingIndicator slot="loading-indicator" />
+                <M3eIcon slot="icon" variant="rounded" name="refresh" />
+                刷新列表
+              </M3eButton>
             </div>
           </div>
-        </M3eCard>
 
-        {/* 右侧：分类面板 + 发现书籍结果 */}
-        <div className="m3-explore-content-pane m3-stack m3-gap-3-5">
-          {!activeSource ? (
-            <M3eCard variant="filled" className="m3-card m3-empty-card m3-sources-empty">
-              <div slot="content" className="m3-card-body m3-empty-card-body">
-                <div className="m3-empty">
-                  <div className="m3-empty-icon">{<M3eIcon variant="rounded" name="explore" />}</div>
-                  <div className="m3-empty-title">{'选择左侧书源开始发现'}</div>
-                </div>
-              </div>
-            </M3eCard>
+          {sourcesLoading ? (
+            <div className="lgw-empty-state" role="status">
+              <M3eLoadingIndicator />
+              <p>正在加载支持发现的书源…</p>
+            </div>
+          ) : exploreSources.length === 0 ? (
+            <LgwEmptyState
+              icon="explore"
+              shape="9-sided-cookie"
+              title="暂无开启发现的书源"
+              description="在书源设置中开启「发现」并填写发现规则后，即可按分类浏览书籍。"
+              action={
+                <M3eButton variant="tonal" onClick={() => void loadExploreSources()}>
+                  重新加载
+                </M3eButton>
+              }
+            />
+          ) : filteredSources.length === 0 ? (
+            <LgwEmptyState
+              icon="search"
+              shape="4-leaf-clover"
+              title="没有匹配的发现源"
+              description="尝试清空搜索关键字或切换分组筛选。"
+              action={
+                <M3eButton variant="tonal" onClick={() => { setQuery(''); setGroupFilter('') }}>
+                  重置筛选
+                </M3eButton>
+              }
+            />
           ) : (
-            <>
-              <M3eCard variant="outlined" className="m3-card m3-card-outlined m3-explore-header-card">
-                <div slot="content" className="m3-card-body">
-                  <div className="m3-between m3-wrap m3-gap-2-5">
-                    <div className="m3-row m3-explore-heading">
-                      <div className="m3-mobile-only">
-                        <M3eIconButton
-                          variant="standard"
-                          size="extra-small"
-                          title="返回"
-                          aria-label="返回"
-                          className="m3-icon-btn m3-icon-btn-sm"
-                          onClick={e => {
-                            if (e.defaultPrevented) return
-                            handleMobileBack?.()
-                          }}
-                        >
-                          <M3eIcon variant="rounded" name="arrow_back" />
-                        </M3eIconButton>
-                      </div>
-                      <div className="m3-desktop-only">
-                        <M3eIconButton
-                          variant="standard"
-                          size="extra-small"
-                          toggle
-                          selected={listCollapsed}
-                          title={listCollapsed ? '展开源列表' : '收起源列表'}
-                          aria-label={listCollapsed ? '展开源列表' : '收起源列表'}
-                          className="m3-icon-btn m3-icon-btn-sm"
-                          onClick={e => {
-                            if (e.defaultPrevented) return
-                            setListCollapsed(v => !v)
-                          }}
-                        >
-                          <M3eIcon variant="rounded" name="view_sidebar" />
-                        </M3eIconButton>
-                      </div>
-                      <div className="m3-stack m3-flex-1 m3-gap-0-5">
-                        <div className="m3-row-wrap m3-gap-1-5">
-                          <span className="m3-title-md m3-truncate">{activeSource.name}</span>
-                          {activeCatId && activeCategoryTitle && (
-                            <M3eBadge className="m3-tag m3-tag-tonal m3-tag-primary">{activeCategoryTitle}</M3eBadge>
-                          )}
-                          {catCached && !catLoading && (
-                            <M3eBadge className="m3-tag m3-tag-tonal m3-tag-neutral">已缓存</M3eBadge>
-                          )}
+            <div className="lgw-card-grid">
+              {filteredSources.map(source => {
+                const typeTag = sourceTypeLabel(source.bookSourceType)
+                const encodedId = Array.from(source.id, char => char.codePointAt(0)!.toString(16)).join('-')
+                const sourceMenuId = `${menuId}-source-${encodedId}`
+                return (
+                  <M3eCard
+                    key={source.id}
+                    variant="outlined"
+                    className="lgw-entity-card"
+                    style={{ cursor: 'pointer' }}
+                    onClick={e => {
+                      if (isInteractiveCardTarget(e)) return
+                      handleSelectSource(source)
+                    }}
+                  >
+                    <div className="lgw-entity-header">
+                      <div className="lgw-entity-title-row">
+                        <ShapeIcon
+                          icon={source.bookSourceType === 2 ? 'image' : 'explore'}
+                          shape={source.bookSourceType === 2 ? 'pill' : '4-leaf-clover'}
+                          tone={source.bookSourceType === 2 ? 'secondary' : 'primary'}
+                        />
+                        <div className="lgw-entity-names">
+                          <span className="lgw-entity-name">{source.name}</span>
+                          <span className="lgw-entity-sub lgw-mono" title={source.url}>{source.url}</span>
                         </div>
-                        {activeSource.group && (
-                          <span className="m3-body-xs m3-muted m3-truncate">{activeSource.group}</span>
-                        )}
                       </div>
+                      {source.hasLogin ? <StatusPill tone="primary">需登录</StatusPill> : null}
                     </div>
 
-                    <div className="m3-row-wrap" style={{ gap: 6, alignItems: 'center' }}>
-                      {activeSource.hasLogin && (
-                        <M3eButton
-                          variant="tonal"
-                          size="extra-small"
-                          type="button"
-                          className="m3-btn m3-btn-xs"
-                          onClick={e => {
-                            if (e.defaultPrevented) return
-                            setLoginSource(activeSource)
-                          }}
-                        >
-                          <span slot="icon" className="m3-slot-icon">
-                            {<M3eIcon variant="rounded" name="key" />}
-                          </span>
-                          登录
+                    <div className="lgw-entity-body">
+                      <M3eChipSet>
+                        <M3eChip variant="elevated">
+                          <M3eIcon slot="icon" variant="rounded" name="folder" />
+                          {source.group ? (splitSourceGroups(source.group)[0] || source.group) : '未分组'}
+                        </M3eChip>
+                        {typeTag ? <M3eChip>{typeTag}</M3eChip> : null}
+                      </M3eChipSet>
+                    </div>
+
+                    <div className="lgw-entity-actions" onClick={e => e.stopPropagation()}>
+                      <div className="lgw-action-row">
+                        <M3eButton variant="tonal" type="button" onClick={() => handleSelectSource(source)}>
+                          <M3eIcon slot="icon" variant="rounded" name="explore" />
+                          浏览发现
                         </M3eButton>
-                      )}
-                      <M3eButton
-                        variant="outlined"
-                        size="extra-small"
-                        type="button"
-                        loading={catLoading}
-                        data-tone="neutral"
-                        className="m3-btn m3-btn-xs"
-                        onClick={e => {
-                          if (e.defaultPrevented || catLoading) return
-                          void loadCategories(activeSource.id, true)
-                        }}
-                      >
-                        <M3eLoadingIndicator slot="loading-indicator" />
-                        <span slot="icon" className="m3-slot-icon">
-                          {<M3eIcon variant="rounded" name="refresh" />}
-                        </span>
-                        刷新分类
-                      </M3eButton>
-                      {activeCatId && (
-                        <div className="m3-desktop-only">
-                          <M3eButton
-                            variant="text"
-                            size="extra-small"
-                            type="button"
-                            data-tone="neutral"
-                            className="m3-btn m3-btn-xs"
-                            onClick={e => {
-                              if (e.defaultPrevented) return
-                              setCategoriesCollapsed(v => !v)
-                            }}
-                          >
-                            <span slot="icon" className="m3-slot-icon">
-                              {<M3eIcon variant="rounded" name={categoriesCollapsed ? 'keyboard_arrow_down' : 'chevron_right'} />}
-                            </span>
-                            {categoriesCollapsed ? '展开分类' : '收起分类'}
-                          </M3eButton>
-                        </div>
-                      )}
-                      <M3eIconButton
-                        variant="standard"
-                        size="extra-small"
-                        title="更多操作"
-                        aria-label="更多操作"
-                        className="m3-icon-btn m3-icon-btn-sm"
-                        onKeyDown={openMenuOnArrowDown}
-                      >
-                        <M3eIcon variant="rounded" name="more_horiz" />
-                        <M3eMenuTrigger htmlFor={`${menuId}-active-source`} />
-                      </M3eIconButton>
-                      <M3eMenu id={`${menuId}-active-source`} positionX="before" positionY="below">
-                        {(
-                          buildSourceMenuItems(activeSource) as Array<{
+                        <M3eButton variant="outlined" type="button" onClick={() => onSearchSource(source)}>
+                          <M3eIcon slot="icon" variant="rounded" name="search" />
+                          单源搜书
+                        </M3eButton>
+                      </div>
+                      <div className="lgw-action-end">
+                        <M3eIconButton aria-label={`${source.name} 更多操作`} onKeyDown={openMenuOnArrowDown}>
+                          <M3eIcon variant="rounded" name="more_vert" />
+                          <M3eMenuTrigger htmlFor={sourceMenuId} />
+                        </M3eIconButton>
+                        <M3eMenu id={sourceMenuId} positionX="before" positionY="below">
+                          {(buildSourceMenuItems(source) as Array<{
                             key: string
                             label: string
                             icon?: ReactNode
@@ -1107,42 +923,179 @@ export default function ExplorePage({
                             disabled?: boolean
                             dividerBefore?: boolean
                             onClick: () => void
-                          }>
-                        ).map(item => (
-                          <Fragment key={item.key}>
-                            {item.dividerBefore ? <M3eMenuGap /> : null}
-                            <M3eMenuItem
-                              disabled={item.disabled}
-                              className={item.danger ? 'm3-menu-item-danger' : undefined}
-                              onClick={() => {
-                                if (!item.disabled) item.onClick()
-                              }}
-                            >
-                              {item.icon ? (
-                                <span slot="icon" className="m3-menu-item-icon">
-                                  {item.icon}
-                                </span>
-                              ) : null}
-                              {item.label}
-                            </M3eMenuItem>
-                          </Fragment>
-                        ))}
-                      </M3eMenu>
+                          }>).map(item => (
+                            <Fragment key={item.key}>
+                              {item.dividerBefore ? <M3eMenuGap /> : null}
+                              <M3eMenuItem
+                                disabled={item.disabled}
+                                className={item.danger ? 'm3-menu-item-danger' : undefined}
+                                onClick={() => { if (!item.disabled) item.onClick() }}
+                              >
+                                <span slot="icon" className="m3-menu-item-icon">{item.icon}</span>
+                                {item.label}
+                              </M3eMenuItem>
+                            </Fragment>
+                          ))}
+                        </M3eMenu>
+                      </div>
+                    </div>
+                  </M3eCard>
+                )
+              })}
+            </div>
+          )}
+        </>
+      ) : (
+        <div className="m3-stack" style={{ gap: 20 }}>
+          <div className="lgw-drill-bar">
+            <div className="lgw-drill-back">
+              <M3eButton
+                variant="text"
+                type="button"
+                onClick={() => {
+                  setActiveSourceId(null)
+                  setActiveCatId(null)
+                  syncUrlSelection(null, null)
+                }}
+              >
+                <M3eIcon slot="icon" variant="rounded" name="arrow_back" />
+                全部发现源
+              </M3eButton>
+            </div>
+            <div className="lgw-filter-chip-strip" style={{ flex: '1 1 260px', justifyContent: 'flex-end' }}>
+              {filteredSources.slice(0, 4).map(s => (
+                <M3eFilterChip
+                  key={s.id}
+                  selected={s.id === activeSource.id}
+                  onBeforeInput={e => e.preventDefault()}
+                  onClick={() => handleSelectSource(s)}
+                >
+                  {s.name}
+                </M3eFilterChip>
+              ))}
+            </div>
+          </div>
+
+          <div className="m3-explore-content-pane m3-stack m3-gap-3-5">
+          <M3eCard variant="outlined" className="lgw-entity-card lgw-explore-drill-card">
+                <div className="lgw-entity-header">
+                  <div className="lgw-entity-title-row">
+                    <ShapeIcon icon="explore" shape="4-leaf-clover" tone="primary" />
+                    <div className="lgw-entity-names">
+                      <span className="lgw-entity-name">{activeSource.name}</span>
+                      <span className="lgw-entity-sub" title={activeSource.url || undefined}>
+                        {activeSource.url || '发现源'}
+                      </span>
                     </div>
                   </div>
+                  <div className="lgw-entity-header-side" style={{ flexWrap: 'wrap' }}>
+                    {activeCatId && activeCategoryTitle && (
+                      <StatusPill tone="primary">{activeCategoryTitle}</StatusPill>
+                    )}
+                    {catCached && !catLoading && (
+                      <StatusPill tone="off">已缓存</StatusPill>
+                    )}
+                  </div>
                 </div>
-              </M3eCard>
 
-              {/* 分类面板 */}
+                <div className="lgw-entity-actions lgw-explore-source-actions">
+                  <div className="lgw-action-row">
+                    {activeSource.hasLogin && (
+                      <M3eButton
+                        variant="tonal"
+                        size="small"
+                        type="button"
+                        onClick={e => {
+                          if (e.defaultPrevented) return
+                          setLoginSource(activeSource)
+                        }}
+                      >
+                        <M3eIcon slot="icon" variant="rounded" name="key" />
+                        登录
+                      </M3eButton>
+                    )}
+                    <M3eButton
+                      variant="tonal"
+                      size="small"
+                      type="button"
+                      loading={catLoading}
+                      onClick={e => {
+                        if (e.defaultPrevented || catLoading) return
+                        void loadCategories(activeSource.id, true)
+                      }}
+                    >
+                      <M3eIcon slot="icon" variant="rounded" name="refresh" />
+                      <M3eLoadingIndicator slot="loading-indicator" />
+                      刷新分类
+                    </M3eButton>
+                    {activeCatId && (
+                      <M3eButton
+                        variant="text"
+                        size="small"
+                        type="button"
+                        onClick={e => {
+                          if (e.defaultPrevented) return
+                          setCategoriesCollapsed(v => !v)
+                        }}
+                      >
+                        {categoriesCollapsed ? '展开分类' : '收起分类'}
+                        <M3eIcon
+                          slot="trailing-icon"
+                          variant="rounded"
+                          name={categoriesCollapsed ? 'keyboard_arrow_down' : 'keyboard_arrow_up'}
+                        />
+                      </M3eButton>
+                    )}
+                  </div>
+                  <div className="lgw-action-end">
+                    <M3eIconButton
+                      variant="standard"
+                      title="更多操作"
+                      aria-label="更多操作"
+                      onKeyDown={openMenuOnArrowDown}
+                    >
+                      <M3eIcon variant="rounded" name="more_horiz" />
+                      <M3eMenuTrigger htmlFor={`${menuId}-active-source`} />
+                    </M3eIconButton>
+                    <M3eMenu id={`${menuId}-active-source`} positionX="before" positionY="below">
+                      {(
+                        buildSourceMenuItems(activeSource) as Array<{
+                          key: string
+                          label: string
+                          icon?: ReactNode
+                          danger?: boolean
+                          disabled?: boolean
+                          dividerBefore?: boolean
+                          onClick: () => void
+                        }>
+                      ).map(item => (
+                        <Fragment key={item.key}>
+                          {item.dividerBefore ? <M3eMenuGap /> : null}
+                          <M3eMenuItem
+                            disabled={item.disabled}
+                            className={item.danger ? 'm3-menu-item-danger' : undefined}
+                            onClick={() => {
+                              if (!item.disabled) item.onClick()
+                            }}
+                          >
+                            {item.icon ? (
+                              <span slot="icon" className="m3-menu-item-icon">
+                                {item.icon}
+                              </span>
+                            ) : null}
+                            {item.label}
+                          </M3eMenuItem>
+                        </Fragment>
+                      ))}
+                    </M3eMenu>
+                  </div>
+                </div>
+
               <div
                 className={`m3-explore-categories-wrap${categoriesCollapsed && activeCatId ? ' m3-explore-cat-collapsed' : ''}`}
               >
-                <M3eCard
-                  variant="outlined"
-                  className="m3-card m3-card-outlined"
-                >
-                  <div slot="content" className="m3-card-body">
-                    {catLoading ? (
+                <div className="lgw-explore-cat-body">
+                  {catLoading ? (
                       <div className="m3-row" style={{ justifyContent: 'center', padding: '24px 0', gap: 8 }}>
                         <M3eLoadingIndicator
                           variant="uncontained"
@@ -1202,26 +1155,24 @@ export default function ExplorePage({
                         {categories.map(item => renderCategoryItem(item))}
                       </div>
                     )}
-                  </div>
-                </M3eCard>
+                </div>
               </div>
+            </M3eCard>
 
               {/* 书籍列表区域 */}
               {activeCatId && (
                 <div className="m3-explore-books-wrap m3-stack">
                   <div className="m3-between m3-wrap m3-gap-2">
                     <div className="m3-row-wrap">
-                      <span className="m3-title-sm">{activeCategoryTitle || '发现结果'}</span>
-                      <M3eBadge className="m3-tag m3-tag-tonal m3-tag-neutral">{books.length} 本</M3eBadge>
+                      <span className="lgw-entity-name">{activeCategoryTitle || '发现结果'}</span>
+                      <StatusPill tone="primary">{books.length} 本</StatusPill>
                     </div>
                     <div className="m3-row m3-gap-1-5">
                       <M3eButton
                         variant="outlined"
-                        size="extra-small"
+                        size="small"
                         type="button"
                         disabled={booksLoading}
-                        data-tone="neutral"
-                        className="m3-btn m3-btn-xs"
                         onClick={e => {
                           if (e.defaultPrevented || booksLoading) return
                           setPageJumpInput(String(booksPage))
@@ -1232,11 +1183,9 @@ export default function ExplorePage({
                       </M3eButton>
                       <M3eButton
                         variant="text"
-                        size="extra-small"
+                        size="small"
                         type="button"
                         disabled={booksLoading}
-                        data-tone="neutral"
-                        className="m3-btn m3-btn-xs"
                         onClick={e => {
                           if (e.defaultPrevented || booksLoading) return
                           void loadBooks(activeSource.id, activeCatId, 1, false)
@@ -1289,14 +1238,7 @@ export default function ExplorePage({
                     </div>
                   ) : books.length === 0 ? (
                     booksError ? null : (
-                      <M3eCard variant="filled" className="m3-card m3-empty-card">
-                        <div slot="content" className="m3-card-body m3-empty-card-body">
-                          <div className="m3-empty">
-                            <div className="m3-empty-icon">{<M3eIcon variant="rounded" name="menu_book" />}</div>
-                            <div className="m3-empty-title">{'当前分类暂无书籍'}</div>
-                          </div>
-                        </div>
-                      </M3eCard>
+                      <LgwEmptyState icon="menu_book" title="当前分类暂无书籍" description="可以尝试切换上方分类或点击刷新重试。" />
                     )
                   ) : (
                     <>
@@ -1310,8 +1252,8 @@ export default function ExplorePage({
                             <M3eCard
                               key={book.bookUrl}
                               variant="outlined"
-                              actionable={true}
-                              className="m3-card m3-card-outlined m3-explore-book-card"
+                              className="lgw-entity-card m3-explore-book-card"
+                              style={{ cursor: 'pointer' }}
                               onClick={e => {
                                 const path = e.composedPath ? e.composedPath() : [e.target]
                                 for (const n of path) {
@@ -1331,45 +1273,43 @@ export default function ExplorePage({
                                 setDetailBook(book)
                               }}
                             >
-                              <div slot="content" className="m3-card-body">
-                                <div className="m3-row" style={{ alignItems: 'flex-start', gap: 12 }}>
-                                  <div
-                                    style={{ width: 64, flexShrink: 0, position: 'relative' }}
-                                    className="legado-cover-frame"
-                                  >
+                              <div className="lgw-entity-header">
+                                <div className="lgw-entity-title-row" style={{ alignItems: 'flex-start' }}>
+                                  <div className="legado-cover-frame lgw-list-cover">
                                     <BookCover coverUrl={book.coverUrl} name={cleanName} />
                                     <ShelfKindTag bookKind={book.bookKind} />
                                   </div>
-                                  <div className="m3-stack m3-flex-1 m3-gap-1">
-                                    <div className="m3-between" style={{ gap: 6, alignItems: 'flex-start' }}>
-                                      <span className="m3-title-sm m3-truncate">{cleanName}</span>
-                                      {inShelf && (
-                                        <M3eBadge className="m3-tag m3-tag-tonal m3-tag-success">在架</M3eBadge>
-                                      )}
-                                      {otherInShelf && (
-                                        <M3eBadge className="m3-tag m3-tag-tonal m3-tag-neutral">他源在架</M3eBadge>
-                                      )}
-                                    </div>
-                                    <span className="m3-body-xs m3-muted m3-truncate">
-                                      {author || '未知作者'}
-                                    </span>
-                                    <div className="m3-row-wrap m3-gap-1">
-                                      {book.kind && (
-                                        <M3eBadge className="m3-tag m3-tag-tonal m3-tag-neutral">{book.kind}</M3eBadge>
-                                      )}
-                                      {book.wordCount && (
-                                        <M3eBadge className="m3-tag m3-tag-tonal m3-tag-neutral">{book.wordCount}</M3eBadge>
-                                      )}
-                                    </div>
-                                    {book.lastChapter && (
-                                      <span className="m3-body-xs m3-muted m3-truncate">
-                                        {book.lastChapter}
-                                      </span>
-                                    )}
-                                    {book.intro && (
-                                      <span className="m3-body-xs m3-muted m3-clamp-2">{book.intro}</span>
-                                    )}
+                                  <div className="lgw-entity-names" style={{ gap: 4 }}>
+                                    <span className="lgw-entity-name">{cleanName}</span>
+                                    <span className="lgw-entity-sub m3-truncate">{author || '未知作者'}</span>
                                   </div>
+                                </div>
+                                {inShelf ? (
+                                  <StatusPill tone="on">在架</StatusPill>
+                                ) : otherInShelf ? (
+                                  <StatusPill tone="off">他源在架</StatusPill>
+                                ) : null}
+                              </div>
+                              <div className="lgw-entity-body">
+                                {(book.kind || book.wordCount) ? (
+                                  <M3eChipSet>
+                                    {book.kind ? <M3eChip variant="elevated">{book.kind}</M3eChip> : null}
+                                    {book.wordCount ? <M3eChip>{book.wordCount}</M3eChip> : null}
+                                  </M3eChipSet>
+                                ) : null}
+                                {book.lastChapter ? (
+                                  <span className="lgw-entity-sub m3-truncate" title={book.lastChapter}>{book.lastChapter}</span>
+                                ) : null}
+                                {book.intro ? <p className="lgw-entity-desc">{book.intro}</p> : null}
+                              </div>
+                              <div className="lgw-entity-actions" onClick={e => e.stopPropagation()}>
+                                <div className="lgw-action-row">
+                                  <M3eButton variant="tonal" size="small" type="button" onClick={() => setDetailBook(book)}>
+                                    查看详情
+                                  </M3eButton>
+                                </div>
+                                <div className="lgw-action-end">
+                                  <M3eIcon variant="rounded" name="chevron_right" className="lgw-kpi-cue" />
                                 </div>
                               </div>
                             </M3eCard>
@@ -1442,10 +1382,10 @@ export default function ExplorePage({
                   )}
                 </div>
               )}
-            </>
-          )}
+          </div>
         </div>
-      </div>
+      )}
+
 
       {/* 跳页弹窗（对齐 Android ExploreShowActivity） */}
       <M3eDialog

@@ -651,7 +651,7 @@ export function BookInfoEditModal({
               className="m3-text-field"
               style={{ width: '100%' } as CSSProperties}
             ></M3eTextField>
-            <M3eDropdown
+            <M3eDropdown floatLabel="always"
               label={t('shelf.group', '所属分组')}
               value={encodeDropdownValue(groupName ?? '')}
               aria-label={t('shelf.group', '所属分组')}
@@ -721,7 +721,7 @@ export function BookInfoEditModal({
                   </M3eButton>
                 </div>
                 {canSwitchDelivery ? (
-                  <M3eDropdown
+                  <M3eDropdown floatLabel="always"
                     label="Kindle 同步方式"
                     value={localDeliveryMode}
                     aria-label="Kindle 同步方式"
@@ -964,7 +964,7 @@ export function BookManageModal({
                   <M3eIcon variant="rounded" name="bookmark" />
                   <span className="m3-body-sm m3-medium">{t('shelf.group', '所属分组')}</span>
                 </div>
-                <M3eDropdown
+                <M3eDropdown floatLabel="always"
                   label={t('shelf.group', '所属分组')}
                   hideLabel
                   value={encodeDropdownValue(item.groupName ?? '')}

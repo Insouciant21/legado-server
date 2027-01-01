@@ -1,4 +1,5 @@
 import { M3eIcon } from '@m3e/react/icon'
+import * as React from 'react'
 import { M3eBadge } from '@m3e/react/badge'
 import { M3eCallout } from '@m3e/react/callout'
 import { useId, useEffect, useMemo, useState, Fragment } from 'react'
@@ -17,6 +18,7 @@ import { M3eTextarea, type M3eTextareaElement } from '@m3e/react/textarea'
 import { M3eDropdown, type M3eDropdownElement } from '@m3e/react/dropdown'
 import { api, type RssSourceDetail } from '../../api'
 import { confirmDialog } from '../../ConfirmDialog'
+import { StatusPill } from '../../ui/EntityPrimitives'
 import '../../icons'
 import { SourceLoginModal } from '../../SourceLoginModal'
 import { toast } from '../../Toast'
@@ -84,7 +86,9 @@ export function RssSourceEditor({
   onDeleted,
   onRefreshOrder,
   onDirtyChange,
-}: Props) {
+  inDialog,
+  onCloseDialog,
+}: Props & { inDialog?: boolean; onCloseDialog?: () => void }) {
   const menuId = useId()
   const initialJson = useMemo(() => {
     if (creating) return JSON.stringify(DEFAULT_TEMPLATE, null, 2)
@@ -100,6 +104,19 @@ export function RssSourceEditor({
   const [jsonText, setJsonText] = useState(initialJson)
   const [dirty, setDirty] = useState(false)
   const [saving, setSaving] = useState(false)
+  const [dialogOpen, setDialogOpen] = useState(true)
+  const dirtyCheckRef = React.useRef(false)
+  const dirtyLiveRef = React.useRef(false)
+  const savedCloseRef = React.useRef(false)
+  const dialogElRef = React.useRef<HTMLElement | null>(null)
+  const pendingCloseResultRef = React.useRef<{ saved?: RssSourceDetail; deletedId?: string } | null>(null)
+  const closeEditorDialogNow = React.useCallback(() => {
+    savedCloseRef.current = true
+    dirtyLiveRef.current = false
+    setDialogOpen(false)
+    const host = dialogElRef.current as unknown as { hide?: () => Promise<void> } | null
+    if (host && typeof host.hide === 'function') void host.hide()
+  }, [])
   const [validating, setValidating] = useState(false)
   const [validationMsg, setValidationMsg] = useState<{ ok: boolean; text: string } | null>(null)
   const [loginOpen, setLoginOpen] = useState(false)
@@ -185,19 +202,22 @@ export function RssSourceEditor({
     updateJson(JSON.stringify(obj, null, 2))
   }
 
-  const handleSave = async () => {
+  const handleSave = async (): Promise<RssSourceDetail | null> => {
     setSaving(true)
     try {
       const saved = creating || !detail
         ? await api.createRssSource(jsonText)
         : await api.updateRssSource(detail.id, jsonText, detail.version)
+      dirtyLiveRef.current = false
       setDirty(false)
       onDirtyChange?.(false)
       setValidationMsg(null)
       toast.success(creating ? '已新建订阅源' : '已保存订阅源')
-      onSaved(saved)
+      if (!inDialog) onSaved(saved)
+      return saved
     } catch (err) {
       toast.error(err instanceof Error ? err.message : '保存失败')
+      return null
     } finally {
       setSaving(false)
     }
@@ -215,7 +235,12 @@ export function RssSourceEditor({
     try {
       await api.deleteRssSource(detail.id)
       toast.success('已删除订阅源')
-      onDeleted(detail.id)
+      if (inDialog) {
+        pendingCloseResultRef.current = { deletedId: detail.id }
+        closeEditorDialogNow()
+      } else {
+        onDeleted(detail.id)
+      }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : '删除失败')
     }
@@ -264,8 +289,555 @@ export function RssSourceEditor({
 
   const title = creating ? '新建订阅源' : (getStr('sourceName') || detail?.sourceName || '未命名订阅源')
 
+  const requestDialogClose = async () => {
+    if (dirtyCheckRef.current || savedCloseRef.current || saving) return
+    if (dirtyLiveRef.current) {
+      dirtyCheckRef.current = true
+      let ok = false
+      try {
+        ok = await confirmDialog({
+          title: '放弃未保存修改',
+          message: '当前订阅源有未保存的修改，确定放弃吗？',
+          confirmLabel: '放弃',
+          tone: 'danger',
+        })
+      } finally {
+        dirtyCheckRef.current = false
+      }
+      if (!ok) return
+    }
+    savedCloseRef.current = true
+    dirtyLiveRef.current = false
+    setDirty(false)
+    onDirtyChange?.(false)
+    closeEditorDialogNow()
+  }
+
+  dirtyLiveRef.current = dirty
+
+  if (inDialog) {
+    return (
+      <>
+        <M3eDialog
+          open={dialogOpen}
+          dismissible
+          closeLabel="关闭"
+          className="lgw-dialog lgw-dialog-xl"
+          data-rss-editor-dialog="true"
+          ref={el => { dialogElRef.current = el as unknown as HTMLElement | null }}
+          onClosing={event => {
+            if (savedCloseRef.current) return
+            event.preventDefault()
+            void requestDialogClose()
+          }}
+          onClosed={() => {
+            const res = pendingCloseResultRef.current
+            pendingCloseResultRef.current = null
+            if (res?.saved) onSaved(res.saved)
+            if (res?.deletedId) onDeleted(res.deletedId)
+            onCloseDialog?.()
+          }}
+        >
+          <span slot="header">
+            <span className="lgw-dialog-title-row">
+              <span className="m3-truncate">{title}</span>
+              {dirty ? <StatusPill tone="warn">未保存</StatusPill> : null}
+              {detail ? (
+                <StatusPill tone={detail.enabled ? 'on' : 'off'}>{detail.enabled ? '启用' : '停用'}</StatusPill>
+              ) : null}
+            </span>
+          </span>
+          <div className="lgw-dialog-body">
+            <span className="m3-body-xs m3-muted m3-mono m3-truncate">
+              {detail?.sourceUrl || '填写 sourceUrl 作为订阅源地址'}
+            </span>
+          {validationMsg && (
+            <M3eCallout variant={validationMsg.ok ? 'secondary' : 'error'} role={validationMsg.ok ? 'status' : 'alert'}>
+              {validationMsg.text}
+            </M3eCallout>
+          )}
+
+<div className="m3-tabs-wrap">
+  <M3eTabs className="m3-tabs" variant="primary" stretch={false}>
+    {(
+      [
+        { value: 'basic', label: '基本设置' },
+        { value: 'list', label: '分类与列表规则' },
+        { value: 'content', label: '正文、样式与登录' },
+        { value: 'json', label: 'JSON 原文' },
+      ] as ReadonlyArray<{ value: string; label: string; icon?: ReactNode; badge?: number }>
+    ).map(tabItem => (
+      <M3eTab
+        key={tabItem.value}
+        selected={tabItem.value === tab}
+        onClick={() => {
+          if (tabItem.value !== tab) {
+            setTab((tabItem.value as EditorTab) || 'basic')
+          }
+        }}
+      >
+        {tabItem.icon ? (
+          <span slot="icon" className="m3-tab-icon">
+            {tabItem.icon}
+          </span>
+        ) : null}
+        {tabItem.label}
+        {typeof tabItem.badge === 'number' && tabItem.badge > 0 ? (
+          <M3eBadge className="m3-tab-badge">{tabItem.badge > 99 ? '99+' : tabItem.badge}</M3eBadge>
+        ) : null}
+      </M3eTab>
+    ))}
+  </M3eTabs>
+</div>
+
+{!parsedObj && tab !== 'json' && (
+  <M3eCallout variant="tertiary" role="status">
+    <span slot="icon">{<M3eIcon variant="rounded" name="warning" />}</span>
+    当前 JSON 原文无法解析，请切换到“JSON 原文”修复语法后再切回表单模式。
+  </M3eCallout>
+)}
+
+{tab === 'basic' && parsedObj && (
+  <div className="m3-stack">
+    <div className="m3-source-field-grid">
+      <M3eTextField
+        type="text"
+        value={getStr('sourceName')}
+        label="订阅源名称 (sourceName)"
+        required
+        onInput={event => {
+          const v = (event.currentTarget as M3eTextFieldElement).value
+          setField('sourceName', v)
+        }}
+        className="m3-text-field"
+        style={{ width: '100%' } as CSSProperties}
+      ></M3eTextField>
+      <M3eTextField
+        type="text"
+        value={getStr('sourceUrl')}
+        label="订阅源地址 / 唯一键 (sourceUrl)"
+        required
+        onInput={event => {
+          const v = (event.currentTarget as M3eTextFieldElement).value
+          setField('sourceUrl', v)
+        }}
+        className="m3-text-field"
+        style={{ width: '100%' } as CSSProperties}
+      ></M3eTextField>
+      <M3eTextField
+        type="text"
+        value={getStr('sourceGroup', 'group')}
+        label="分组 (sourceGroup)"
+        placeholder="多个分组可用逗号分隔"
+        onInput={event => {
+          const v = (event.currentTarget as M3eTextFieldElement).value
+          setField('sourceGroup', v)
+        }}
+        className="m3-text-field"
+        style={{ width: '100%' } as CSSProperties}
+      ></M3eTextField>
+      <M3eTextField
+        type="text"
+        value={getStr('sourceIcon')}
+        label="图标地址 (sourceIcon)"
+        onInput={event => {
+          const v = (event.currentTarget as M3eTextFieldElement).value
+          setField('sourceIcon', v)
+        }}
+        className="m3-text-field"
+        style={{ width: '100%' } as CSSProperties}
+      ></M3eTextField>
+      <M3eDropdown floatLabel="always"
+        label="订阅类型 (type)"
+        value={getIntStr('type', 0)}
+        aria-label="订阅类型 (type)"
+        className="m3-select-inner"
+        style={{ width: '100%', '--md-sys-density-scale': '0' } as CSSProperties}
+        onChange={e => {
+          const value = (e.currentTarget as M3eDropdownElement).value
+          const nextValue = typeof value === 'string' ? value : ''
+          if (nextValue !== getIntStr('type', 0)) {
+            setField('type', Number(nextValue))
+          }
+        }}
+      >
+        {(
+          [
+            { value: '0', label: '0 · 文章列表' },
+            { value: '1', label: '1 · 图片看图' },
+            { value: '2', label: '2 · 视频流' },
+          ] as Array<{ value: string; label: string; disabled?: boolean }>
+        ).map(opt => (
+          <M3eOption key={opt.value} value={opt.value} disabled={opt.disabled}>
+            {opt.label}
+          </M3eOption>
+        ))}
+      </M3eDropdown>
+      <M3eDropdown floatLabel="always"
+        label="列表卡片样式 (articleStyle)"
+        value={getIntStr('articleStyle', 0)}
+        aria-label="列表卡片样式 (articleStyle)"
+        className="m3-select-inner"
+        style={{ width: '100%', '--md-sys-density-scale': '0' } as CSSProperties}
+        onChange={e => {
+          const value = (e.currentTarget as M3eDropdownElement).value
+          const nextValue = typeof value === 'string' ? value : ''
+          if (nextValue !== getIntStr('articleStyle', 0)) {
+            setField('articleStyle', Number(nextValue))
+          }
+        }}
+      >
+        {(
+          [
+            { value: '0', label: '0 · 默认紧凑图左' },
+            { value: '1', label: '1 · 大图卡片' },
+            { value: '2', label: '2 · 双列瀑布' },
+            { value: '3', label: '3 · 纯文字列表' },
+            { value: '4', label: '4 · 右侧缩略图' },
+          ] as Array<{ value: string; label: string; disabled?: boolean }>
+        ).map(opt => (
+          <M3eOption key={opt.value} value={opt.value} disabled={opt.disabled}>
+            {opt.label}
+          </M3eOption>
+        ))}
+      </M3eDropdown>
+      <M3eTextField
+        type="text"
+        value={getStr('concurrentRate')}
+        label="并发限制 (concurrentRate)"
+        placeholder="例如 1000 或 1/2000"
+        onInput={event => {
+          const v = (event.currentTarget as M3eTextFieldElement).value
+          setField('concurrentRate', v)
+        }}
+        className="m3-text-field"
+        style={{ width: '100%' } as CSSProperties}
+      ></M3eTextField>
+      <M3eTextField
+        type="text"
+        value={getIntStr('customOrder', 0)}
+        label="排序序号 (customOrder)"
+        onInput={event => {
+          const v = (event.currentTarget as M3eTextFieldElement).value
+          setField('customOrder', Number(v) || 0)
+        }}
+        className="m3-text-field"
+        style={{ width: '100%' } as CSSProperties}
+        {...({ inputmode: 'decimal' } as Record<string, string | undefined>)}
+      ></M3eTextField>
+    </div>
+
+    <div className="m3-row-wrap" style={{ gap: 18, paddingTop: 4 }}>
+      <label className="m3-row">
+        <M3eSwitch
+          checked={getBool('enabled', true)}
+          onBeforeInput={e => e.preventDefault()}
+          aria-label="启用订阅源"
+          onClick={e => {
+            if (e.defaultPrevented) return
+            setField('enabled', !getBool('enabled', true))
+          }}
+        />
+        <span className="m3-body-sm">启用订阅源</span>
+      </label>
+      <label className="m3-row">
+        <M3eSwitch
+          checked={getBool('singleUrl', false)}
+          onBeforeInput={e => e.preventDefault()}
+          aria-label="单 URL 入口 (singleUrl)"
+          onClick={e => {
+            if (e.defaultPrevented) return
+            setField('singleUrl', !getBool('singleUrl', false))
+          }}
+        />
+        <span className="m3-body-sm">单 URL 入口 (singleUrl)</span>
+      </label>
+      <label className="m3-row">
+        <M3eSwitch
+          checked={getBool('enabledCookieJar', true)}
+          onBeforeInput={e => e.preventDefault()}
+          aria-label="自动 CookieJar"
+          onClick={e => {
+            if (e.defaultPrevented) return
+            setField('enabledCookieJar', !getBool('enabledCookieJar', true))
+          }}
+        />
+        <span className="m3-body-sm">自动 CookieJar</span>
+      </label>
+    </div>
+
+    <M3eTextarea
+      rows={2}
+      autosize={true}
+      minRows={2}
+      value={getStr('sourceComment')}
+      label="注释说明 (sourceComment)"
+      onInput={e => {
+        const value = (e.currentTarget as M3eTextareaElement).value
+        setField('sourceComment', value)
+      }}
+      className="m3-text-field m3-text-field-multiline"
+      style={{ width: '100%' } as CSSProperties}
+    ></M3eTextarea>
+  </div>
+)}
+          </div>
+          <div slot="actions" className="lgw-dialog-actions">
+            <div className="lgw-action-row">
+            <div className="m3-row m3-wrap m3-gap-1-5">
+              <M3eButton
+                variant="outlined"
+                size="extra-small"
+                type="button"
+                loading={validating}
+                data-tone="neutral"
+                className="m3-btn m3-btn-xs"
+                onClick={e => {
+                  if (e.defaultPrevented || validating) return
+                  void handleValidate()
+                }}
+              >
+                <M3eLoadingIndicator slot="loading-indicator" />
+                <span slot="icon" className="m3-slot-icon">
+                  {<M3eIcon variant="rounded" name="check" />}
+                </span>
+                校验
+              </M3eButton>
+              {!creating && detail && (
+                <>
+                  <M3eButton
+                    variant="outlined"
+                    size="extra-small"
+                    type="button"
+                    data-tone="neutral"
+                    className="m3-btn m3-btn-xs"
+                    onClick={e => {
+                      if (e.defaultPrevented) return
+                      setDebugOpen(true)
+                    }}
+                  >
+                    <span slot="icon" className="m3-slot-icon">
+                      {<M3eIcon variant="rounded" name="bug_report" />}
+                    </span>
+                    调试
+                  </M3eButton>
+                  <M3eButton
+                    variant="outlined"
+                    size="extra-small"
+                    type="button"
+                    data-tone="neutral"
+                    className="m3-btn m3-btn-xs"
+                    onClick={e => {
+                      if (e.defaultPrevented) return
+                      setLoginOpen(true)
+                    }}
+                  >
+                    <span slot="icon" className="m3-slot-icon">
+                      {<M3eIcon variant="rounded" name="key" />}
+                    </span>
+                    登录
+                  </M3eButton>
+                  <M3eIconButton
+                    variant="standard"
+                    size="extra-small"
+                    aria-label="更多操作"
+                    className="m3-icon-btn m3-icon-btn-sm"
+                    onKeyDown={openMenuOnArrowDown}
+                  >
+                    <M3eIcon variant="rounded" name="more_horiz" />
+                    <M3eMenuTrigger htmlFor={menuId} />
+                  </M3eIconButton>
+                  <M3eMenu id={menuId} positionX="before" positionY="below">
+                    {(
+                      [
+                        {
+                          key: 'var',
+                          label: '源变量 (variable)',
+                          icon: <M3eIcon variant="rounded" name="data_object" />,
+                          onClick: () => void openVariableDialog(),
+                        },
+                        {
+                          key: 'top',
+                          label: '置顶排序',
+                          icon: <M3eIcon variant="rounded" name="arrow_upward" />,
+                          onClick: () => void handleMoveOrder('top'),
+                        },
+                        {
+                          key: 'bottom',
+                          label: '置底排序',
+                          icon: <M3eIcon variant="rounded" name="arrow_downward" />,
+                          onClick: () => void handleMoveOrder('bottom'),
+                        },
+                        {
+                          key: 'delete',
+                          label: '删除订阅源',
+                          icon: <M3eIcon variant="rounded" name="delete" />,
+                          danger: true,
+                          dividerBefore: true,
+                          onClick: () => void handleDelete(),
+                        },
+                      ] as Array<{
+                        key: string
+                        label: string
+                        icon?: ReactNode
+                        danger?: boolean
+                        disabled?: boolean
+                        dividerBefore?: boolean
+                        onClick: () => void
+                      }>
+                    ).map(item => (
+                      <Fragment key={item.key}>
+                        {item.dividerBefore ? <M3eMenuGap /> : null}
+                        <M3eMenuItem
+                          disabled={item.disabled}
+                          className={item.danger ? 'm3-menu-item-danger' : undefined}
+                          onClick={() => {
+                            if (!item.disabled) item.onClick()
+                          }}
+                        >
+                          {item.icon ? (
+                            <span slot="icon" className="m3-menu-item-icon">
+                              {item.icon}
+                            </span>
+                          ) : null}
+                          {item.label}
+                        </M3eMenuItem>
+                      </Fragment>
+                    ))}
+                  </M3eMenu>
+                </>
+              )}
+              <M3eButton
+                variant="filled"
+                size="extra-small"
+                type="button"
+                loading={saving}
+                className="m3-btn m3-btn-xs"
+                onClick={e => {
+                  if (e.defaultPrevented || saving) return
+                  void handleSave()
+                }}
+              >
+                <M3eLoadingIndicator slot="loading-indicator" />
+                <span slot="icon" className="m3-slot-icon">
+                  {<M3eIcon variant="rounded" name="save" />}
+                </span>
+                保存
+              </M3eButton>
+            </div>
+            </div>
+            <div className="lgw-dialog-actions-end">
+              <M3eButton variant="text" type="button" disabled={saving} onClick={() => void requestDialogClose()}>
+                取消
+              </M3eButton>
+              <M3eButton
+                variant="filled"
+                type="button"
+                loading={saving}
+                onClick={() => {
+                  void (async () => {
+                    const saved = await handleSave()
+                    if (saved) {
+                      pendingCloseResultRef.current = { saved }
+                      closeEditorDialogNow()
+                    }
+                  })()
+                }}
+              >
+                保存
+              </M3eButton>
+            </div>
+          </div>
+        </M3eDialog>
+      {loginOpen && detail && (
+        <SourceLoginModal
+          mode="rss"
+          sourceId={detail.id}
+          sourceName={detail.sourceName}
+          onClose={() => setLoginOpen(false)}
+          onToast={(msg, type) => {
+            if (type === 'error') toast.error(msg)
+            else if (type === 'success') toast.success(msg)
+            else toast.info(msg)
+          }}
+        />
+      )}
+
+      {debugOpen && detail && (
+        <RssDebugModal
+          sourceId={detail.id}
+          sourceName={detail.sourceName}
+          onClose={() => setDebugOpen(false)}
+        />
+      )}
+
+      {varOpen && detail && (
+        <M3eDialog open className="m3-dialog m3-dialog-md  " onClosed={() => setVarOpen(false)}>
+          <div slot="header" className="m3-dialog-header-slot">{`订阅源变量 · ${detail.sourceName}`}</div>
+          <div className="m3-dialog-body">
+            <div className="m3-stack m3-gap-2-5">
+              {varComment && (
+                <M3eCallout variant="primary" role="status">
+                  {varComment}
+                </M3eCallout>
+              )}
+              <M3eTextarea
+                rows={5}
+                autosize={true}
+                minRows={5}
+                value={varText}
+                label="sourceVariable 内容"
+                onInput={e => {
+                  const value = (e.currentTarget as M3eTextareaElement).value
+                  setVarText(value)
+                }}
+                className="m3-text-field m3-text-field-multiline"
+                style={{ width: '100%' } as CSSProperties}
+              ></M3eTextarea>
+            </div>
+          </div>
+          <div slot="actions" className="m3-dialog-actions m3-dialog-actions-end">
+            {
+              <>
+                <M3eButton
+                  variant="outlined"
+                  size="small"
+                  type="button"
+                  data-tone="neutral"
+                  className="m3-btn"
+                  onClick={e => {
+                    if (e.defaultPrevented) return
+                    setVarOpen(false)
+                  }}
+                >
+                  取消
+                </M3eButton>
+                <M3eButton
+                  variant="filled"
+                  size="small"
+                  type="button"
+                  loading={varBusy}
+                  className="m3-btn"
+                  onClick={e => {
+                    if (e.defaultPrevented || varBusy) return
+                    void saveVariable()
+                  }}
+                >
+                  <M3eLoadingIndicator slot="loading-indicator" />
+                  保存变量
+                </M3eButton>
+              </>
+            }
+          </div>
+        </M3eDialog>
+      )}
+      </>
+    )
+  }
+
   return (
-    <M3eCard variant="outlined" className="m3-card m3-card-outlined m3-source-editor-card">
+    <>
+      <M3eCard variant="outlined" className="m3-card m3-card-outlined m3-source-editor-card">
       <div slot="content" className="m3-card-body">
         <div className="m3-stack m3-gap-3-5">
           <div className="m3-source-editor-header">
@@ -565,7 +1137,7 @@ export function RssSourceEditor({
                   className="m3-text-field"
                   style={{ width: '100%' } as CSSProperties}
                 ></M3eTextField>
-                <M3eDropdown
+                <M3eDropdown floatLabel="always"
                   label="订阅类型 (type)"
                   value={getIntStr('type', 0)}
                   aria-label="订阅类型 (type)"
@@ -591,7 +1163,7 @@ export function RssSourceEditor({
                     </M3eOption>
                   ))}
                 </M3eDropdown>
-                <M3eDropdown
+                <M3eDropdown floatLabel="always"
                   label="列表卡片样式 (articleStyle)"
                   value={getIntStr('articleStyle', 0)}
                   aria-label="列表卡片样式 (articleStyle)"
@@ -1019,89 +1591,90 @@ export function RssSourceEditor({
           )}
         </div>
 
-        {loginOpen && detail && (
-          <SourceLoginModal
-            mode="rss"
-            sourceId={detail.id}
-            sourceName={detail.sourceName}
-            onClose={() => setLoginOpen(false)}
-            onToast={(msg, type) => {
-              if (type === 'error') toast.error(msg)
-              else if (type === 'success') toast.success(msg)
-              else toast.info(msg)
-            }}
-          />
-        )}
-
-        {debugOpen && detail && (
-          <RssDebugModal
-            sourceId={detail.id}
-            sourceName={detail.sourceName}
-            onClose={() => setDebugOpen(false)}
-          />
-        )}
-
-        {varOpen && detail && (
-          <M3eDialog open className="m3-dialog m3-dialog-md  " onClosed={() => setVarOpen(false)}>
-            <div slot="header" className="m3-dialog-header-slot">{`订阅源变量 · ${detail.sourceName}`}</div>
-            <div className="m3-dialog-body">
-              <div className="m3-stack m3-gap-2-5">
-                {varComment && (
-                  <M3eCallout variant="primary" role="status">
-                    {varComment}
-                  </M3eCallout>
-                )}
-                <M3eTextarea
-                  rows={5}
-                  autosize={true}
-                  minRows={5}
-                  value={varText}
-                  label="sourceVariable 内容"
-                  onInput={e => {
-                    const value = (e.currentTarget as M3eTextareaElement).value
-                    setVarText(value)
-                  }}
-                  className="m3-text-field m3-text-field-multiline"
-                  style={{ width: '100%' } as CSSProperties}
-                ></M3eTextarea>
-              </div>
-            </div>
-            <div slot="actions" className="m3-dialog-actions m3-dialog-actions-end">
-              {
-                <>
-                  <M3eButton
-                    variant="outlined"
-                    size="small"
-                    type="button"
-                    data-tone="neutral"
-                    className="m3-btn"
-                    onClick={e => {
-                      if (e.defaultPrevented) return
-                      setVarOpen(false)
-                    }}
-                  >
-                    取消
-                  </M3eButton>
-                  <M3eButton
-                    variant="filled"
-                    size="small"
-                    type="button"
-                    loading={varBusy}
-                    className="m3-btn"
-                    onClick={e => {
-                      if (e.defaultPrevented || varBusy) return
-                      void saveVariable()
-                    }}
-                  >
-                    <M3eLoadingIndicator slot="loading-indicator" />
-                    保存变量
-                  </M3eButton>
-                </>
-              }
-            </div>
-          </M3eDialog>
-        )}
       </div>
-    </M3eCard>
+      </M3eCard>
+      {loginOpen && detail && (
+        <SourceLoginModal
+          mode="rss"
+          sourceId={detail.id}
+          sourceName={detail.sourceName}
+          onClose={() => setLoginOpen(false)}
+          onToast={(msg, type) => {
+            if (type === 'error') toast.error(msg)
+            else if (type === 'success') toast.success(msg)
+            else toast.info(msg)
+          }}
+        />
+      )}
+
+      {debugOpen && detail && (
+        <RssDebugModal
+          sourceId={detail.id}
+          sourceName={detail.sourceName}
+          onClose={() => setDebugOpen(false)}
+        />
+      )}
+
+      {varOpen && detail && (
+        <M3eDialog open className="m3-dialog m3-dialog-md  " onClosed={() => setVarOpen(false)}>
+          <div slot="header" className="m3-dialog-header-slot">{`订阅源变量 · ${detail.sourceName}`}</div>
+          <div className="m3-dialog-body">
+            <div className="m3-stack m3-gap-2-5">
+              {varComment && (
+                <M3eCallout variant="primary" role="status">
+                  {varComment}
+                </M3eCallout>
+              )}
+              <M3eTextarea
+                rows={5}
+                autosize={true}
+                minRows={5}
+                value={varText}
+                label="sourceVariable 内容"
+                onInput={e => {
+                  const value = (e.currentTarget as M3eTextareaElement).value
+                  setVarText(value)
+                }}
+                className="m3-text-field m3-text-field-multiline"
+                style={{ width: '100%' } as CSSProperties}
+              ></M3eTextarea>
+            </div>
+          </div>
+          <div slot="actions" className="m3-dialog-actions m3-dialog-actions-end">
+            {
+              <>
+                <M3eButton
+                  variant="outlined"
+                  size="small"
+                  type="button"
+                  data-tone="neutral"
+                  className="m3-btn"
+                  onClick={e => {
+                    if (e.defaultPrevented) return
+                    setVarOpen(false)
+                  }}
+                >
+                  取消
+                </M3eButton>
+                <M3eButton
+                  variant="filled"
+                  size="small"
+                  type="button"
+                  loading={varBusy}
+                  className="m3-btn"
+                  onClick={e => {
+                    if (e.defaultPrevented || varBusy) return
+                    void saveVariable()
+                  }}
+                >
+                  <M3eLoadingIndicator slot="loading-indicator" />
+                  保存变量
+                </M3eButton>
+              </>
+            }
+          </div>
+        </M3eDialog>
+      )}
+    </>
   )
 }

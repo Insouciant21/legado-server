@@ -551,7 +551,7 @@ export const SourceLoginModal: React.FC<SourceLoginModalProps> = ({
       const options = Array.from(new Set(rawChars.length > 0 ? rawChars : (item.options ?? [])))
       const effectiveValue = value || item.default || options[0] || ''
       return wrapNode(
-        <M3eDropdown
+        <M3eDropdown floatLabel="always"
           label={displayName}
           value={effectiveValue}
           disabled={executing}

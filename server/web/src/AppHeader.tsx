@@ -1,21 +1,23 @@
 import { M3eIcon } from '@m3e/react/icon'
-import { M3eBadge } from '@m3e/react/badge'
-import type { MouseEvent as ReactMouseEvent, ReactNode } from 'react'
 import { useEffect, useId, useRef, useState } from 'react'
 import { M3eButton } from '@m3e/react/button'
+import { M3eDialog } from '@m3e/react/dialog'
 import { M3eFab } from '@m3e/react/fab'
+import { M3eFabMenu, M3eFabMenuItem, M3eFabMenuTrigger } from '@m3e/react/fab-menu'
 import { M3eHeading } from '@m3e/react/heading'
 import { M3eIconButton } from '@m3e/react/icon-button'
-import { M3eMenu, M3eMenuGap, M3eMenuItem, M3eMenuTrigger, type M3eMenuElement } from '@m3e/react/menu'
+import { M3eMenu, M3eMenuGap, M3eMenuItem, M3eMenuTrigger } from '@m3e/react/menu'
 import { M3eNavBar, M3eNavItem } from '@m3e/react/nav-bar'
-import { M3eNavMenu, M3eNavMenuItem } from '@m3e/react/nav-menu'
 import { M3eNavRail } from '@m3e/react/nav-rail'
+import { M3eThemeIcon } from '@m3e/react/theme'
+import { M3eTooltip } from '@m3e/react/tooltip'
+import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { pathForPage, type AppPage } from './appRoutes'
 import { confirmDialog } from './ConfirmDialog'
 import { iconSymbols } from './icons'
 import { useKindleAutoStatus } from './kindleRealtimeStore'
-import { Logo } from './Logo'
+import { BookBrandMark } from './ui/EntityPrimitives'
 import type { ReaderSettings } from './readerSettings'
 
 const NAV_RAIL_EXPANDED_KEY = 'legado_nav_rail_expanded'
@@ -45,10 +47,10 @@ export interface AppHeaderProps {
   children?: ReactNode
 }
 
-export const APP_THEMES: ReadonlyArray<{ id: ReaderSettings['theme']; name: string; key: string; icon: 'sun' | 'bookOpen' | 'moon' }> = [
-  { id: 'light', name: '晓白', key: 'header.themeLight', icon: 'sun' },
-  { id: 'paper', name: '护眼', key: 'header.themePaper', icon: 'bookOpen' },
-  { id: 'dark', name: '夜读', key: 'header.themeDark', icon: 'moon' },
+export const APP_THEMES: ReadonlyArray<{ id: ReaderSettings['theme']; name: string; key: string; seed: string; icon: 'sun' | 'bookOpen' | 'moon' }> = [
+  { id: 'light', name: '晓白', key: 'header.themeLight', seed: '#5B52D6', icon: 'sun' },
+  { id: 'paper', name: '护眼', key: 'header.themePaper', seed: '#7E6338', icon: 'bookOpen' },
+  { id: 'dark', name: '夜读', key: 'header.themeDark', seed: '#5B52D6', icon: 'moon' },
 ]
 
 const APP_NAVIGATION = [
@@ -75,8 +77,9 @@ export function AppHeader({
   const { t } = useTranslation()
   const devicesAutoStatus = useKindleAutoStatus(true)
   const [railExpanded, setRailExpanded] = useState<boolean>(readRailExpanded)
+  const [themeDialogOpen, setThemeDialogOpen] = useState(false)
   const overflowMenuId = useId()
-  const overflowMenuRef = useRef<M3eMenuElement | null>(null)
+  const overflowMenuRef = useRef<HTMLElement | null>(null)
 
   const handleRailExpandedChange = (next: boolean) => {
     setRailExpanded(next)
@@ -88,10 +91,8 @@ export function AppHeader({
   }
 
   useEffect(() => {
-    const publishActive = devicesAutoStatus &&
-      ['waiting', 'publishing', 'failed'].includes(devicesAutoStatus.state)
-      ? 1
-      : 0
+    const publishActive =
+      devicesAutoStatus && ['waiting', 'publishing', 'failed'].includes(devicesAutoStatus.state) ? 1 : 0
     onSettingsTaskCountChange?.(publishActive)
   }, [devicesAutoStatus, onSettingsTaskCountChange])
 
@@ -111,227 +112,333 @@ export function AppHeader({
     onSettingsChange({ ...settings, theme })
   }
 
-  const cycleTheme = () => {
-    const idx = APP_THEMES.findIndex(item => item.id === settings.theme)
-    const next = APP_THEMES[(idx + 1) % APP_THEMES.length]
-    handleThemeChange(next.id)
+  const toggleLightDark = () => {
+    handleThemeChange(settings.theme === 'dark' ? 'light' : 'dark')
   }
 
   const closeOverflowMenu = () => {
-    overflowMenuRef.current?.hide(false)
+    const host = overflowMenuRef.current as (HTMLElement & { hide?: (animate?: boolean) => void }) | null
+    host?.hide?.(false)
   }
-
-  // In an initially expanded M3E rail, the label's collapsible can stay at zero width.
-  const DesktopNav = railExpanded ? M3eNavMenu : M3eNavRail
-  const DesktopNavItem = railExpanded ? M3eNavMenuItem : M3eNavItem
 
   const currentNav = APP_NAVIGATION.find(item => item.id === page) ?? APP_NAVIGATION[0]
   const currentThemeMeta = APP_THEMES.find(item => item.id === settings.theme) ?? APP_THEMES[0]
+  const schemeIcon = settings.theme === 'dark' ? 'dark_mode' : 'light_mode'
+  const schemeLabel = settings.theme === 'dark' ? '夜读深色' : '浅色模式'
   const railToggleLabel = railExpanded ? t('header.collapseNav') : t('header.expandNav')
   const brand = t('login.brand')
   const importLabel = t('header.webdav', '备份导入')
 
-  const resolveBadge = (id: (typeof APP_NAVIGATION)[number]['id']): string | undefined => {
-    if (id === 'library' && searching) return ''
-    if (id === 'shelf' && shelfTaskCount > 0) return shelfTaskCount > 99 ? '99+' : String(shelfTaskCount)
-    if (id === 'settings' && settingsTaskCount > 0) return settingsTaskCount > 99 ? '99+' : String(settingsTaskCount)
-    return undefined
+  const countFor = (id: (typeof APP_NAVIGATION)[number]['id']): number | null => {
+    if (id === 'shelf' && shelfTaskCount > 0) return shelfTaskCount
+    if (id === 'settings' && settingsTaskCount > 0) return settingsTaskCount
+    return null
   }
 
   return (
-    <div className="m3-app-shell">
-      {/* Material 3 Expressive Navigation Rail (Desktop >= 840px) */}
+    <div className="m3-app-shell lgw-shell">
+      {/* Desktop Navigation Rail — BotGateway layout */}
       <aside
-        className="m3-desktop-rail"
+        className={`m3-desktop-rail lgw-rail-column${railExpanded ? ' expanded' : ''}`}
         data-expanded={railExpanded ? 'true' : 'false'}
         aria-label={t('header.mainNav')}
       >
-        <div className="m3-rail-header">
-          <M3eIconButton
-            title={railToggleLabel}
-            aria-label={railToggleLabel}
-            aria-expanded={railExpanded}
-            aria-controls="legado-desktop-nav"
-            onClick={() => handleRailExpandedChange(!railExpanded)}
-          >
-            <M3eIcon variant="rounded" name={railExpanded ? 'menu_open' : 'menu'} />
-          </M3eIconButton>
-          {railExpanded && (
-            <M3eButton type="button" variant="text" className="m3-brand-button" onClick={() => onNavigate('library')}>
-              <span slot="icon"><Logo size={34} /></span>
-              <span className="m3-truncate">{brand}</span>
-            </M3eButton>
-          )}
-        </div>
-
-        <div className="m3-rail-primary">
-          {railExpanded ? (
-            <M3eButton variant="filled" size="small" onClick={onOpenConfigImport}>
-              <M3eIcon variant="rounded" name="file_open" slot="icon" />
-              {importLabel}
-            </M3eButton>
-          ) : (
-            <M3eFab
-              variant="primary"
-              size="small"
-              title={importLabel}
-              aria-label={importLabel}
-              onClick={onOpenConfigImport}
+        <div className="lgw-rail-top">
+          <div className="lgw-rail-brand">
+            <M3eIconButton
+              toggle
+              selected={railExpanded}
+              aria-label={railToggleLabel}
+              title={railToggleLabel}
+              aria-expanded={railExpanded}
+              aria-controls="legado-desktop-nav"
+              onClick={() => handleRailExpandedChange(!railExpanded)}
             >
-              <M3eIcon variant="rounded" name="file_open" />
-            </M3eFab>
-          )}
-        </div>
+              <M3eIcon variant="rounded" name="menu" />
+              <M3eIcon slot="selected" variant="rounded" name="menu_open" />
+            </M3eIconButton>
+            {railExpanded ? (
+              <>
+                <BookBrandMark size={34} />
+                <div className="lgw-rail-brand-text">
+                  <strong>{brand}</strong>
+                </div>
+              </>
+            ) : null}
+          </div>
 
-        <DesktopNav id="legado-desktop-nav" className="m3-nav-rail" aria-label={t('header.mainNav')}>
-          {APP_NAVIGATION.map(item => {
-            const badge = resolveBadge(item.id)
-            const label = t(item.labelKey, item.fallback)
-            return (
-              <DesktopNavItem
-                key={item.id}
-                selected={page === item.id}
-                aria-label={badge ? `${label} ${badge}` : label}
-                href={railExpanded ? pathForPage(item.id) : undefined}
-                onClickCapture={(event: ReactMouseEvent) => {
-                  if (
-                    railExpanded &&
-                    (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
-                  ) {
-                    // Stop the menu's selection handler and preserve the anchor's default action.
-                    event.stopPropagation()
-                  }
-                }}
-                onClick={event => {
-                  if (railExpanded) event.preventDefault()
-                  if (page !== item.id) onNavigate(item.id)
+          <div className="lgw-rail-fab-wrap">
+            {railExpanded ? (
+              <M3eButton variant="filled" size="small" className="lgw-rail-create-btn">
+                <M3eIcon slot="icon" variant="rounded" name="add" />
+                快速操作
+                <M3eMenuTrigger htmlFor={overflowMenuId} />
+                <M3eIcon slot="trailing-icon" variant="rounded" name="keyboard_arrow_down" />
+              </M3eButton>
+            ) : (
+              <>
+                <M3eFab
+                  id="legado-compact-fab"
+                  variant="primary"
+                  size="small"
+                  aria-label="快速操作"
+                >
+                  <M3eMenuTrigger htmlFor={overflowMenuId}>
+                    <M3eIcon variant="rounded" name="add" />
+                  </M3eMenuTrigger>
+                </M3eFab>
+                <M3eTooltip htmlFor="legado-compact-fab" position="after">
+                  快速操作
+                </M3eTooltip>
+              </>
+            )}
+            <M3eMenu
+              id={overflowMenuId}
+              ref={overflowMenuRef as never}
+              positionX={railExpanded ? 'after' : 'after'}
+              positionY={railExpanded ? 'below' : 'below'}
+            >
+              <M3eMenuItem
+                onClick={() => {
+                  closeOverflowMenu()
+                  onOpenConfigImport()
                 }}
               >
-                <M3eIcon variant="rounded" name={iconSymbols[item.icon]} slot="icon" filled={page === item.id} />
-                <span slot={railExpanded ? 'label' : undefined} className="m3-nav-item-label">
-                  <span className="m3-nav-item-text">{label}</span>
-                  {badge !== undefined &&
-                    (badge === '' ? (
-                      <M3eBadge size="small" className="m3-count-badge" aria-hidden="true" />
-                    ) : (
-                      <M3eBadge className="m3-count-badge">{badge}</M3eBadge>
-                    ))}
-                </span>
-              </DesktopNavItem>
-            )
-          })}
-        </DesktopNav>
+                <M3eIcon slot="icon" variant="rounded" name="file_open" />
+                {importLabel}
+              </M3eMenuItem>
+              <M3eMenuItem
+                onClick={() => {
+                  closeOverflowMenu()
+                  onNavigate('library')
+                }}
+              >
+                <M3eIcon slot="icon" variant="rounded" name="search" />
+                网络找书
+              </M3eMenuItem>
+              <M3eMenuItem
+                onClick={() => {
+                  closeOverflowMenu()
+                  onNavigate('shelf')
+                }}
+              >
+                <M3eIcon slot="icon" variant="rounded" name="library_books" />
+                书架管理
+              </M3eMenuItem>
+              <M3eMenuGap />
+              <M3eMenuItem
+                onClick={() => {
+                  closeOverflowMenu()
+                  setThemeDialogOpen(true)
+                }}
+              >
+                <M3eIcon slot="icon" variant="rounded" name="tune" />
+                外观与主题
+              </M3eMenuItem>
+            </M3eMenu>
+          </div>
 
-        <div className="m3-rail-footer">
+          <M3eNavRail className="lgw-nav-rail m3-nav-rail" mode={railExpanded ? 'expanded' : 'compact'}>
+            {APP_NAVIGATION.map(item => {
+              const isSelected = page === item.id
+              const label = t(item.labelKey, item.fallback)
+              const count = countFor(item.id)
+              const badgeText =
+                item.id === 'library' && searching
+                  ? `${label} …`
+                  : railExpanded && count !== null
+                    ? `${label} (${count})`
+                    : label
+              return (
+                <M3eNavItem
+                  key={item.id}
+                  id={`legado-rail-nav-${item.id}`}
+                  selected={isSelected}
+                  onClick={() => {
+                    if (page !== item.id) onNavigate(item.id)
+                  }}
+                >
+                  <M3eIcon
+                    slot="icon"
+                    variant="rounded"
+                    name={iconSymbols[item.icon]}
+                    filled={isSelected}
+                  />
+                  {badgeText}
+                </M3eNavItem>
+              )
+            })}
+          </M3eNavRail>
+        </div>
+
+        <div className="lgw-rail-footer m3-rail-footer">
           <M3eIconButton
+            id="legado-rail-theme-btn"
             variant="tonal"
-            title={`切换主题（当前：${t(currentThemeMeta.key, currentThemeMeta.name)}）`}
-            aria-label={`切换主题（当前：${t(currentThemeMeta.key, currentThemeMeta.name)}）`}
-            onClick={cycleTheme}
+            aria-label="外观与主题"
+            onClick={() => setThemeDialogOpen(true)}
           >
-            <M3eIcon variant="rounded" name={iconSymbols[currentThemeMeta.icon]} />
+            <M3eThemeIcon
+              color={currentThemeMeta.seed}
+              scheme={settings.theme === 'dark' ? 'dark' : 'light'}
+              variant="tonal-spot"
+            />
           </M3eIconButton>
-          <M3eIconButton
-            variant="standard"
-            title={t('header.logout', '退出登录')}
-            aria-label={t('header.logout', '退出登录')}
-            onClick={() => void handleLogout()}
-          >
+          <M3eTooltip htmlFor="legado-rail-theme-btn" position="after">
+            外观与主题
+          </M3eTooltip>
+          <M3eIconButton id="legado-rail-scheme-btn" aria-label={`切换明暗模式（当前：${schemeLabel}）`} onClick={toggleLightDark}>
+            <M3eIcon variant="rounded" name={schemeIcon} />
+          </M3eIconButton>
+          <M3eTooltip htmlFor="legado-rail-scheme-btn" position="after">
+            {schemeLabel}（点击切换）
+          </M3eTooltip>
+          <M3eIconButton id="legado-rail-logout-btn" aria-label={t('header.logout', '退出登录')} onClick={() => void handleLogout()}>
             <M3eIcon variant="rounded" name="logout" />
           </M3eIconButton>
+          <M3eTooltip htmlFor="legado-rail-logout-btn" position="after">
+            {t('header.logout', '退出登录')}
+          </M3eTooltip>
         </div>
       </aside>
 
-      <div className="m3-main-viewport">
-        <div className="m3-workspace-surface">
-          <header className="m3-workspace-header">
-            <div className="m3-workspace-title">
-              <M3eIconButton
-                variant="standard"
-                className="m3-workspace-brand"
-                aria-label={brand}
-                onClick={() => onNavigate('library')}
-              >
-                <Logo size={36} />
-              </M3eIconButton>
-              <M3eHeading variant="headline" size="small" level={1} emphasized>
-                {t(currentNav.labelKey, currentNav.fallback)}
-              </M3eHeading>
+      {/* Main Content Workspace */}
+      <div className="m3-main-viewport lgw-main-column">
+        <div className="m3-workspace-surface lgw-workspace-pane">
+          <header className="m3-workspace-header lgw-top-bar">
+            <div className="m3-workspace-title lgw-top-bar-left">
+              <div className="lgw-mobile-brand m3-workspace-brand">
+                <BookBrandMark size={36} />
+              </div>
+              <div className="lgw-top-bar-titles">
+                <M3eHeading variant="headline" size="small" level={1} emphasized>
+                  {t(currentNav.labelKey, currentNav.fallback)}
+                </M3eHeading>
+              </div>
             </div>
-            <div className="m3-workspace-menu">
-              <M3eIconButton variant="standard" aria-label={t('header.openMenu')}>
+
+            <div className="m3-workspace-menu lgw-top-bar-actions">
+              <M3eIconButton aria-label={t('header.openMenu')}>
                 <M3eIcon variant="rounded" name="more_vert" />
-                <M3eMenuTrigger htmlFor={overflowMenuId} />
+                <M3eMenuTrigger htmlFor={`${overflowMenuId}-mobile`} />
               </M3eIconButton>
-              <M3eMenu id={overflowMenuId} ref={overflowMenuRef} positionX="before" positionY="below">
-                {APP_THEMES.map(item => (
-                  <M3eMenuItem
-                    key={item.id}
-                    onClick={() => {
-                      handleThemeChange(item.id)
-                      closeOverflowMenu()
-                    }}
-                  >
-                    <M3eIcon variant="rounded" name={iconSymbols[item.icon]} slot="icon" />
-                    {t(item.key, item.name)}
-                    {settings.theme === item.id ? ' ✓' : ''}
-                  </M3eMenuItem>
-                ))}
-                <M3eMenuGap />
+              <M3eMenu id={`${overflowMenuId}-mobile`} positionX="before" positionY="below">
                 <M3eMenuItem
                   onClick={() => {
-                    closeOverflowMenu()
                     onOpenConfigImport()
                   }}
                 >
-                  <M3eIcon variant="rounded" name="file_open" slot="icon" />
+                  <M3eIcon slot="icon" variant="rounded" name="file_open" />
                   {importLabel}
+                </M3eMenuItem>
+                <M3eMenuItem onClick={() => setThemeDialogOpen(true)}>
+                  <M3eIcon slot="icon" variant="rounded" name="tune" />
+                  外观与主题
+                </M3eMenuItem>
+                <M3eMenuItem onClick={toggleLightDark}>
+                  <M3eIcon slot="icon" variant="rounded" name={schemeIcon} />
+                  {schemeLabel}
                 </M3eMenuItem>
                 <M3eMenuItem
                   className="m3-menu-item-danger"
                   onClick={() => {
-                    closeOverflowMenu()
                     void handleLogout()
                   }}
                 >
-                  <M3eIcon variant="rounded" name="logout" slot="icon" />
+                  <M3eIcon slot="icon" variant="rounded" name="logout" />
                   {t('header.logout', '退出登录')}
                 </M3eMenuItem>
               </M3eMenu>
             </div>
           </header>
-          <main className="m3-workspace-content">{children}</main>
+
+          <main className="m3-workspace-content lgw-content-scroll">{children}</main>
+
+          <footer className="lgw-footer-bar">
+            <span className="lgw-footer-left">
+              <span>Legado Server · 阅读工作台</span>
+              <span className={`lgw-sync-indicator ${searching || shelfTaskCount > 0 ? 'reconnecting' : 'live'}`}>
+                <span className="lgw-sync-dot" aria-hidden="true" />
+                {searching ? '正在搜索书源…' : shelfTaskCount > 0 ? `${shelfTaskCount} 个书架任务进行中` : '服务已连接'}
+              </span>
+            </span>
+            <span>{t(currentThemeMeta.key, currentThemeMeta.name)} · {schemeLabel}</span>
+          </footer>
         </div>
       </div>
 
-      {/* Material 3 Expressive Navigation Bar (Mobile & Tablet < 840px) */}
-      <nav className="m3-mobile-bottom-bar" aria-label={t('header.mainNav')}>
-        <M3eNavBar mode="compact" className="m3-mobile-nav-bar">
+      {/* Mobile Bottom Navigation and quick-action FAB */}
+      <nav className="m3-mobile-bottom-bar lgw-mobile-nav-wrap" aria-label={t('header.mainNav')}>
+        <div className="lgw-mobile-fab-wrap">
+          <M3eFab variant="primary" size="small" aria-label="快速操作">
+            <M3eFabMenuTrigger htmlFor={`${overflowMenuId}-fab`}>
+              <M3eIcon variant="rounded" name="add" />
+            </M3eFabMenuTrigger>
+          </M3eFab>
+          <M3eFabMenu id={`${overflowMenuId}-fab`} variant="primary">
+            <M3eFabMenuItem onClick={onOpenConfigImport}>
+              <M3eIcon slot="icon" variant="rounded" name="file_open" filled />
+              {importLabel}
+            </M3eFabMenuItem>
+            <M3eFabMenuItem onClick={() => onNavigate('library')}>
+              <M3eIcon slot="icon" variant="rounded" name="search" filled />
+              网络找书
+            </M3eFabMenuItem>
+            <M3eFabMenuItem onClick={() => setThemeDialogOpen(true)}>
+              <M3eIcon slot="icon" variant="rounded" name="tune" filled />
+              外观与主题
+            </M3eFabMenuItem>
+          </M3eFabMenu>
+        </div>
+        <M3eNavBar mode="compact" className="m3-mobile-nav-bar lgw-mobile-nav-bar">
           {APP_NAVIGATION.map(item => {
-            const badge = resolveBadge(item.id)
+            const isSelected = page === item.id
             return (
               <M3eNavItem
                 key={item.id}
-                selected={page === item.id}
+                selected={isSelected}
                 onClick={() => {
                   if (page !== item.id) onNavigate(item.id)
                 }}
               >
-                <M3eIcon variant="rounded" name={iconSymbols[item.icon]} slot="icon" filled={page === item.id} />
-                <span className="m3-nav-item-label">
-                  <span className="m3-nav-item-text">{t(item.labelKey, item.fallback)}</span>
-                  {badge !== undefined &&
-                    (badge === '' ? (
-                      <M3eBadge size="small" className="m3-count-badge" aria-hidden="true" />
-                    ) : (
-                      <M3eBadge className="m3-count-badge">{badge}</M3eBadge>
-                    ))}
-                </span>
+                <M3eIcon variant="rounded" name={iconSymbols[item.icon]} slot="icon" filled={isSelected} />
+                {t(item.labelKey, item.fallback)}
               </M3eNavItem>
             )
           })}
         </M3eNavBar>
       </nav>
+
+      {themeDialogOpen ? (
+        <M3eDialog
+          open
+          dismissible
+          closeLabel="关闭"
+          className="lgw-dialog"
+          onClosed={() => setThemeDialogOpen(false)}
+        >
+          <span slot="header">外观与主题</span>
+          <div className="lgw-dialog-body">
+            <div className="lgw-seed-grid" style={{ gridTemplateColumns: '1fr' }}>
+              {APP_THEMES.map(item => (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={`lgw-seed-btn${settings.theme === item.id ? ' active' : ''}`}
+                  onClick={() => handleThemeChange(item.id)}
+                >
+                  <M3eThemeIcon color={item.seed} scheme={item.id === 'dark' ? 'dark' : 'light'} variant="tonal-spot" />
+                  <span>{t(item.key, item.name)}</span>
+                  {settings.theme === item.id ? <M3eIcon variant="rounded" name="check" /> : null}
+                </button>
+              ))}
+            </div>
+          </div>
+          <M3eButton slot="actions" variant="text" onClick={() => setThemeDialogOpen(false)}>
+            关闭
+          </M3eButton>
+        </M3eDialog>
+      ) : null}
     </div>
   )
 }
