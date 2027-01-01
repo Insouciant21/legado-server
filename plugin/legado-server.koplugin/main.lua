@@ -44,7 +44,7 @@ end
 local function worker_elapsed_seconds(worker)
     worker = worker or active_worker
     if not worker or not worker.started_at then return 0 end
-    return math.max(0, os.time() - worker.started_at)
+    return time.to_s(time.since(worker.started_at))
 end
 
 local function clear_automatic_failure(kind)
@@ -52,7 +52,6 @@ local function clear_automatic_failure(kind)
     if not task then return end
     task.retry_delay = nil
     task.retry_at = nil
-    task.retry_at_epoch = nil
     task.consecutive_failures = 0
     task.last_error = nil
     task.last_skip_reason = nil
@@ -79,7 +78,6 @@ local function finish_automatic(kind, result)
         delay = math.min(task.interval, (task.retry_delay or AUTO_RETRY_INTERVAL / 2) * 2)
         task.retry_delay = delay
         task.retry_at = time.now() + time.s(delay)
-        task.retry_at_epoch = os.time() + delay
         task.consecutive_failures = (task.consecutive_failures or 0) + 1
         task.last_error = type(result) == "table" and {
             code = result.code,
@@ -639,7 +637,7 @@ function Plugin:run(message, task, finished, options)
             label = label,
             short_label = short_label,
             automatic = automatic_kind ~= nil,
-            started_at = os.time(),
+            started_at = time.now(),
             server_url = server_url ~= false and server_url or nil,
         }
         active_worker = worker
@@ -771,13 +769,13 @@ function Plugin:runAutomatic(kind)
         self:scheduleAutomatic(kind, 0)
         return
     end
+    task.retry_at = nil
     if active_worker then
         task.waiting = true
         return
     end
     if not self:isNetworkReady() then
         task.last_skip_reason = "offline"
-        task.retry_at_epoch = os.time() + AUTO_RETRY_INTERVAL
         self:scheduleAutomatic(kind, AUTO_RETRY_INTERVAL)
         return
     end
@@ -874,8 +872,9 @@ function Plugin:automaticTaskSummary(kind, enabled)
     if (task.consecutive_failures or 0) > 0 then
         parts[#parts + 1] = T(_("%1 failed"), task.consecutive_failures)
     end
-    if task.retry_at_epoch then
-        local remaining = task.retry_at_epoch - os.time()
+    local retry_at = task.retry_at or (task.last_skip_reason == "offline" and task.when)
+    if task.callback and retry_at then
+        local remaining = math.ceil(time.to_s(retry_at - time.now()))
         if remaining > 0 then
             parts[#parts + 1] = T(_("retry in %1"), format_duration(remaining))
         end
@@ -1379,9 +1378,7 @@ function Plugin:forgetServer(parent_menu)
             self.settings = settings
             for kind, task in pairs(automatic_tasks) do
                 cancel_automatic(task)
-                task.retry_at, task.retry_delay, task.retry_at_epoch = nil, nil, nil
-                task.consecutive_failures, task.last_error = 0, nil
-                task.last_skip_reason = nil
+                clear_automatic_failure(kind)
             end
             if self.reader then self.reader.device_id = nil end
             self:invalidateMainMenuSummary()
@@ -1455,7 +1452,7 @@ end
 function Plugin:onNetworkConnected()
     if self ~= active_plugin then return end
     for kind, task in pairs(automatic_tasks) do
-        task.retry_at, task.retry_delay, task.retry_at_epoch = nil, nil, nil
+        task.retry_at, task.retry_delay = nil, nil
         task.last_skip_reason = nil
         self:scheduleAutomatic(kind, 2)
     end

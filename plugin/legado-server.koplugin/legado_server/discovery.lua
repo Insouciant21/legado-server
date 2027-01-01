@@ -1,6 +1,7 @@
 -- LAN discovery for the paired Legado server.
 -- UDP keeps the Kindle dependency surface to LuaSocket and avoids relying on
 -- an mDNS resolver that is not consistently available in KOReader packages.
+local time = require("ui/time")
 local Discovery = {}
 
 local PROBE_PREFIX = "LEGADO_DISCOVERY_V1"
@@ -275,10 +276,11 @@ function Discovery.scan(options)
     local timeout = tonumber(options.timeout) or 2.5
     if timeout < 0.1 then timeout = 0.1 end
     if timeout > 10 then timeout = 10 end
-    local deadline = socket_module.gettime() + timeout
+    local deadline = time.now() + time.s(timeout)
     local by_id, servers = {}, json.array and json.array() or {}
-    while socket_module.gettime() < deadline do
-        local remaining = deadline - socket_module.gettime()
+    while true do
+        local remaining = time.to_s(deadline - time.now())
+        if remaining <= 0 then break end
         udp:settimeout(math.max(0.05, math.min(0.2, remaining)))
         local payload, address = udp:receivefrom()
         if payload then
