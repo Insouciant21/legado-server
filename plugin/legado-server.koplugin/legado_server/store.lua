@@ -156,7 +156,7 @@ function Store:_load(name, default)
     return decoded
 end
 
-function Store:_save(name, value, skip_shelf_index)
+function Store:_save(name, value)
     if name == "state" then
         value.state_revision = self:_new_state_revision()
     end
@@ -175,11 +175,7 @@ function Store:_save(name, value, skip_shelf_index)
         need(self:_save("sync-meta", self:_sync_meta_from_state(value, metadata)))
         -- The shelf index is derived data. A failure to update it must never
         -- make an otherwise durable protocol-state write fail.
-        if not skip_shelf_index then pcall(self._write_shelf_index, self, value) end
-    end
-    if name == "progress" then
-        pcall(self.fs.remove, self.fs, self.root .. "/shelf-index.json")
-        self._shelf_index_cache = nil
+        pcall(self._write_shelf_index, self, value, metadata)
     end
     return true
 end
@@ -246,6 +242,21 @@ function Store:save_reader_state(state)
     return checked(function() return self:_save("reader", state) end)
 end
 
+-- Older embedded positions can have only a chapter ID. Resolve it while
+-- importing the book, so a shelf row never needs to load its chapters.
+local function import_position(book, remote)
+    if type(remote) ~= "table" or not identifier(book.binding_version) then return end
+    if type(remote.binding_version) ~= "string" then remote.binding_version = book.binding_version end
+    if remote.binding_version ~= book.binding_version or integer(remote.chapter_index)
+            or not identifier(remote.chapter_id) then return end
+    for position, chapter in ipairs(book.chapters or {}) do
+        if chapter.chapter_id == remote.chapter_id then
+            remote.chapter_index = position - 1
+            return
+        end
+    end
+end
+
 function Store:state()
     return checked(function()
         local state = self:_load("state", { protocol_version = 1, books = {} })
@@ -261,47 +272,23 @@ function Store:state()
                         if progress.remote_positions[book_id] == nil then
                             progress.remote_positions[book_id] = copy(book.progress)
                         end
-                        local remote = progress.remote_positions[book_id]
-                        if type(remote) == "table" and type(remote.binding_version) ~= "string"
-                                and identifier(book.binding_version) then
-                            remote.binding_version = book.binding_version
-                        end
+                        import_position(book, progress.remote_positions[book_id])
                         book.progress = nil
                     end
                 end
                 state.progress_stream_version = 2
                 need(self:_save("progress", progress))
-                need(self:_save("state", state, true))
+                need(self:_save("state", state))
             end)
         end
         return state
     end)
 end
 
-local function summarize_book(book_id, book, store, remote_positions)
+local function summarize_book(book_id, book, store)
     if type(book) ~= "table" or book.book_id ~= book_id
             or type(book.title) ~= "string" or type(book.chapters) ~= "table" then
         return nil
-    end
-    local remote = type(remote_positions) == "table" and remote_positions[book_id]
-        or type(book.progress) == "table" and book.progress or nil
-    if type(remote) == "table" and (type(remote.binding_version) ~= "string"
-            or remote.binding_version ~= book.binding_version) then
-        remote = nil
-    end
-    local remote_chapter_index, remote_chapter_progress, remote_progress_version
-    if remote then
-        remote_chapter_index = remote.chapter_index
-        remote_chapter_progress = remote.chapter_progress
-        remote_progress_version = remote.progress_version
-        if not integer(remote_chapter_index) and identifier(remote.chapter_id) then
-            for chapter_index, chapter in ipairs(book.chapters) do
-                if chapter.chapter_id == remote.chapter_id then
-                    remote_chapter_index = chapter_index - 1
-                    break
-                end
-            end
-        end
     end
     return {
         book_id = book_id,
@@ -309,20 +296,13 @@ local function summarize_book(book_id, book, store, remote_positions)
         author = not store:is_null(book.author) and book.author or nil,
         binding_version = book.binding_version,
         chapter_count = #book.chapters,
-        progress = remote and {
-            chapter_id = remote.chapter_id,
-            chapter_index = remote_chapter_index,
-            chapter_progress = remote_chapter_progress,
-            progress_version = remote_progress_version,
-        } or nil,
     }
 end
 
-function Store:_summarize_state(state, progress)
+function Store:_summarize_state(state)
     local books = {}
-    progress = progress or self:progress_snapshot() or {}
     for book_id, book in pairs(state.books) do
-        local summary = summarize_book(book_id, book, self, progress.remote_positions)
+        local summary = summarize_book(book_id, book, self)
         if summary then books[#books + 1] = summary end
     end
     table.sort(books, function(left, right)
@@ -467,71 +447,54 @@ function Store:reset_v2_stream(stream_name)
     end)
 end
 
+-- A background publication atomically replaces state.json before its revision
+-- marker. Also compare inodes on cache hits for same-size writes in one second.
+function Store:_published_revision(metadata)
+    local ok, marker = pcall(self._load, self, "state-revision")
+    if ok and type(marker) == "table" and identifier(marker.revision)
+            and marker.size == metadata.size and marker.modification == metadata.modification then
+        return marker.revision
+    end
+end
+
 function Store:_write_shelf_index(state, metadata)
-    return self:_progress_transaction(function()
-        local progress = self:_progress()
-        local snapshot = self:_summarize_state(state, progress)
-        local source_metadata = metadata or self:_state_metadata()
-        need(source_metadata, "cannot inspect published shelf state")
-        local progress_metadata = self.fs:stat(self.root .. "/progress.json") or {}
-        local value = {
-            protocol_version = 2,
-            source_size = source_metadata.size,
-            source_modification = source_metadata.modification,
-            progress_size = progress_metadata.size,
-            progress_modification = progress_metadata.modification,
-            books = snapshot.books,
-            conflict_count = snapshot.conflict_count,
-            last_sync_at = snapshot.last_sync_at,
-            last_sync_error = snapshot.last_sync_error,
-        }
-        need(self:_save("shelf-index", value))
-        self._shelf_index_cache = {
-            source_size = source_metadata.size,
-            source_modification = source_metadata.modification,
-            progress_size = progress_metadata.size,
-            progress_modification = progress_metadata.modification,
-            books = snapshot.books,
-            conflict_count = snapshot.conflict_count,
-            last_sync_at = snapshot.last_sync_at,
-            last_sync_error = snapshot.last_sync_error,
-        }
-        return true
-    end)
+    local index = self:_summarize_state(state)
+    index.protocol_version = 3
+    index.state_revision = state.state_revision
+    index.source_size = metadata.size
+    index.source_modification = metadata.modification
+    index.source_inode = metadata.inode
+    self._shelf_index_cache = index
+    pcall(self._save, self, "shelf-index", index)
+    return index
 end
 
 function Store:_shelf_snapshot(active_book_id)
     local metadata = self:_state_metadata()
     if not metadata then return { books = {}, conflict_count = 0 } end
-    local progress_metadata = self.fs:stat(self.root .. "/progress.json") or {}
+    local revision = self:_published_revision(metadata)
+    local function matches(index)
+        return revision and type(index) == "table" and index.protocol_version == 3
+            and index.state_revision == revision and index.source_size == metadata.size
+            and index.source_modification == metadata.modification
+            and index.source_inode == metadata.inode and type(index.books) == "table"
+    end
     local cache = self._shelf_index_cache
-    if not cache or cache.source_size ~= metadata.size
-            or cache.source_modification ~= metadata.modification
-            or cache.progress_size ~= progress_metadata.size
-            or cache.progress_modification ~= progress_metadata.modification then
+    if not matches(cache) then
         local loaded, index = pcall(self._load, self, "shelf-index")
-        if loaded and type(index) == "table" and index.protocol_version == 2
-                and index.source_size == metadata.size
-                and index.source_modification == metadata.modification
-                and index.progress_size == progress_metadata.size
-                and index.progress_modification == progress_metadata.modification
-                and type(index.books) == "table" then
-            cache = {
-                source_size = metadata.size,
-                source_modification = metadata.modification,
-                progress_size = progress_metadata.size,
-                progress_modification = progress_metadata.modification,
-                books = index.books,
-                conflict_count = index.conflict_count or 0,
-                last_sync_at = index.last_sync_at,
-                last_sync_error = index.last_sync_error,
-            }
-            self._shelf_index_cache = cache
+        if loaded and matches(index) then
+            cache = index
+            self._shelf_index_cache = index
         else
             local state, state_err = self:state()
             need(state, state_err)
-            need(self:_write_shelf_index(state, metadata))
-            cache = self._shelf_index_cache
+            if revision and state.state_revision == revision then
+                cache = self:_write_shelf_index(state, metadata)
+            else
+                -- A missing marker or a concurrent publication permits a read,
+                -- but cannot identify this snapshot for future cache hits.
+                cache = self:_summarize_state(state)
+            end
             state = nil
             collectgarbage("collect")
         end
@@ -552,9 +515,7 @@ function Store:_shelf_snapshot(active_book_id)
     }
 end
 
--- The shelf menu only needs title, author, chapter count and the current
--- progress position. Keep that compact projection instead of retaining the
--- complete chapter graph while KOReader builds and renders the menu.
+-- Progress is read separately from the latest snapshot when rendering rows.
 function Store:book_summaries()
     return checked(function()
         local snapshot = self:_shelf_snapshot()
@@ -637,6 +598,14 @@ function Store:book(book_id)
             local metadata = self:_state_metadata()
             if not metadata then return nil, unavailable end
             need(metadata.size <= JSON_LIMIT, "local file exceeds size limit")
+            local revision = self:_published_revision(metadata)
+            if revision then
+                self._book_cache = self._book_cache or require("cache"):new{ slots = 1 }
+                local cached = self._book_cache:check(book_id)
+                if cached and cached.revision == revision and cached.inode == metadata.inode then
+                    return copy(cached.book)
+                end
+            end
             -- Parse the file in RapidJSON. Only convert the requested book and
             -- chapters into Lua tables, without allocating all other books.
             local document = self.json.Document()
@@ -644,12 +613,16 @@ function Store:book(book_id)
             local valid = parsed and document:get("/protocol_version") == 1
             local pointer = "/books/" .. book_id:gsub("~", "~0"):gsub("/", "~1")
             local book = valid and document:get(pointer) or nil
+            local parsed_revision = valid and document:get("/state_revision")
             document = nil
             -- LuaJIT cannot account for allocations inside the RapidJSON DOM.
             if metadata.size >= 1024 * 1024 then collectgarbage("collect") end
             need(parsed, err)
             need(valid, "unsupported local shelf version")
             if type(book) ~= "table" or book.book_id ~= book_id then return nil, unavailable end
+            if revision and parsed_revision == revision then
+                self._book_cache:insert(book_id, { revision = revision, inode = metadata.inode, book = copy(book) })
+            end
             return book
         end)
     end
@@ -1110,9 +1083,7 @@ function Store:apply_sync(response)
                     progress.remote_positions[book.book_id] = nil
                 else
                     local remote = copy(book.progress)
-                    if type(remote.binding_version) ~= "string" then
-                        remote.binding_version = book.binding_version
-                    end
+                    import_position(book, remote)
                     progress.remote_positions[book.book_id] = remote
                 end
                 local shelf_book = copy(book)

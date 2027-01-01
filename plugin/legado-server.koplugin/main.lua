@@ -1232,6 +1232,8 @@ function Plugin:showChapters(book_id, parent_menu)
     if not book then self:info(self:error_text(err)); return end
     if #book.chapters == 0 then self:info(_("No chapters have been published yet.")); return end
     local current = self.reader:current_position(book)
+    local current_id = current and book.chapters[current].chapter_id
+    local binding_version = book.binding_version
     local items = {}
     for lua_position, chapter in ipairs(book.chapters) do
         local availability = chapter.status == "ready" and _("Offline") or _("Pending download")
@@ -1239,7 +1241,8 @@ function Plugin:showChapters(book_id, parent_menu)
             text = chapter.title,
             mandatory = current == lua_position
                 and T(_("Current · %1"), availability) or availability,
-            lua_position = lua_position, bold = current == lua_position,
+            chapter_id = chapter.chapter_id,
+            bold = current == lua_position,
         }
     end
     items.current = current
@@ -1250,7 +1253,11 @@ function Plugin:showChapters(book_id, parent_menu)
         onMenuSelect = function(instance, item)
             UIManager:close(instance)
             if parent_menu then UIManager:close(parent_menu) end
-            local opened, open_err = self.reader:open(book_id, item.lua_position, { resume = item.lua_position == current })
+            local opened, open_err = self.reader:open(book_id, nil, {
+                chapter_id = item.chapter_id,
+                binding_version = binding_version,
+                resume = item.chapter_id == current_id,
+            })
             if not opened then self:info(self:error_text(open_err)) end
         end,
     }

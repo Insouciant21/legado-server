@@ -85,6 +85,7 @@ function FS:stat(path)
     return {
         size = attributes.size,
         modification = attributes.modification,
+        inode = attributes.ino,
     }
 end
 

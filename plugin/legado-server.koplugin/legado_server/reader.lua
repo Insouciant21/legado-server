@@ -598,6 +598,13 @@ end
 function Reader:open(book_id, lua_position, options)
     local book, err = self.store:book(book_id)
     if not book then return nil, err end
+    -- A sync can reorder or replace the TOC while the menu is open.
+    if options and options.chapter_id then
+        lua_position = self:chapter_position(book, options.chapter_id)
+        if not lua_position or options.binding_version ~= book.binding_version then
+            return nil, _("The current chapter is no longer in the published table of contents.")
+        end
+    end
     return self:_open_book(book, lua_position, options or {})
 end
 
