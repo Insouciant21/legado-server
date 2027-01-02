@@ -1293,3 +1293,115 @@ msgstr "从头开始读"
 #, no-lua-format
 msgid "Book details"
 msgstr "书籍详情"
+
+#: plugin/legado-server.koplugin/legado_server/menu_page.lua:80
+#, no-lua-format
+msgid "Current"
+msgstr "当前"
+
+#: plugin/legado-server.koplugin/main.lua:319
+#, no-lua-format
+msgid "New chapters synced for \"%1\" (%2 → %3 chapters).\n\nSwitch to the latest version and keep your reading position?"
+msgstr "《%1》已同步新章节（%2 → %3 章）。\n\n是否切换到最新版本并保持当前阅读位置？"
+
+#: plugin/legado-server.koplugin/main.lua:322
+#, no-lua-format
+msgid "\"%1\" has an updated book file.\n\nSwitch to the latest version and keep your reading position?"
+msgstr "《%1》已同步新版书籍文件。\n\n是否切换到最新版本并保持当前阅读位置？"
+
+#: plugin/legado-server.koplugin/main.lua:327
+#, no-lua-format
+msgid "Later"
+msgstr "稍后"
+
+#: plugin/legado-server.koplugin/main.lua:328
+#, no-lua-format
+msgid "Switch now"
+msgstr "立即切换"
+
+#: plugin/legado-server.koplugin/main.lua:366
+#, no-lua-format
+msgid "Ch.%1 %2 · %3%"
+msgstr "第 %1 章 %2 · %3%"
+
+#: plugin/legado-server.koplugin/main.lua:369
+#, no-lua-format
+msgid "another device"
+msgstr "其他设备"
+
+#: plugin/legado-server.koplugin/main.lua:371
+#, no-lua-format
+msgid "Newer reading progress synced from %1:\n%2\n\nJump to this position?"
+msgstr "收到来自「%1」的新阅读进度：\n%2\n\n是否跳转到该位置？"
+
+#: plugin/legado-server.koplugin/main.lua:485
+#, no-lua-format
+msgid "Newer reading progress synced from %1:\n%2\n\nSwitch to the latest book file and jump to this position?"
+msgstr "收到来自「%1」的新阅读进度：\n%2\n\n是否切换到新版书籍文件并跳转到该位置？"
+
+#: plugin/legado-server.koplugin/main.lua:449
+#: plugin/legado-server.koplugin/legado_server/reader.lua:625
+#, no-lua-format
+msgid "Reading progress has changed since this prompt appeared."
+msgstr "提示显示后阅读进度已发生变化。"
+
+#: plugin/legado-server.koplugin/main.lua:373
+#, no-lua-format
+msgid "Stay here"
+msgstr "留在当前"
+
+#: plugin/legado-server.koplugin/main.lua:374
+#, no-lua-format
+msgid "Jump"
+msgstr "立即跳转"
+
+#: plugin/legado-server.koplugin/main.lua:394
+#, no-lua-format
+msgid "Legado: synced %1 updated books"
+msgstr "Legado：已同步 %1 本更新书籍"
+
+#: plugin/legado-server.koplugin/main.lua:396
+#, no-lua-format
+msgid "Legado: bookshelf and progress updated"
+msgstr "Legado：书架与进度已更新"
+
+#: plugin/legado-server.koplugin/main.lua:1388
+#, no-lua-format
+msgid "Ch.%1 %2, %3%"
+msgstr "第 %1 章 %2，%3%"
+
+#: plugin/legado-server.koplugin/main.lua:1718
+#, no-lua-format
+msgid "Table of Contents · Filter: %1"
+msgstr "目录 · 筛选：%1"
+
+#: plugin/legado-server.koplugin/main.lua:1721
+#, no-lua-format
+msgid "Table of Contents · Newest first"
+msgstr "目录 · 最新在前"
+
+#: plugin/legado-server.koplugin/main.lua:1766
+#: plugin/legado-server.koplugin/main.lua:1780
+#, no-lua-format
+msgid "Search chapters"
+msgstr "搜索章节"
+
+#: plugin/legado-server.koplugin/main.lua:1768
+#, no-lua-format
+msgid "Chapter number or title"
+msgstr "章节序号或标题关键词"
+
+#: plugin/legado-server.koplugin/main.lua:1800
+#, no-lua-format
+msgid "Order: Oldest first"
+msgstr "顺序：正序（从首章）"
+
+#: plugin/legado-server.koplugin/main.lua:1800
+#, no-lua-format
+msgid "Order: Newest first"
+msgstr "顺序：倒序（看最新）"
+
+#: plugin/legado-server.koplugin/main.lua:1812
+#, no-lua-format
+msgid "Jump to current chapter"
+msgstr "定位到当前章"
