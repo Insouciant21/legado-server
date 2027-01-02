@@ -3,7 +3,7 @@
 local Hashoir = require("ffi/hashoir")
 local BookIndex = {}
 
-local function digest(data)
+function BookIndex.digest(data)
     local hash = Hashoir:new()
     local value = hash:update(data, #data):hexdigest()
     hash:free()
@@ -47,7 +47,7 @@ function BookIndex.build(data, json, revision)
                 if not key_start or data:sub(book_start - 2, book_start - 1) ~= '":' then return nil end
                 local id = json.decode(data:sub(key_start, book_start - 2))
                 local bytes = data:sub(book_start, pos)
-                ranges[id] = { offset = book_start - 1, length = #bytes, hash = digest(bytes) }
+                ranges[id] = { offset = book_start - 1, length = #bytes, hash = BookIndex.digest(bytes) }
                 key_start = nil
             end
             depth = depth - 1
@@ -57,7 +57,7 @@ function BookIndex.build(data, json, revision)
 end
 
 function BookIndex.matches(data, hash)
-    return data and digest(data) == hash
+    return data and BookIndex.digest(data) == hash
 end
 
 return BookIndex

@@ -1,6 +1,7 @@
 -- Device-owned immutable content, atomic published shelf, and durable progress.
 -- This module never reads or modifies the old Legado plugin's state.
 local Digest = require("legado_server/digest")
+local Records = require("legado_server/book_records")
 local Store = {}
 Store.__index = Store
 local JSON_LIMIT = 16 * 1024 * 1024
@@ -209,7 +210,7 @@ end
 -- content and local reading positions intentionally remain.
 function Store:forget_server_pairing()
     return checked(function()
-        local state = self:state()
+        local state = self:_manifest()
         state.cursor = "0"
         state.pending_ack = nil
         state.last_sync_id = nil
@@ -240,12 +241,12 @@ function Store:forget_server_pairing()
     end)
 end
 
-function Store:reader_state()
-    return checked(function() return self:_load("reader", {}) end)
+function Store:reader_state(document_path)
+    return checked(function() return require("legado_server/reader_snapshot").load(self, document_path) end)
 end
 
 function Store:save_reader_state(state)
-    return checked(function() return self:_save("reader", state) end)
+    return checked(function() return require("legado_server/reader_snapshot").save(self, state) end)
 end
 
 -- Older embedded positions can have only a chapter ID. Resolve it while
@@ -275,7 +276,7 @@ function Store:_read_state()
     return state
 end
 
-function Store:state()
+function Store:_manifest()
     return checked(function()
         local state = self:_read_state()
         if state.progress_stream_version ~= 2 then
@@ -302,17 +303,43 @@ function Store:state()
     end)
 end
 
+-- Retry once only when a newer publication could have retired the record
+-- between loading its manifest and opening the referenced file.
+local function read_published(store, callback)
+    local before = store:_state_metadata()
+    local value, err = checked(callback)
+    if not value and before then
+        local after = store:_state_metadata()
+        if after and (before.inode ~= after.inode or before.modification ~= after.modification
+                or before.size ~= after.size) then return checked(callback) end
+    end
+    return value, err
+end
+
+function Store:state()
+    return read_published(self, function()
+        local state, err = self:_manifest()
+        need(state, err)
+        for id, book in pairs(state.books) do
+            state.books[id] = Records.resolve(self, book, JSON_LIMIT)
+        end
+        return state
+    end)
+end
+
 local function summarize_book(book_id, book, store)
     if type(book) ~= "table" or book.book_id ~= book_id
-            or type(book.title) ~= "string" or type(book.chapters) ~= "table" then
+            or type(book.title) ~= "string" then
         return nil
     end
+    local count = type(book.chapters) == "table" and #book.chapters or book.chapter_count
+    if not integer(count) then return nil end
     return {
         book_id = book_id,
         title = book.title,
         author = not store:is_null(book.author) and book.author or nil,
         binding_version = book.binding_version,
-        chapter_count = #book.chapters,
+        chapter_count = count,
     }
 end
 
@@ -398,7 +425,7 @@ function Store:_sync_meta(read_only)
         local meta = self:_load("sync-meta", {})
         if read_only then
             if self:_valid_sync_meta(meta) then return meta end
-            return self:state()
+            return self:_manifest()
         end
         local metadata = self:_state_metadata()
         if metadata and self:_valid_sync_meta(meta) and type(meta.v2_library) == "table"
@@ -408,8 +435,8 @@ function Store:_sync_meta(read_only)
         end
 
         -- Recover from legacy metadata or an interrupted atomic replacement.
-        -- state() may itself migrate (or create) the published file.
-        local state, err = self:state()
+        -- _manifest() may itself migrate (or create) the published file.
+        local state, err = self:_manifest()
         need(state, err)
         metadata = need(self:_state_metadata(), "cannot inspect published shelf state")
         local revision_value = state.state_revision
@@ -533,7 +560,7 @@ function Store:_shelf_snapshot(active_book_id)
     local revision = self:_published_revision(metadata)
     local cache = self:_cached_shelf_index(metadata, revision)
     if not cache then
-        local state, state_err = self:state()
+        local state, state_err = self:_manifest()
         need(state, state_err)
         if revision and state.state_revision == revision then
             cache = self:_write_shelf_index(state, metadata)
@@ -685,14 +712,17 @@ function Store:_indexed_book(book_id, metadata, revision)
         if ok and written == false then return nil end
     end
     local book = self.json.decode(data)
-    if type(book) == "table" and book.book_id == book_id then return book, data end
+    if type(book) == "table" and book.book_id == book_id then
+        if not book.chapters then return Records.resolve(self, book, JSON_LIMIT) end
+        return book, data
+    end
 end
 
 function Store:book(book_id)
     local unavailable = "published book is not available locally"
     if not identifier(book_id) then return nil, unavailable end
     if self.use_native_book_lookup and type(self.json.Document) == "function" then
-        return checked(function()
+        return read_published(self, function()
             local metadata = self:_state_metadata()
             if not metadata then return nil, unavailable end
             need(metadata.size <= JSON_LIMIT, "local file exceeds size limit")
@@ -725,10 +755,13 @@ function Store:book(book_id)
             need(parsed, err)
             need(valid, "unsupported local shelf version")
             if type(book) ~= "table" or book.book_id ~= book_id then return nil, unavailable end
+            local bytes
+            if not book.chapters then book, bytes = Records.resolve(self, book, JSON_LIMIT) end
             if cache and parsed_revision == revision then
                 -- KOReader's byte-limited LRU needs the size on every insert
                 -- and cannot admit an item larger than the entire cache.
-                local ok, data = pcall(self.json.encode, book)
+                local ok, data = true, bytes
+                if not data then ok, data = pcall(self.json.encode, book) end
                 if ok and type(data) == "string" and #data <= BOOK_CACHE_BYTES then
                     cache:insert(book_id, data, #data)
                 end
@@ -736,9 +769,12 @@ function Store:book(book_id)
             return book
         end)
     end
-    local state, err = self:state()
-    if not state then return nil, err end
-    return state.books[book_id], unavailable
+    return read_published(self, function()
+        local state, err = self:_manifest()
+        need(state, err)
+        local book = need(state.books[book_id], unavailable)
+        return (Records.resolve(self, book, JSON_LIMIT))
+    end)
 end
 
 function Store:content_path(hash)
@@ -1238,7 +1274,7 @@ function Store:apply_sync(response)
                 books = {},
             }
         else
-            local state, state_err = self:state()
+            local state, state_err = self:_manifest()
             need(state, state_err)
             if meta.pending_ack then
                 need(meta.pending_ack.sync_id == response.sync_id and meta.pending_ack.next_cursor == response.next_cursor, "previous sync acknowledgement is pending")
@@ -1253,9 +1289,7 @@ function Store:apply_sync(response)
             end
             next_state = state
         end
-        local encoded_state = self:_progress_transaction(function()
-            local progress = self:_progress()
-            if response.reset then progress.remote_positions = {} end
+        local function stage_books()
             local changed = {}
             for book_index, book in ipairs(response.books) do
                 self:_validate_book(book)
@@ -1269,13 +1303,6 @@ function Store:apply_sync(response)
                         end
                     end
                 end
-                if self:is_null(book.progress) then
-                    progress.remote_positions[book.book_id] = nil
-                else
-                    local remote = copy(book.progress)
-                    import_position(book, remote)
-                    progress.remote_positions[book.book_id] = remote
-                end
                 local shelf_book = copy(book)
                 shelf_book.progress = nil
                 next_state.books[book.book_id] = shelf_book
@@ -1284,7 +1311,6 @@ function Store:apply_sync(response)
                 need(identifier(tombstone.book_id) and not changed[tombstone.book_id], "invalid or conflicting deleted book")
                 changed[tombstone.book_id] = true
                 next_state.books[tombstone.book_id] = nil
-                progress.remote_positions[tombstone.book_id] = nil
             end
             local applied_ids, bundle_ids = self:array(), {}
             for bundle_index, bundle in ipairs(response.bundles) do
@@ -1296,9 +1322,26 @@ function Store:apply_sync(response)
             next_state.publication_id = response.publication_id
             next_state.pending_ack = { sync_id = response.sync_id, next_cursor = response.next_cursor, applied_bundle_ids = applied_ids }
             -- Reject an oversized V1 batch before committing any resume positions.
-            local encoded = self:_encode("state", next_state)
+            Records.prepare(self, next_state, JSON_LIMIT)
+            return self:_encode("state", next_state)
+        end
+        local encoded_state = stage_books()
+        self:_progress_transaction(function()
+            local progress = self:_progress()
+            if response.reset then progress.remote_positions = {} end
+            for book_index, book in ipairs(response.books) do
+                if self:is_null(book.progress) then
+                    progress.remote_positions[book.book_id] = nil
+                else
+                    local remote = copy(book.progress)
+                    import_position(book, remote)
+                    progress.remote_positions[book.book_id] = remote
+                end
+            end
+            for tombstone_index, tombstone in ipairs(response.deleted_books) do
+                progress.remote_positions[tombstone.book_id] = nil
+            end
             need(self:_save("progress", progress))
-            return encoded
         end)
         self:_save("state", next_state, encoded_state)
         -- Only clean up stale/deleted format artifacts AFTER the new shelf snapshot is durably saved.
@@ -1323,25 +1366,33 @@ function Store:v2_sync_meta(stream)
         if stream == "library" then
             local meta, err = self:_sync_meta()
             need(meta, err)
+            if meta.v2_library and meta.v2_library.pending_ack then
+                Records.before_ack(self, meta.state_revision, JSON_LIMIT)
+            end
             return copy(meta.v2_library or { cursor = nil, pending_ack = nil, last_sync_id = nil })
         end
         need(stream == "progress", "invalid synchronization stream")
         local progress = self:_read_progress()
         progress.v2_sync = type(progress.v2_sync) == "table"
             and progress.v2_sync or { cursor = nil, pending_ack = nil, last_sync_id = nil }
-        return copy(progress.v2_sync)
+        local stream = copy(progress.v2_sync)
+        stream.shelf_groups = progress.shelf_groups
+        return stream
     end)
 end
 
-function Store:apply_v2_library(response)
+function Store:apply_v2_library(response, confirmed_stream)
     return checked(function()
         need(type(response) == "table" and response.protocol_version == 2
             and type(response.books) == "table" and type(response.deleted_books) == "table"
             and type(response.bundles) == "table" and type(response.reset) == "boolean",
             "invalid v2 library response")
-        local meta, meta_err = self:_sync_meta()
-        need(meta, meta_err)
-        local stream = meta.v2_library or {}
+        local meta, meta_err
+        if not confirmed_stream or not self:is_null(response.batch_id) then
+            meta, meta_err = self:_sync_meta()
+            need(meta, meta_err)
+        end
+        local stream = meta and meta.v2_library or confirmed_stream or {}
         if self:is_null(response.batch_id) then
             need(not response.reset and #response.books == 0 and #response.deleted_books == 0
                 and #response.bundles == 0 and response.from_cursor == stream.cursor
@@ -1368,7 +1419,7 @@ function Store:apply_v2_library(response)
         local state
         if type(shelf_dirs) ~= "table" then
             local state_err
-            state, state_err = self:state()
+            state, state_err = self:_manifest()
             need(state, state_err)
             need(not state.state_revision or state.state_revision == meta.state_revision,
                 "published shelf changed during synchronization")
@@ -1427,6 +1478,7 @@ function Store:apply_v2_library(response)
             pending_ack = { batch_id = response.batch_id, next_cursor = response.next_cursor, applied_bundle_ids = applied_ids },
             last_sync_id = stream.last_sync_id,
         }
+        Records.prepare(self, next_state, JSON_LIMIT)
         need(self:_save("state", next_state))
         -- Only clean up stale/deleted format artifacts AFTER the new shelf snapshot is durably saved.
         for book_index, wire_book in ipairs(response.books) do
@@ -1448,20 +1500,23 @@ function Store:apply_v2_library(response)
     end)
 end
 
-function Store:apply_v2_progress(response)
+function Store:apply_v2_progress(response, confirmed_stream)
     return checked(function()
         need(type(response) == "table" and response.protocol_version == 2
             and type(response.positions) == "table" and type(response.shelf_groups) == "table"
             and type(response.reset) == "boolean", "invalid v2 progress response")
+        -- Only the sync worker advances cursors. Foreground captures can
+        -- append events, so every mutation still reloads under the lock.
+        if self:is_null(response.batch_id) then
+            local stream = confirmed_stream or self:_read_progress().v2_sync
+            need(not response.reset and #response.positions == 0
+                and response.from_cursor == stream.cursor and response.next_cursor == stream.cursor,
+                "invalid unchanged v2 progress response")
+            return true, false
+        end
         return self:_progress_transaction(function()
             local progress = self:_progress()
             local stream = progress.v2_sync
-            if self:is_null(response.batch_id) then
-                need(not response.reset and #response.positions == 0
-                    and response.from_cursor == stream.cursor and response.next_cursor == stream.cursor,
-                    "invalid unchanged v2 progress response")
-                return true, false
-            end
             need(identifier(response.batch_id) and identifier(response.next_cursor), "invalid v2 progress batch identity")
             if stream.pending_ack then
                 need(stream.pending_ack.batch_id == response.batch_id
@@ -1536,7 +1591,11 @@ end
 function Store:pending_ack()
     local meta, err = self:_sync_meta()
     if not meta then return nil, err end
-    return meta.pending_ack
+    if meta.pending_ack or (meta.v2_library and meta.v2_library.pending_ack) then
+        local ok, failure = pcall(Records.before_ack, self, meta.state_revision, JSON_LIMIT)
+        if not ok then return nil, tostring(failure) end
+    end
+    return meta.pending_ack, nil, meta.v2_library
 end
 
 function Store:confirm_ack(response)
