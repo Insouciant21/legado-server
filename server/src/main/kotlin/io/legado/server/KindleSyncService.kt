@@ -993,6 +993,7 @@ class KindleSyncService(
         }
         database.kindleTransaction(::replay)?.let { return@withContext it }
         val previousVersions = mutableMapOf<String, String?>()
+        val previousEpubShas = mutableMapOf<String, String?>()
         val (books, deletionIds) = database.kindleTransaction { db ->
             val entries = draftEntries(db)
             val draft = draftResponse(db, entries)
@@ -1008,6 +1009,7 @@ class KindleSyncService(
             val prepared = selected.map { entry ->
                 val previous = db.read<KindleStoredBook>("published-book", entry.bookId)
                 previousVersions[entry.bookId] = previous?.book?.tocVersion
+                previousEpubShas[entry.bookId] = previous?.book?.epub?.sha256
                 val changed = previous == null || bindingFingerprint(previous.binding) != bindingFingerprint(entry)
                 val localFileChanged = previous != null && isLocalBinding(entry) && (
                     previous.binding.localFileSha256 != entry.localFileSha256 ||
@@ -1026,11 +1028,17 @@ class KindleSyncService(
                 if (updated.book.chapters.isEmpty() || updated.book.chapters.any { it.status != "ready" }) {
                     fail(409, "book_not_complete", "书籍缓存未完整，暂不能上架")
                 }
-                updated
+                Triple(updated, previous?.book?.epub, previous == null || previous.binding.coverRef == entry.coverRef)
             }
             prepared to deletions
         }
-        val publishedBooks = books.map { attachEpub(it) }
+        val publishedBooks = books.map { (updated, priorEpub, allowFallbackCover) ->
+            attachEpub(
+                updated,
+                fallbackDescriptor = priorEpub,
+                allowFallbackCover = allowFallbackCover,
+            )
+        }
         database.kindleTransaction { db ->
             replay(db)?.let { return@kindleTransaction it to null }
             if (draftResponse(db, draftEntries(db)).draftVersion != draftVersion) {
@@ -1040,8 +1048,10 @@ class KindleSyncService(
             for (published in publishedBooks) {
                 val entry = published.binding
                 val current = db.read<KindleStoredSyncBook>("sync-book", entry.bookId)
-                if (current?.book?.tocVersion != previousVersions[entry.bookId]) {
-                    fail(409, "draft_conflict", "生成 EPUB 时目录已变化，请刷新后上架")
+                if (current?.book?.tocVersion != previousVersions[entry.bookId] ||
+                    current?.book?.epub?.sha256 != previousEpubShas[entry.bookId]
+                ) {
+                    fail(409, "draft_conflict", "生成 EPUB 时目录或书籍文件已变化，请刷新后上架")
                 }
                 val changedBinding = current?.book?.bindingVersion != published.book.bindingVersion
                 db.put("published-book", entry.bookId, published)
@@ -1312,10 +1322,13 @@ class KindleSyncService(
             }
             // Build outside the shared SQLite write lock, then publish the complete
             // revision atomically. Readers keep using the previous EPUB until then.
-            val published = attachEpub(updated)
+            val published = attachEpub(updated, fallbackDescriptor = original.book.epub)
             database.kindleTransaction { db ->
                 val current = currentForRefresh(db) ?: return@kindleTransaction
-                if (current.book.tocVersion != baseTocVersion || current.binding != original.binding) {
+                if (current.book.tocVersion != baseTocVersion ||
+                    current.binding != original.binding ||
+                    current.book.epub?.sha256 != original.book.epub?.sha256
+                ) {
                     fail(409, "publication_changed", "上架内容已变化，放弃本次更新")
                 }
                 db.put("published-book", bookId, published)
@@ -1991,7 +2004,7 @@ class KindleSyncService(
     }
 
     private fun epubSourceHash(book: KindleBook): String = sha(json.encodeToString(listOf(
-        EPUB_FORMAT_VERSION,
+        PARSED_EPUB_FORMAT_VERSION,
         book.bookId,
         book.title,
         book.author,
@@ -2041,6 +2054,8 @@ class KindleSyncService(
     private suspend fun attachEpub(
         stored: KindleStoredBook,
         strictPublishedSha: Boolean = false,
+        fallbackDescriptor: KindleEpubDescriptor? = stored.book.epub,
+        allowFallbackCover: Boolean = true,
     ): KindleStoredBook {
         val book = stored.book
         if (book.chapters.isEmpty() || book.chapters.any { it.status != "ready" }) {
@@ -2098,6 +2113,24 @@ class KindleSyncService(
             }
         }
 
+        val priorDescriptor = fallbackDescriptor ?: book.epub
+        val fallbackEpub = if (priorDescriptor != null &&
+            priorDescriptor.deliveryMode != LocalBookFormats.DELIVERY_RAW_FILE &&
+            priorDescriptor.bindingVersion == book.bindingVersion &&
+            priorDescriptor.tocVersion == book.tocVersion
+        ) {
+            val priorFile = exportDirectory.resolve(epubFilename(book, priorDescriptor))
+            if (Files.isRegularFile(priorFile, LinkOption.NOFOLLOW_LINKS) &&
+                runCatching { Files.size(priorFile) }.getOrNull() == priorDescriptor.sizeBytes &&
+                runCatching { sha(priorFile) }.getOrNull() == priorDescriptor.sha256
+            ) {
+                priorFile
+            } else {
+                null
+            }
+        } else {
+            null
+        }
         val chapters = book.chapters.map { chapter ->
             Chapter(chapter.chapterIndex, chapter.title, stored.chapterUrls[chapter.chapterId].orEmpty())
         }
@@ -2106,6 +2139,8 @@ class KindleSyncService(
             val intro = bookExport.writePublishedEpub(
                 temporary, book, stored.binding.sourceId, stored.binding.bookUrl, stored.binding.sourceJson,
                 chapters, stored.intro,
+                fallbackEpub = fallbackEpub,
+                allowFallbackCover = allowFallbackCover,
             ) { index -> frozenBody(book.chapters[index]) }
             val descriptor = KindleEpubDescriptor(
                 sha256 = sha(temporary),
@@ -2610,6 +2645,7 @@ class KindleSyncService(
 
     private companion object {
         const val EPUB_FORMAT_VERSION = "whole-book-epub-v4"
+        const val PARSED_EPUB_FORMAT_VERSION = "whole-book-epub-v5"
         val EXPORT_FILENAME_REGEX = Regex("^[A-Za-z0-9_-]+-[A-Za-z0-9_]+\\.[a-z0-9]{1,8}$")
         const val UPDATE_INTERVAL_MS = 30L * 60 * 1000
         const val LIBRARY_VERSION_KEY = "library-version"
