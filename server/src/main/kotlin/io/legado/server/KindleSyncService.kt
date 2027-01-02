@@ -1991,7 +1991,7 @@ class KindleSyncService(
     }
 
     private fun epubSourceHash(book: KindleBook): String = sha(json.encodeToString(listOf(
-        EPUB_FORMAT_VERSION,
+        PARSED_EPUB_FORMAT_VERSION,
         book.bookId,
         book.title,
         book.author,
@@ -2610,6 +2610,7 @@ class KindleSyncService(
 
     private companion object {
         const val EPUB_FORMAT_VERSION = "whole-book-epub-v4"
+        const val PARSED_EPUB_FORMAT_VERSION = "whole-book-epub-v5"
         val EXPORT_FILENAME_REGEX = Regex("^[A-Za-z0-9_-]+-[A-Za-z0-9_]+\\.[a-z0-9]{1,8}$")
         const val UPDATE_INTERVAL_MS = 30L * 60 * 1000
         const val LIBRARY_VERSION_KEY = "library-version"

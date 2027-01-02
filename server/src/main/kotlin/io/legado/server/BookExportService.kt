@@ -671,6 +671,7 @@ class BookExportService(
         sourceJson: String?,
         bookContext: BookContext,
         private val workspace: Path,
+        private val optimizeForKindle: Boolean = false,
     ) {
         val failures = AtomicInteger(0)
         private val jobs = ConcurrentHashMap<String, Deferred<ImageAsset?>>()
@@ -691,7 +692,10 @@ class BookExportService(
             return urls.associateWith { url ->
                 jobs.computeIfAbsent(url) {
                     scope.async {
-                        val image = fetchImage(url, referer, item, workspace, headers, decoder, chapter)
+                        val image = fetchImage(
+                            url, referer, item, workspace, headers, decoder, chapter,
+                            optimizeForKindle = optimizeForKindle,
+                        )
                         if (image == null) failures.incrementAndGet()
                         image
                     }
@@ -728,8 +732,8 @@ class BookExportService(
             } else null
             val intro = details?.intro ?: previousIntro
             val metadata = BookMeta(book.title, book.author.orEmpty(), intro.orEmpty())
-            val cover = fetchCover(item, details, sourceJson, context, workspace)
-            val images = EpubImages(this, item, sourceJson, context, workspace)
+            val cover = fetchCover(item, details, sourceJson, context, workspace, optimizeForKindle = true)
+            val images = EpubImages(this, item, sourceJson, context, workspace, optimizeForKindle = true)
             EpubWriter.write(
                 output, workspace, metadata, chapters, cover, now().truncatedTo(ChronoUnit.SECONDS).toString(),
                 kindleBookId = book.bookId,
@@ -752,6 +756,7 @@ class BookExportService(
         mediaHeaders: Map<String, String>,
         decoder: ImageByteDecoder?,
         chapter: Chapter,
+        optimizeForKindle: Boolean = false,
     ): ImageAsset? {
         val cache = illustrationCache
         val hash = cache?.urlHash(item.sourceId, url)
@@ -764,7 +769,7 @@ class BookExportService(
                     val contentType = ImageBytes.detectImageContentType(bytes)
                         ?: row.contentType.takeIf { it.startsWith("image/") }
                         ?: "image/jpeg"
-                    return writeImage(workspace, url, bytes, contentType)
+                    return writeImage(workspace, url, bytes, contentType, optimizeForKindle)
                 }
             }
         }
@@ -786,16 +791,23 @@ class BookExportService(
                 log("book export illustration cache write failed: ${item.bookUrl}, ${it.message}")
             }
         }
-        return writeImage(workspace, url, fetched.bytes, fetched.contentType)
+        return writeImage(workspace, url, fetched.bytes, fetched.contentType, optimizeForKindle)
     }
 
-    private fun writeImage(
+    private suspend fun writeImage(
         workspace: Path,
         url: String,
         bytes: ByteArray,
         contentType: String,
+        optimizeForKindle: Boolean = false,
     ): ImageAsset {
-        val actualType = ImageBytes.detectImageContentType(bytes) ?: contentType.substringBefore(';')
+        val rawType = ImageBytes.detectImageContentType(bytes) ?: contentType.substringBefore(';')
+        val optimized = if (optimizeForKindle) {
+            KindleImageOptimizer.optimize(bytes, rawType, isCover = false)
+        } else {
+            KindleImageOptimizer.Result(bytes, rawType)
+        }
+        val actualType = optimized.contentType
         val extension = when (actualType) {
             "image/png" -> "png"
             "image/webp" -> "webp"
@@ -804,16 +816,17 @@ class BookExportService(
             else -> "jpg"
         }
         val entryName = "Images/${SourceFileStore.md5Encode16(url)}.$extension"
-        Files.write(workspace.resolve(entryName), bytes)
+        Files.write(workspace.resolve(entryName), optimized.bytes)
         return ImageAsset(entryName, actualType)
     }
 
-    private fun fetchCover(
+    private suspend fun fetchCover(
         item: BookshelfItem,
         details: BookDetails?,
         sourceJson: String?,
         bookContext: BookContext,
         workspace: Path,
+        optimizeForKindle: Boolean = false,
     ): ImageAsset? {
         val ref = CoverBookRef(item.name, item.sourceId, item.bookUrl)
         fun bytesFromKey(key: String?): Pair<ByteArray, String?>? {
@@ -843,12 +856,17 @@ class BookExportService(
             }.getOrNull()
             coverBytes = bytesFromKey(downloaded?.key)
         }
-        val (bytes, declaredType) = coverBytes ?: return null
-        val contentType = ImageBytes.detectImageContentType(bytes)
+        val (rawBytes, declaredType) = coverBytes ?: return null
+        val rawType = ImageBytes.detectImageContentType(rawBytes)
             ?: declaredType?.takeIf { it.startsWith("image/") } ?: return null
+        val optimized = if (optimizeForKindle) {
+            KindleImageOptimizer.optimize(rawBytes, rawType, isCover = true)
+        } else {
+            KindleImageOptimizer.Result(rawBytes, rawType)
+        }
         val entryName = "Images/cover.jpg"
-        Files.write(workspace.resolve(entryName), bytes)
-        return ImageAsset(entryName, contentType)
+        Files.write(workspace.resolve(entryName), optimized.bytes)
+        return ImageAsset(entryName, optimized.contentType)
     }
 
     private fun buildTxtArtifact(
