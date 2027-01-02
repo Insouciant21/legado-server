@@ -236,41 +236,33 @@ function Discovery.scan(options)
 
     local port = integer(options.port) and options.port or DEFAULT_PORT
     local multicast = string_value(options.multicast or DEFAULT_MULTICAST)
+    local target_server_id = identifier(options.server_id) and options.server_id or nil
     local nonce = string.format("%x%x", os.time(), math.floor((socket_module.gettime() % 1) * 1000000000))
     local probe = PROBE_PREFIX .. "|" .. nonce
-    local targets, target_set = {}, {}
-    local function add_target(target)
-        target = string_value(target)
-        if target ~= "" and not target_set[target] then
-            target_set[target] = true
-            targets[#targets + 1] = target
+    local target_set = {}
+    local function collect_targets(list)
+        local batch = {}
+        local function add_target(target)
+            target = string_value(target)
+            if target ~= "" and not target_set[target] then
+                target_set[target] = true
+                batch[#batch + 1] = target
+            end
         end
-    end
-    if type(options.targets) == "table" then
-        for target_index, target in ipairs(options.targets) do add_target(target) end
-    else
-        add_target("255.255.255.255")
-        add_target(multicast)
-        add_target("127.0.0.1")
-        if options.sweep ~= false then
-            add_subnet_targets(
-                add_target,
-                socket_module,
-                options.route_path or "/proc/net/route",
-                port,
-                options.max_sweep_hosts
-            )
+        if type(list) == "table" then
+            for target_index, target in ipairs(list) do add_target(target) end
+        elseif type(list) == "function" then
+            list(add_target)
         end
+        return batch
     end
     local sent_count = 0
     local last_send_error
-    for target_index, target in ipairs(targets) do
-        local sent, send_err = udp:sendto(probe, target, port)
-        if sent then sent_count = sent_count + 1 else last_send_error = send_err end
-    end
-    if sent_count == 0 then
-        udp:close()
-        return nil, "cannot send discovery probe: " .. tostring(last_send_error or "unknown error")
+    local function send_batch(batch)
+        for target_index, target in ipairs(batch) do
+            local sent, send_err = udp:sendto(probe, target, port)
+            if sent then sent_count = sent_count + 1 else last_send_error = send_err end
+        end
     end
 
     local timeout = tonumber(options.timeout) or 2.5
@@ -278,17 +270,66 @@ function Discovery.scan(options)
     if timeout > 10 then timeout = 10 end
     local deadline = time.now() + time.s(timeout)
     local by_id, servers = {}, json.array and json.array() or {}
-    while true do
-        local remaining = time.to_s(deadline - time.now())
-        if remaining <= 0 then break end
-        udp:settimeout(math.max(0.05, math.min(0.2, remaining)))
-        local payload, address = udp:receivefrom()
-        if payload then
-            local server = decode_announcement(json, payload, nonce, address)
-            if server and not by_id[server.server_id] then
-                by_id[server.server_id] = true
-                servers[#servers + 1] = server
+    local matched_target = false
+
+    local function receive_until(phase_deadline)
+        while true do
+            local remaining = time.to_s(phase_deadline - time.now())
+            if remaining <= 0 then break end
+            udp:settimeout(math.max(0.05, math.min(0.2, remaining)))
+            local payload, address = udp:receivefrom()
+            if payload then
+                local server = decode_announcement(json, payload, nonce, address)
+                if server and not by_id[server.server_id] then
+                    by_id[server.server_id] = true
+                    servers[#servers + 1] = server
+                    if target_server_id and server.server_id == target_server_id then
+                        matched_target = true
+                        return
+                    end
+                end
             end
+        end
+    end
+
+    if type(options.targets) == "table" then
+        send_batch(collect_targets(options.targets))
+        if sent_count == 0 then
+            udp:close()
+            return nil, "cannot send discovery probe: " .. tostring(last_send_error or "unknown error")
+        end
+        receive_until(deadline)
+    else
+        -- Phase 1: probe broadcast, multicast, and loopback before sweeping
+        -- private subnets so healthy LANs respond without unicast floods.
+        send_batch(collect_targets({ "255.255.255.255", multicast, "127.0.0.1" }))
+        local can_sweep = options.sweep ~= false
+        local phase1_deadline = can_sweep
+            and math.min(deadline, time.now() + time.s(math.min(0.25, timeout)))
+            or deadline
+        if sent_count > 0 then
+            receive_until(phase1_deadline)
+        end
+        local need_sweep = can_sweep and not matched_target
+            and (target_server_id ~= nil or #servers == 0)
+        if need_sweep then
+            send_batch(collect_targets(function(add_target)
+                add_subnet_targets(
+                    add_target,
+                    socket_module,
+                    options.route_path or "/proc/net/route",
+                    port,
+                    options.max_sweep_hosts
+                )
+            end))
+            if sent_count == 0 then
+                udp:close()
+                return nil, "cannot send discovery probe: " .. tostring(last_send_error or "unknown error")
+            end
+            receive_until(deadline)
+        elseif sent_count == 0 then
+            udp:close()
+            return nil, "cannot send discovery probe: " .. tostring(last_send_error or "unknown error")
         end
     end
     udp:close()

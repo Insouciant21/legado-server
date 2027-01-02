@@ -514,6 +514,27 @@ local function matches_shelf(index, metadata, revision)
         and index.source_inode == metadata.inode and type(index.books) == "table"
 end
 
+local function external_book_records(state)
+    local records = {}
+    local count = 0
+    for book_id, book in pairs(state.books or {}) do
+        if type(book) ~= "table" or book.book_id ~= book_id or type(book.chapters) == "table"
+                or type(book.record_hash) ~= "string" or not integer(book.chapter_count) then
+            return nil
+        end
+        records[book_id] = {
+            book_id = book_id,
+            binding_version = book.binding_version,
+            toc_version = book.toc_version,
+            chapter_count = book.chapter_count,
+            record_hash = book.record_hash,
+        }
+        count = count + 1
+    end
+    if count == 0 then return nil end
+    return records
+end
+
 function Store:_persist_shelf_index(index)
     local data = self:_encode("shelf-index", index)
     return self.fs:atomic_write(self.root .. "/shelf-index.json", data, function()
@@ -522,9 +543,10 @@ function Store:_persist_shelf_index(index)
         if not metadata then return false end
         local revision = self:_published_revision(metadata)
         if not matches_shelf(index, metadata, revision) then return false end
-        if not index.book_ranges then
+        if not index.book_ranges and not index.book_records then
             local ok, current = pcall(self._load, self, "shelf-index")
-            if ok and matches_shelf(current, metadata, revision) and type(current.book_ranges) == "table" then
+            if ok and matches_shelf(current, metadata, revision)
+                    and (type(current.book_ranges) == "table" or type(current.book_records) == "table") then
                 self._shelf_index_cache = current
                 return false
             end
@@ -540,7 +562,10 @@ function Store:_write_shelf_index(state, metadata, data)
     index.source_size = metadata.size
     index.source_modification = metadata.modification
     index.source_inode = metadata.inode
-    if data and self.fs.read_range and state.protocol_version == 1 then
+    local records = external_book_records(state)
+    if records then
+        index.book_records = records
+    elseif data and self.fs.read_range and state.protocol_version == 1 then
         local ok, ranges = pcall(book_ranges, data, self.json, state.state_revision)
         if ok then index.book_ranges = ranges end
     end
@@ -704,6 +729,15 @@ end
 function Store:_indexed_book(book_id, metadata, revision)
     local index = self:_cached_shelf_index(metadata, revision)
     if not index then return nil end
+    if type(index.book_records) == "table" then
+        local entry = index.book_records[book_id]
+        if type(entry) ~= "table" then return nil end
+        local book, bytes = Records.resolve(self, entry, JSON_LIMIT)
+        local current = self:_state_metadata()
+        if not current or current.inode ~= metadata.inode or current.size ~= metadata.size
+                or current.modification ~= metadata.modification then return nil end
+        return book, bytes
+    end
     local BookIndex = require("legado_server/book_index")
     local path = self.root .. "/state.json"
     local ranges = index.book_ranges

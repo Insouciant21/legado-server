@@ -7,6 +7,26 @@ local Reader = {}
 Reader.__index = Reader
 local CAPTURE_DEBOUNCE_SECONDS = 20
 local CAPTURE_MAX_DELAY_SECONDS = 60
+-- Keep the one-shot restore jump in process memory across KOReader's
+-- FileManager -> ReaderUI plugin switch, avoiding a second reader.json write
+-- on ReaderReady while still honoring legacy on-disk session.restore.
+local pending_restore = nil
+
+local function take_pending_restore(session)
+    local pending = pending_restore
+    pending_restore = nil
+    if type(pending) ~= "table" or pending.path ~= session.path
+            or pending.book_id ~= session.book_id
+            or pending.binding_version ~= session.binding_version then
+        return nil
+    end
+    if session.artifact_sha256 ~= nil then
+        if pending.artifact_sha256 ~= session.artifact_sha256 then return nil end
+    elseif pending.chapter_id ~= session.chapter_id or pending.content_hash ~= session.content_hash then
+        return nil
+    end
+    return pending.restore
+end
 
 local PRESENTATION_KEYS = {
     font_face = true, font_family_fonts = true, css = true, style_tweaks = true,
@@ -571,10 +591,22 @@ function Reader:_open_epub(book, chapter, options, progress)
         base_progress_version = remote_progress and remote_progress.progress_version or nil,
         path = path,
     }
-    -- Only a new document needs to carry a jump across ReaderReady.
-    if not already_open then session.restore = restore end
     local saved, save_err = self.store:save_artifact_session(session)
-    if not saved then return nil, save_err end
+    if not saved then
+        pending_restore = nil
+        return nil, save_err
+    end
+    if already_open then
+        pending_restore = nil
+    else
+        pending_restore = {
+            path = path,
+            book_id = book.book_id,
+            artifact_sha256 = book.epub.sha256,
+            binding_version = book.binding_version,
+            restore = restore,
+        }
+    end
     self.title_index = nil
     self.active = session
     self.last_saved = nil
@@ -593,6 +625,7 @@ function Reader:_open_epub(book, chapter, options, progress)
     elseif type(self.ui.openFile) == "function" then
         self.ui:openFile(path, provider)
     else
+        pending_restore = nil
         return nil, _("KOReader cannot open this document.")
     end
     return true, path
@@ -659,9 +692,20 @@ function Reader:_open_book(book, lua_position, options)
     local saved, save_err = self.store:save_reader_state{
         book_id = book_id, chapter_id = chapter.chapter_id, chapter_index = chapter.chapter_index,
         binding_version = book.binding_version, base_progress_version = remote_progress and remote_progress.progress_version or nil,
-        content_hash = chapter.content_hash, path = path, restore = restore,
+        content_hash = chapter.content_hash, path = path,
     }
-    if not saved then return nil, save_err end
+    if not saved then
+        pending_restore = nil
+        return nil, save_err
+    end
+    pending_restore = restore and {
+        path = path,
+        book_id = book_id,
+        chapter_id = chapter.chapter_id,
+        binding_version = book.binding_version,
+        content_hash = chapter.content_hash,
+        restore = restore,
+    } or nil
     if self.ui.document and type(self.ui.switchDocument) == "function" then
         self.ui:switchDocument(path, true)
     elseif type(self.ui.showReader) == "function" then
@@ -669,6 +713,7 @@ function Reader:_open_book(book, lua_position, options)
     elseif type(self.ui.openFile) == "function" then
         self.ui:openFile(path)
     else
+        pending_restore = nil
         return nil, _("KOReader cannot open this document.")
     end
     return true, path
@@ -831,12 +876,13 @@ function Reader:ready()
             local saved, save_err = self.store:save_reader_state(session)
             if not saved then if self.on_error then self.on_error(save_err) end; return end
         end
-        local restore = type(session.restore) == "table" and session.restore or nil
-        if restore then
+        local disk_restore = type(session.restore) == "table" and session.restore or nil
+        if disk_restore then
             session.restore = nil
             local saved, save_err = self.store:save_reader_state(session)
             if not saved then if self.on_error then self.on_error(save_err) end; return end
         end
+        local restore = take_pending_restore(session) or disk_restore
         self.scheduler:nextTick(function()
             if self:_file() ~= session.path then return end
             if restore then
@@ -847,11 +893,14 @@ function Reader:ready()
         end)
         return
     end
-    if type(session.restore) == "table" then
-        local restore = session.restore
+    local disk_restore = type(session.restore) == "table" and session.restore or nil
+    if disk_restore then
         session.restore = nil
         local saved, err = self.store:save_reader_state(session)
         if not saved then if self.on_error then self.on_error(err) end; return end
+    end
+    local restore = take_pending_restore(session) or disk_restore
+    if type(restore) == "table" then
         self.scheduler:nextTick(function()
             if self:_file() ~= session.path then return end
             local local_position = restore.local_position
