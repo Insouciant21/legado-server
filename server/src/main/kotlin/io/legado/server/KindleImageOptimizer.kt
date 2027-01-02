@@ -69,8 +69,8 @@ internal object KindleImageOptimizer {
     ): Result {
         val actualType = ImageBytes.detectImageContentType(bytes)
             ?: contentType.substringBefore(';').trim().ifEmpty { "image/jpeg" }
-        // Preserve GIFs (which may be animated) untouched.
-        if (actualType == "image/gif") return Result(bytes, actualType)
+        // Preserve GIFs (which may be animated) and vector SVGs untouched.
+        if (actualType == "image/gif" || actualType == "image/svg+xml") return Result(bytes, actualType)
 
         val maxShort = if (isCover) COVER_MAX_SHORT_SIDE else ILLUSTRATION_MAX_SHORT_SIDE
         val maxLong = if (isCover) COVER_MAX_LONG_SIDE else ILLUSTRATION_MAX_LONG_SIDE

@@ -1026,11 +1026,13 @@ class KindleSyncService(
                 if (updated.book.chapters.isEmpty() || updated.book.chapters.any { it.status != "ready" }) {
                     fail(409, "book_not_complete", "书籍缓存未完整，暂不能上架")
                 }
-                updated
+                updated to previous?.book?.epub
             }
             prepared to deletions
         }
-        val publishedBooks = books.map { attachEpub(it) }
+        val publishedBooks = books.map { (updated, priorEpub) ->
+            attachEpub(updated, fallbackDescriptor = priorEpub)
+        }
         database.kindleTransaction { db ->
             replay(db)?.let { return@kindleTransaction it to null }
             if (draftResponse(db, draftEntries(db)).draftVersion != draftVersion) {
@@ -1312,7 +1314,7 @@ class KindleSyncService(
             }
             // Build outside the shared SQLite write lock, then publish the complete
             // revision atomically. Readers keep using the previous EPUB until then.
-            val published = attachEpub(updated)
+            val published = attachEpub(updated, fallbackDescriptor = original.book.epub)
             database.kindleTransaction { db ->
                 val current = currentForRefresh(db) ?: return@kindleTransaction
                 if (current.book.tocVersion != baseTocVersion || current.binding != original.binding) {
@@ -2041,6 +2043,7 @@ class KindleSyncService(
     private suspend fun attachEpub(
         stored: KindleStoredBook,
         strictPublishedSha: Boolean = false,
+        fallbackDescriptor: KindleEpubDescriptor? = stored.book.epub,
     ): KindleStoredBook {
         val book = stored.book
         if (book.chapters.isEmpty() || book.chapters.any { it.status != "ready" }) {
@@ -2098,7 +2101,7 @@ class KindleSyncService(
             }
         }
 
-        val priorDescriptor = book.epub
+        val priorDescriptor = fallbackDescriptor ?: book.epub
         val fallbackEpub = if (priorDescriptor != null &&
             priorDescriptor.deliveryMode != LocalBookFormats.DELIVERY_RAW_FILE &&
             priorDescriptor.bindingVersion == book.bindingVersion &&

@@ -686,8 +686,23 @@ class BookExportService(
         fun readCover(): Pair<ByteArray, String>? {
             val entry = coverEntry ?: return null
             val bytes = readEntryBytes(entry)
-            val contentType = ImageBytes.detectImageContentType(bytes) ?: return null
+            val contentType = ImageBytes.detectImageContentType(bytes)
+                ?: detectSvgContentType(bytes)
+                ?: throw IllegalStateException("prior EPUB cover invalid: ${entry.name}")
             return bytes to contentType
+        }
+
+        private fun detectSvgContentType(bytes: ByteArray): String? {
+            if (bytes.isEmpty()) return null
+            val limit = minOf(bytes.size, 512)
+            val prefix = bytes.copyOfRange(0, limit).decodeToString()
+                .trimStart('\uFEFF', ' ', '\t', '\r', '\n')
+                .lowercase()
+            return if (prefix.startsWith("<svg") || (prefix.startsWith("<?xml") && prefix.contains("<svg"))) {
+                "image/svg+xml"
+            } else {
+                null
+            }
         }
 
         private fun readEntryBytes(entry: ZipEntry): ByteArray {
@@ -825,11 +840,13 @@ class BookExportService(
             } else null
             val intro = details?.intro ?: previousIntro
             val metadata = BookMeta(book.title, book.author.orEmpty(), intro.orEmpty())
-            val cover = fetchCover(
-                item, details, sourceJson, context, workspace,
-                optimizeForKindle = true,
-                fallbackAssets = fallbackAssets,
-            )
+            val cover = KindleImageOptimizer.withPermit {
+                fetchCover(
+                    item, details, sourceJson, context, workspace,
+                    optimizeForKindle = true,
+                    fallbackAssets = fallbackAssets,
+                )
+            }
             val images = EpubImages(
                 this, item, sourceJson, context, workspace,
                 optimizeForKindle = true,
@@ -956,7 +973,7 @@ class BookExportService(
             coverBytes = bytesFromKey(cached?.key)
             if (coverBytes != null) break
             if (fallbackAssets != null) {
-                coverBytes = runCatching { fallbackAssets.readCover() }.getOrNull()
+                coverBytes = fallbackAssets.readCover()
                 if (coverBytes != null) break
             }
             val headers = sourceJson?.let { runCatching { runner.mediaHeaders(it, item.sourceId) }.getOrNull() }.orEmpty()
@@ -971,15 +988,13 @@ class BookExportService(
             coverBytes = bytesFromKey(downloaded?.key)
         }
         if (coverBytes == null && fallbackAssets != null) {
-            coverBytes = runCatching { fallbackAssets.readCover() }.getOrNull()
+            coverBytes = fallbackAssets.readCover()
         }
         val (rawBytes, declaredType) = coverBytes ?: return null
         val rawType = ImageBytes.detectImageContentType(rawBytes)
             ?: declaredType?.takeIf { it.startsWith("image/") } ?: return null
         val optimized = if (optimizeForKindle) {
-            KindleImageOptimizer.withPermit {
-                KindleImageOptimizer.optimize(rawBytes, rawType, isCover = true)
-            }
+            KindleImageOptimizer.optimize(rawBytes, rawType, isCover = true)
         } else {
             KindleImageOptimizer.Result(rawBytes, rawType)
         }
