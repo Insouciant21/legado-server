@@ -768,7 +768,7 @@ function Store:epub_path(book_id, descriptor)
         if self.fs:exists(versioned) then return versioned end
         local legacy = self:_legacy_epub_path(book_id, descriptor)
         if self.fs:exists(legacy) and self.fs:size(legacy) == descriptor.size_bytes
-                and (self:epub_verification_matches(book_id, descriptor, legacy) or self.digest_file(legacy) == descriptor.sha256) then
+                and self:_verify_artifact(book_id, descriptor, legacy, true) then
             return legacy
         end
     end
@@ -901,32 +901,47 @@ function Store:epub_verification_matches(book_id, descriptor, path)
         and entry.modification == stat.modification
 end
 
-function Store:_record_epub_verification(book_id, descriptor, path)
-    local stat = need(self.fs:stat(path), "missing verified file")
-    need(stat.size == descriptor.size_bytes, "book changed during verification")
+local function same_artifact(before, after)
+    return before and after and before.size == after.size and before.inode == after.inode
+        and before.modification == after.modification
+end
+
+function Store:_record_epub_verification(book_id, descriptor, path, verified_stat)
     return self.fs:with_lock(self.root .. "/verify.lock", function()
-        local verified = self:_load("epub-verifications", {})
-        verified[book_id] = {
+        if not same_artifact(verified_stat, self.fs:stat(path)) then return false end
+        local entry = {
             sha256 = descriptor.sha256,
             size_bytes = descriptor.size_bytes,
-            inode = stat.inode,
-            modification = stat.modification,
+            inode = verified_stat.inode,
+            modification = verified_stat.modification,
             verified_at = os.date("!%Y-%m-%dT%H:%M:%SZ"),
         }
+        local verified = self:_load("epub-verifications", {})
+        verified[book_id] = entry
         need(self:_save("epub-verifications", verified))
-        self._epub_verifications_cache = verified
+        -- Keep this worker's staged editions through validation, even if
+        -- the reader has refreshed an older edition on disk in the meantime.
+        self:_epub_verifications()[book_id] = entry
         return true
     end)
+end
+
+function Store:_verify_artifact(book_id, descriptor, path, verify_hash)
+    if self:epub_verification_matches(book_id, descriptor, path) then return true end
+    if not verify_hash then return false end
+    local before = self.fs:stat(path)
+    if not before or before.size ~= descriptor.size_bytes
+            or self.digest_file(path) ~= descriptor.sha256 then return false end
+    return self:_record_epub_verification(book_id, descriptor, path, before)
 end
 
 function Store:book_epub_valid(book, verify_hash)
     local epub = type(book) == "table" and book.epub or nil
     if not epub or self:is_null(epub) then return false end
-    local path = self:epub_path(book.book_id, epub)
-    if not self.fs:exists(path) or self.fs:size(path) ~= epub.size_bytes then return false end
-    if self:epub_verification_matches(book.book_id, epub, path) then return true end
-    if verify_hash ~= true or self.digest_file(path) ~= epub.sha256 then return false end
-    return self:_record_epub_verification(book.book_id, epub, path)
+    return checked(function()
+        local path = self:epub_path(book.book_id, epub)
+        return self:_verify_artifact(book.book_id, epub, path, verify_hash == true)
+    end)
 end
 
 function Store:install_book_epub(book_id, descriptor, fetch)
@@ -942,22 +957,14 @@ function Store:install_book_epub(book_id, descriptor, fetch)
         local dir = self.root .. "/shelf/" .. Digest.hex(book_id)
         local target = dir .. "/" .. self:_artifact_filename(descriptor)
         local existing = self:epub_path(book_id, descriptor)
-        if self.fs:exists(existing) and self.fs:size(existing) == descriptor.size_bytes
-        then
-            if self:epub_verification_matches(book_id, descriptor, existing) then
-                return true
-            end
-            if self.digest_file(existing) == descriptor.sha256 then
-                need(self:_record_epub_verification(book_id, descriptor, existing))
-                return true
-            end
-        end
+        if self:_verify_artifact(book_id, descriptor, existing, true) then return true end
         local pending = target .. ".part"
         local resume = self.fs:exists(pending) and self.fs:size(pending) or 0
         if resume > descriptor.size_bytes then
             need(self.fs:remove(pending))
             resume = 0
         elseif resume == descriptor.size_bytes then
+            local verified_stat = self.fs:stat(pending)
             local digest, digest_err = self.digest_file(pending)
             need(digest, digest_err or "cannot verify book download")
             if digest ~= descriptor.sha256 then
@@ -965,7 +972,7 @@ function Store:install_book_epub(book_id, descriptor, fetch)
                 resume = 0
             else
                 need(self.fs:rename(pending, target))
-                need(self:_record_epub_verification(book_id, descriptor, target))
+                need(self:_record_epub_verification(book_id, descriptor, target, verified_stat), "book changed during activation")
                 return true
             end
         end
@@ -998,6 +1005,7 @@ function Store:install_book_epub(book_id, descriptor, fetch)
                 error("incomplete book download", 0)
             end
         end
+        local verified_stat = self.fs:stat(pending)
         local digest, digest_err = self.digest_file(pending)
         need(digest, digest_err or "cannot verify book download")
         if digest ~= descriptor.sha256 then
@@ -1005,7 +1013,7 @@ function Store:install_book_epub(book_id, descriptor, fetch)
             error("book artifact checksum mismatch", 0)
         end
         need(self.fs:rename(pending, target))
-        need(self:_record_epub_verification(book_id, descriptor, target))
+        need(self:_record_epub_verification(book_id, descriptor, target, verified_stat), "book changed during activation")
         return true
     end)
 end
