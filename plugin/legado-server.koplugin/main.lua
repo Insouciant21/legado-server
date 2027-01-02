@@ -791,11 +791,12 @@ function Plugin:runAutomatic(kind)
     end
     if not self:isNetworkReady() then
         task.last_skip_reason = "offline"
-        task.idle_delay = math.min((task.idle_delay or AUTO_RETRY_INTERVAL / 2) * 2, task.interval)
-        self:scheduleAutomatic(kind, task.idle_delay)
+        task.offline_delay = math.min((task.offline_delay or AUTO_RETRY_INTERVAL / 2) * 2, task.interval)
+        self:scheduleAutomatic(kind, task.offline_delay)
         return
     end
     task.last_skip_reason = nil
+    task.offline_delay = nil
     self:sync(true)
 end
 
@@ -1475,13 +1476,15 @@ function Plugin:onSuspend()
 end
 function Plugin:onResume()
     self.suspended = false
+    automatic_tasks.sync.offline_delay = nil
     automatic_tasks.sync.idle_delay = nil
     self:scheduleAutomatic("sync", 2)
 end
 function Plugin:onNetworkConnected()
     if self ~= active_plugin then return end
     for kind, task in pairs(automatic_tasks) do
-        task.retry_at, task.retry_delay, task.idle_delay = nil, nil, nil
+        task.retry_at, task.retry_delay = nil, nil
+        task.idle_delay, task.offline_delay = nil, nil
         task.last_skip_reason = nil
         self:scheduleAutomatic(kind, 2)
     end

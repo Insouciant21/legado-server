@@ -321,11 +321,6 @@ function Client:sync_v2(known_library)
     if not library_meta then return nil, library_err end
     local progress_meta, ack_err = self:ack_v2_pending("progress")
     if not progress_meta then return nil, ack_err end
-    if type(progress_meta.cursor) == "string" then
-        local saved, err = self.store:save_shelf_reading_groups(progress_meta.shelf_groups or {})
-        if not saved then return nil, { code = "local_write_failed", message = err, retryable = true } end
-    end
-
     local library_cursor = library_meta.cursor
     local library_path = "/api/v2/sync/library"
         .. (type(library_cursor) == "string" and library_cursor ~= "" and ("?cursor=" .. encode_query(library_cursor)) or "")
@@ -389,6 +384,11 @@ function Client:sync_v2(known_library)
         end
         local confirmed, err = self:ack_v2_pending("progress")
         if not confirmed then return nil, err end
+    elseif type(progress_cursor) == "string" then
+        -- Restore cached groups only after the V2 stream was accepted. A
+        -- downgraded server may already have published newer V1 groups.
+        local saved, err = self.store:save_shelf_reading_groups(progress_meta.shelf_groups or {})
+        if not saved then return nil, { code = "local_write_failed", message = err, retryable = true } end
     end
     return {
         synced = true,

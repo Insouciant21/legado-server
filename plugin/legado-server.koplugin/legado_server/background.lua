@@ -13,6 +13,7 @@ function Background.run(task, finished)
         if result.ok and type(result.result) == "table" then
             local sync = result.result
             status.idle = sync.changed == false and sync.progress_sent == 0 and sync.conflict_count == 0
+                and sync.progress and sync.progress.rejected == 0 and sync.progress.conflict == 0
         elseif not result.ok then
             status.code = tostring(result.code or "unknown"):sub(1, 64)
             status.message = tostring(result.message or ""):sub(1, 384)
