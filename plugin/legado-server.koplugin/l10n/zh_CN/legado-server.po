@@ -1163,3 +1163,133 @@ msgstr "搜索"
 #, no-lua-format
 msgid "Title or author"
 msgstr "书名或作者"
+
+#: plugin/legado-server.koplugin/legado_server/bookshelf.lua:130
+#, no-lua-format
+msgid "Title order · Tap to resume · Hold for options"
+msgstr "按书名 · 点按续读 · 长按操作"
+
+#: plugin/legado-server.koplugin/legado_server/bookshelf.lua:132
+#, no-lua-format
+msgid "Recently read · Tap to resume · Hold for options"
+msgstr "最近阅读 · 点按续读 · 长按操作"
+
+#: plugin/legado-server.koplugin/legado_server/bookshelf.lua:392
+#, no-lua-format
+msgid "Page %1 of %2"
+msgstr "第 %1 / %2 页"
+
+#: plugin/legado-server.koplugin/legado_server/bookshelf.lua:515
+#, no-lua-format
+msgid "Go to page (1–%1)"
+msgstr "跳转到页码（1–%1）"
+
+#: plugin/legado-server.koplugin/legado_server/bookshelf.lua:521
+#, no-lua-format
+msgid "Go"
+msgstr "跳转"
+
+#: plugin/legado-server.koplugin/main.lua:167
+#, no-lua-format
+msgid "Just now"
+msgstr "刚刚"
+
+#: plugin/legado-server.koplugin/main.lua:168
+#, no-lua-format
+msgid "%1m ago"
+msgstr "%1 分钟前"
+
+#: plugin/legado-server.koplugin/main.lua:169
+#, no-lua-format
+msgid "%1h ago"
+msgstr "%1 小时前"
+
+#: plugin/legado-server.koplugin/main.lua:170
+#, no-lua-format
+msgid "Yesterday"
+msgstr "昨天"
+
+#: plugin/legado-server.koplugin/main.lua:171
+#, no-lua-format
+msgid "%1d ago"
+msgstr "%1 天前"
+
+#: plugin/legado-server.koplugin/main.lua:178
+#, no-lua-format
+msgid "%1 B"
+msgstr "%1 B"
+
+#: plugin/legado-server.koplugin/main.lua:179
+#, no-lua-format
+msgid "%1 KiB"
+msgstr "%1 KiB"
+
+#: plugin/legado-server.koplugin/main.lua:180
+#, no-lua-format
+msgid "%1 MiB"
+msgstr "%1 MiB"
+
+#: plugin/legado-server.koplugin/main.lua:455
+#, no-lua-format
+msgid "Legado: My Books"
+msgstr "Legado：我的书架"
+
+#: plugin/legado-server.koplugin/main.lua:461
+#, no-lua-format
+msgid "Legado: Sync Now"
+msgstr "Legado：立即同步"
+
+#: plugin/legado-server.koplugin/main.lua:467
+#, no-lua-format
+msgid "Legado: Table of Contents"
+msgstr "Legado：打开当前书目录"
+
+#: plugin/legado-server.koplugin/main.lua:487
+#, no-lua-format
+msgid "Open a Legado book first."
+msgstr "请先打开一本 Legado 书籍。"
+
+#: plugin/legado-server.koplugin/main.lua:1423
+#, no-lua-format
+msgid "Author: %1"
+msgstr "作者：%1"
+
+#: plugin/legado-server.koplugin/main.lua:1425
+#, no-lua-format
+msgid "Chapters: %1"
+msgstr "总章节：%1"
+
+#: plugin/legado-server.koplugin/main.lua:1429
+#, no-lua-format
+msgid "%1/%2 · %3% (%4)"
+msgstr "%1/%2 · %3%（%4）"
+
+#: plugin/legado-server.koplugin/main.lua:1434
+#, no-lua-format
+msgid "Progress: %1"
+msgstr "阅读进度：%1"
+
+#: plugin/legado-server.koplugin/main.lua:1437
+#, no-lua-format
+msgid "Last read: %1"
+msgstr "最近阅读：%1"
+
+#: plugin/legado-server.koplugin/main.lua:1443
+#, no-lua-format
+msgid "Local file: %1 (%2)"
+msgstr "本地文件：%1（%2）"
+
+#: plugin/legado-server.koplugin/main.lua:1444
+#, no-lua-format
+msgid "Local file: %1"
+msgstr "本地文件：%1"
+
+#: plugin/legado-server.koplugin/main.lua:1464
+#, no-lua-format
+msgid "Start from beginning"
+msgstr "从头开始读"
+
+#: plugin/legado-server.koplugin/main.lua:1474
+#, no-lua-format
+msgid "Book details"
+msgstr "书籍详情"
