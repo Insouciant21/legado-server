@@ -50,14 +50,16 @@ internal object KindleImageOptimizer {
         }
     }
 
+    internal suspend fun <T> withPermit(block: suspend () -> T): T = decodePermits.withPermit {
+        block()
+    }
+
     suspend fun optimize(
         bytes: ByteArray,
         contentType: String,
         isCover: Boolean = false,
-    ): Result = decodePermits.withPermit {
-        withContext(Dispatchers.Default) {
-            optimizeSync(bytes, contentType, isCover)
-        }
+    ): Result = withContext(Dispatchers.Default) {
+        optimizeSync(bytes, contentType, isCover)
     }
 
     internal fun optimizeSync(

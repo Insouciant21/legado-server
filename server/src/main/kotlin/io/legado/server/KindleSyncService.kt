@@ -2098,6 +2098,24 @@ class KindleSyncService(
             }
         }
 
+        val priorDescriptor = book.epub
+        val fallbackEpub = if (priorDescriptor != null &&
+            priorDescriptor.deliveryMode != LocalBookFormats.DELIVERY_RAW_FILE &&
+            priorDescriptor.bindingVersion == book.bindingVersion &&
+            priorDescriptor.tocVersion == book.tocVersion
+        ) {
+            val priorFile = exportDirectory.resolve(epubFilename(book, priorDescriptor))
+            if (Files.isRegularFile(priorFile, LinkOption.NOFOLLOW_LINKS) &&
+                runCatching { Files.size(priorFile) }.getOrNull() == priorDescriptor.sizeBytes &&
+                runCatching { sha(priorFile) }.getOrNull() == priorDescriptor.sha256
+            ) {
+                priorFile
+            } else {
+                null
+            }
+        } else {
+            null
+        }
         val chapters = book.chapters.map { chapter ->
             Chapter(chapter.chapterIndex, chapter.title, stored.chapterUrls[chapter.chapterId].orEmpty())
         }
@@ -2106,6 +2124,7 @@ class KindleSyncService(
             val intro = bookExport.writePublishedEpub(
                 temporary, book, stored.binding.sourceId, stored.binding.bookUrl, stored.binding.sourceJson,
                 chapters, stored.intro,
+                fallbackEpub = fallbackEpub,
             ) { index -> frozenBody(book.chapters[index]) }
             val descriptor = KindleEpubDescriptor(
                 sha256 = sha(temporary),
