@@ -50,6 +50,7 @@ end
 local function clear_automatic_failure(kind)
     local task = automatic_tasks[kind]
     if not task then return end
+    task.idle_delay = nil
     task.retry_delay = nil
     task.retry_at = nil
     task.consecutive_failures = 0
@@ -73,8 +74,14 @@ local function finish_automatic(kind, result)
     end
     local delay = task.interval
     if result and result.ok then
+        local previous = task.idle_delay or task.interval
         clear_automatic_failure(kind)
+        if result.idle and active_plugin and not active_plugin.ui.document then
+            delay = math.min(previous + task.interval, 15 * 60)
+            task.idle_delay = delay
+        end
     else
+        task.idle_delay = nil
         delay = math.min(task.interval, (task.retry_delay or AUTO_RETRY_INTERVAL / 2) * 2)
         task.retry_delay = delay
         task.retry_at = time.now() + time.s(delay)
@@ -377,14 +384,22 @@ function Plugin:init()
             store = self.store, ui = self.ui, device_id = self.settings.device_id,
             on_toc = function(book_id) self:showChapters(book_id) end,
             on_error = function(message) self:info(self:error_text(message)) end,
-            on_progress = function() self:invalidateMainMenuSummary() end,
+            on_progress = function()
+                self:invalidateMainMenuSummary()
+                automatic_tasks.sync.idle_delay = nil
+                self:scheduleAutomatic("sync", automatic_tasks.sync.interval)
+            end,
         }
     else
         self.storage_error = tostring(value)
     end
     active_plugin = self
     if self.ui.menu then self.ui.menu:registerToMainMenu(self) end
-    if not automatic_tasks.sync.callback then self:scheduleAutomatic("sync", 5) end
+    if not automatic_tasks.sync.callback then
+        self:scheduleAutomatic("sync", 5)
+    elseif self.ui.document then
+        self:scheduleAutomatic("sync", automatic_tasks.sync.interval)
+    end
 end
 
 function Plugin:addToMainMenu(items)
@@ -776,10 +791,12 @@ function Plugin:runAutomatic(kind)
     end
     if not self:isNetworkReady() then
         task.last_skip_reason = "offline"
-        self:scheduleAutomatic(kind, AUTO_RETRY_INTERVAL)
+        task.offline_delay = math.min((task.offline_delay or AUTO_RETRY_INTERVAL / 2) * 2, task.interval)
+        self:scheduleAutomatic(kind, task.offline_delay)
         return
     end
     task.last_skip_reason = nil
+    task.offline_delay = nil
     self:sync(true)
 end
 
@@ -1448,12 +1465,15 @@ function Plugin:onSuspend()
 end
 function Plugin:onResume()
     self.suspended = false
+    automatic_tasks.sync.offline_delay = nil
+    automatic_tasks.sync.idle_delay = nil
     self:scheduleAutomatic("sync", 2)
 end
 function Plugin:onNetworkConnected()
     if self ~= active_plugin then return end
     for kind, task in pairs(automatic_tasks) do
         task.retry_at, task.retry_delay = nil, nil
+        task.idle_delay, task.offline_delay = nil, nil
         task.last_skip_reason = nil
         self:scheduleAutomatic(kind, 2)
     end

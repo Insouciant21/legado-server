@@ -1297,19 +1297,24 @@ function Store:v2_sync_meta(stream)
         local progress = self:_read_progress()
         progress.v2_sync = type(progress.v2_sync) == "table"
             and progress.v2_sync or { cursor = nil, pending_ack = nil, last_sync_id = nil }
-        return copy(progress.v2_sync)
+        local stream = copy(progress.v2_sync)
+        stream.shelf_groups = progress.shelf_groups
+        return stream
     end)
 end
 
-function Store:apply_v2_library(response)
+function Store:apply_v2_library(response, confirmed_stream)
     return checked(function()
         need(type(response) == "table" and response.protocol_version == 2
             and type(response.books) == "table" and type(response.deleted_books) == "table"
             and type(response.bundles) == "table" and type(response.reset) == "boolean",
             "invalid v2 library response")
-        local meta, meta_err = self:_sync_meta()
-        need(meta, meta_err)
-        local stream = meta.v2_library or {}
+        local meta, meta_err
+        if not confirmed_stream or not self:is_null(response.batch_id) then
+            meta, meta_err = self:_sync_meta()
+            need(meta, meta_err)
+        end
+        local stream = meta and meta.v2_library or confirmed_stream or {}
         if self:is_null(response.batch_id) then
             need(not response.reset and #response.books == 0 and #response.deleted_books == 0
                 and #response.bundles == 0 and response.from_cursor == stream.cursor
@@ -1417,20 +1422,23 @@ function Store:apply_v2_library(response)
     end)
 end
 
-function Store:apply_v2_progress(response)
+function Store:apply_v2_progress(response, confirmed_stream)
     return checked(function()
         need(type(response) == "table" and response.protocol_version == 2
             and type(response.positions) == "table" and type(response.shelf_groups) == "table"
             and type(response.reset) == "boolean", "invalid v2 progress response")
+        -- Only the sync worker advances cursors. Foreground captures can
+        -- append events, so every mutation still reloads under the lock.
+        if self:is_null(response.batch_id) then
+            local stream = confirmed_stream or self:_read_progress().v2_sync
+            need(not response.reset and #response.positions == 0
+                and response.from_cursor == stream.cursor and response.next_cursor == stream.cursor,
+                "invalid unchanged v2 progress response")
+            return true, false
+        end
         return self:_progress_transaction(function()
             local progress = self:_progress()
             local stream = progress.v2_sync
-            if self:is_null(response.batch_id) then
-                need(not response.reset and #response.positions == 0
-                    and response.from_cursor == stream.cursor and response.next_cursor == stream.cursor,
-                    "invalid unchanged v2 progress response")
-                return true, false
-            end
             need(identifier(response.batch_id) and identifier(response.next_cursor), "invalid v2 progress batch identity")
             if stream.pending_ack then
                 need(stream.pending_ack.batch_id == response.batch_id
@@ -1509,7 +1517,7 @@ function Store:pending_ack()
         local ok, failure = pcall(Records.before_ack, self, meta.state_revision, JSON_LIMIT)
         if not ok then return nil, tostring(failure) end
     end
-    return meta.pending_ack
+    return meta.pending_ack, nil, meta.v2_library
 end
 
 function Store:confirm_ack(response)
