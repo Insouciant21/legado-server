@@ -1,9 +1,12 @@
 -- Offline chapters rendered by KOReader. There is no second layout engine.
 local _ = require("gettext")
 local Formats = require("legado_server/formats")
+local time = require("ui/time")
 
 local Reader = {}
 Reader.__index = Reader
+local CAPTURE_DEBOUNCE_SECONDS = 20
+local CAPTURE_MAX_DELAY_SECONDS = 60
 
 local PRESENTATION_KEYS = {
     font_face = true, font_family_fonts = true, css = true, style_tweaks = true,
@@ -82,6 +85,7 @@ function Reader.new(options)
         scheduler = options.scheduler or require("ui/uimanager"),
         docsettings = options.docsettings or require("docsettings"),
         event = options.event or require("ui/event"),
+        now = options.now or time.now,
         on_toc = options.on_toc, on_error = options.on_error,
         on_progress = options.on_progress,
     }, Reader)
@@ -710,7 +714,10 @@ function Reader:capture()
     local previous = self.last_saved
     if previous and previous.session.path == measured.session.path and previous.ratio == measured.ratio
             and previous.local_position.xpointer == measured.local_position.xpointer
-            and previous.local_position.page == measured.local_position.page then return false end
+            and previous.local_position.page == measured.local_position.page then
+        self:cancel_capture()
+        return false
+    end
     local session = measured.session
     local event, err = self.store:queue_progress(self.device_id, {
         book_id = session.book_id, chapter_id = session.chapter_id, chapter_index = session.chapter_index,
@@ -719,22 +726,30 @@ function Reader:capture()
     }, measured.local_position)
     if not event then return nil, err end
     self.last_saved = measured
+    self:cancel_capture()
     if self.on_progress then self.on_progress(measured) end
     return true
 end
 
 function Reader:cancel_capture()
     if self.capture_job then self.scheduler:unschedule(self.capture_job); self.capture_job = nil end
+    self.capture_since = nil
 end
 
 function Reader:page_changed()
-    if not self:session() or self.capture_job then return end
+    if not self:session() then return end
+    local now = self.now()
+    if not self.capture_since then self.capture_since = now end
+    local elapsed = math.max(0, time.to_s(now - self.capture_since))
+    local delay = math.max(0, math.min(CAPTURE_DEBOUNCE_SECONDS, CAPTURE_MAX_DELAY_SECONDS - elapsed))
+    if self.capture_job then self.scheduler:unschedule(self.capture_job) end
     self.capture_job = function()
         self.capture_job = nil
+        self.capture_since = nil
         local saved, err = self:capture()
         if saved == nil and self.on_error then self.on_error(err) end
     end
-    self.scheduler:scheduleIn(10, self.capture_job)
+    self.scheduler:scheduleIn(delay, self.capture_job)
 end
 
 function Reader:close(silent)
