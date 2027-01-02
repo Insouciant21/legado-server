@@ -892,6 +892,9 @@ function Plugin:sync(automatic)
             if synced.conflict_check_needed and synced.conflicts_checked then
                 pcall(self.store.clear_conflict_check_needed, self.store)
             end
+            if synced.conflicts_checked and type(synced.conflicts) == "table" then
+                pcall(self.store.prune_resolved_conflict_receipts, self.store, synced.conflicts)
+            end
         end
         synced.synced_at = synced_at
         return synced
@@ -932,6 +935,7 @@ function Plugin:sendProgress()
             local saved, save_err = self.store:record_conflicts(conflicts)
             if not saved then return nil, { code = "local_write_failed", message = save_err, retryable = true } end
             pcall(self.store.clear_conflict_check_needed, self.store)
+            pcall(self.store.prune_resolved_conflict_receipts, self.store, conflicts)
             result.conflict_count = #conflicts
             return result
         end)
@@ -1219,6 +1223,7 @@ function Plugin:showConflicts()
             local saved, save_err = self.store:record_conflicts(conflicts)
             if not saved then return nil, { code = "local_write_failed", message = save_err, retryable = true } end
             pcall(self.store.clear_conflict_check_needed, self.store)
+            pcall(self.store.prune_resolved_conflict_receipts, self.store, conflicts)
             return conflicts
         end)
     end, function(conflicts)
@@ -1249,6 +1254,7 @@ function Plugin:resolveConflict(conflict, resolution)
             local saved, save_err = self.store:record_conflicts(conflicts)
             if not saved then return nil, { code = "local_write_failed", message = save_err, retryable = true } end
             pcall(self.store.clear_conflict_check_needed, self.store)
+            pcall(self.store.prune_resolved_conflict_receipts, self.store, conflicts)
             return { conflicts = conflicts, resolution = resolution }
         end)
     end, function(result)
@@ -1259,6 +1265,42 @@ function Plugin:resolveConflict(conflict, resolution)
         label = _("Resolving reading progress conflict"),
         short_label = _("Resolving conflict"),
     })
+end
+
+local function normalize_utc_timestamp(value)
+    if type(value) ~= "string" or value == "" then return nil end
+    local base, frac = value:match("^(%d%d%d%d%-%d%d%-%d%dT%d%d:%d%d:%d%d)%.?(%d*)Z$")
+    if not base then return value end
+    return base .. "." .. (frac .. "000000000"):sub(1, 9) .. "Z"
+end
+
+local function latest_recorded_at(book_id, progress_snapshot)
+    if type(progress_snapshot) ~= "table" then return nil, nil end
+    local best_time
+    local function consider(entry)
+        local value = type(entry) == "table" and normalize_utc_timestamp(entry.recorded_at) or nil
+        if value and (not best_time or value > best_time) then best_time = value end
+    end
+    consider(progress_snapshot.pending and progress_snapshot.pending[book_id])
+    consider(progress_snapshot.positions and progress_snapshot.positions[book_id])
+    consider(progress_snapshot.remote_positions and progress_snapshot.remote_positions[book_id])
+    local local_pos = progress_snapshot.positions and progress_snapshot.positions[book_id]
+    local local_seq = type(local_pos) == "table" and type(local_pos.device_seq) == "string"
+        and local_pos.device_seq ~= "" and local_pos.device_seq or nil
+    return best_time, local_seq
+end
+
+function Plugin:saveBookshelfPreferences(group, sort_mode)
+    if not self.store then return end
+    local current = self.settings or {}
+    local current_group = current.shelf_group or "reading"
+    local current_sort = current.shelf_sort or "recent"
+    if current_group == group and current_sort == sort_mode then return end
+    local saved = self.store:update_settings(function(settings)
+        settings.shelf_group = group
+        settings.shelf_sort = sort_mode
+    end)
+    if saved then self.settings = saved end
 end
 
 function Plugin:showBooks()
@@ -1278,11 +1320,17 @@ function Plugin:showBooks()
             and T(_("%1/%2 · %3%"), progress.lua_position, progress.total_chapters,
                 display_percent(progress.percent)) or _("No chapters")
         local author = type(book.author) == "string" and book.author ~= "" and book.author or nil
+        local last_read_at, local_seq = latest_recorded_at(book.book_id, progress_snapshot)
         local item = {
             text = author and (book.title .. "\n" .. author) or book.title,
+            sort_title = book.title,
+            search_text = (author and (book.title .. "\n" .. author) or book.title):lower(),
             mandatory = progress_text,
             book_id = book.book_id,
             bold = active_book_id == book.book_id,
+            is_active = active_book_id == book.book_id,
+            last_read_at = last_read_at,
+            local_seq = local_seq,
         }
         items_by_group.all[#items_by_group.all + 1] = item
         local groups = synced_groups and synced_groups[book.book_id]
@@ -1303,8 +1351,14 @@ function Plugin:showBooks()
         end
     end
     local Bookshelf = require("legado_server/bookshelf")
+    local settings = self.settings or {}
     local menu = Bookshelf:new{
         items_by_group = items_by_group,
+        selected_group = settings.shelf_group or "reading",
+        sort_mode = settings.shelf_sort or "recent",
+        on_preferences_changed = function(group, sort_mode)
+            self:saveBookshelfPreferences(group, sort_mode)
+        end,
         onMenuSelect = function(instance, item)
             UIManager:close(instance)
             self:openBook(item.book_id)

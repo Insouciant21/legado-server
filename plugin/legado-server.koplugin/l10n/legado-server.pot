@@ -1078,3 +1078,64 @@ msgstr ""
 #, no-lua-format
 msgid "The current chapter is no longer in the published table of contents."
 msgstr ""
+
+#: plugin/legado-server.koplugin/legado_server/bookshelf.lua:116
+#, no-lua-format
+msgid "Filter: %1 · Tap to resume"
+msgstr ""
+
+#: plugin/legado-server.koplugin/legado_server/bookshelf.lua:119
+#, no-lua-format
+msgid "Title order · Tap to resume · Hold for chapters"
+msgstr ""
+
+#: plugin/legado-server.koplugin/legado_server/bookshelf.lua:121
+#, no-lua-format
+msgid "Recently read · Tap to resume · Hold for chapters"
+msgstr ""
+
+#: plugin/legado-server.koplugin/legado_server/bookshelf.lua:171
+#: plugin/legado-server.koplugin/legado_server/bookshelf.lua:238
+#, no-lua-format
+msgid "Search books"
+msgstr ""
+
+#: plugin/legado-server.koplugin/legado_server/bookshelf.lua:180
+#, no-lua-format
+msgid "Clear search"
+msgstr ""
+
+#: plugin/legado-server.koplugin/legado_server/bookshelf.lua:192
+#, no-lua-format
+msgid "Sort: Recently read ✓"
+msgstr ""
+
+#: plugin/legado-server.koplugin/legado_server/bookshelf.lua:192
+#, no-lua-format
+msgid "Sort: Recently read"
+msgstr ""
+
+#: plugin/legado-server.koplugin/legado_server/bookshelf.lua:202
+#, no-lua-format
+msgid "Sort: Title ✓"
+msgstr ""
+
+#: plugin/legado-server.koplugin/legado_server/bookshelf.lua:202
+#, no-lua-format
+msgid "Sort: Title"
+msgstr ""
+
+#: plugin/legado-server.koplugin/legado_server/bookshelf.lua:221
+#, no-lua-format
+msgid "Clear"
+msgstr ""
+
+#: plugin/legado-server.koplugin/legado_server/bookshelf.lua:229
+#, no-lua-format
+msgid "Search"
+msgstr ""
+
+#: plugin/legado-server.koplugin/legado_server/bookshelf.lua:240
+#, no-lua-format
+msgid "Title or author"
+msgstr ""
