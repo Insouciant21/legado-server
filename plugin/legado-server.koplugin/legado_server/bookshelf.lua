@@ -50,12 +50,19 @@ local function compareByTitle(left, right)
     return left_title < right_title
 end
 
+local function normalizeUtcTimestamp(value)
+    if type(value) ~= "string" or value == "" then return nil end
+    local base, frac = value:match("^(%d%d%d%d%-%d%d%-%d%dT%d%d:%d%d:%d%d)%.?(%d*)Z$")
+    if not base then return value end
+    return base .. "." .. (frac .. "000000000"):sub(1, 9) .. "Z"
+end
+
 local function compareByRecent(left, right)
     if (left.is_active == true) ~= (right.is_active == true) then
         return left.is_active == true
     end
-    local left_time = type(left.last_read_at) == "string" and left.last_read_at ~= "" and left.last_read_at or nil
-    local right_time = type(right.last_read_at) == "string" and right.last_read_at ~= "" and right.last_read_at or nil
+    local left_time = normalizeUtcTimestamp(left.last_read_at)
+    local right_time = normalizeUtcTimestamp(right.last_read_at)
     if left_time ~= right_time then
         if left_time and right_time then return left_time > right_time end
         return left_time ~= nil
@@ -261,7 +268,12 @@ local function initShelfState(shelf)
     end
     shelf.sort_mode = normalizeSort(shelf.sort_mode)
     shelf.search_query = type(shelf.search_query) == "string" and shelf.search_query:match("^%s*(.-)%s*$") or ""
-    shelf.items_by_group = prepareGroups(shelf.all_items_by_group, shelf.sort_mode, shelf.search_query)
+    if shelf._prepared_groups then
+        shelf.items_by_group = shelf._prepared_groups
+        shelf._prepared_groups = nil
+    else
+        shelf.items_by_group = prepareGroups(shelf.all_items_by_group, shelf.sort_mode, shelf.search_query)
+    end
 end
 
 local function flushPreferences(shelf)
@@ -291,7 +303,7 @@ if not Device:isTouchDevice() then
     end
 
     function Bookshelf:refreshView(prepared)
-        self.items_by_group = prepared or prepareGroups(self.all_items_by_group, self.sort_mode, self.search_query)
+        self._prepared_groups = prepared or prepareGroups(self.all_items_by_group, self.sort_mode, self.search_query)
         self:free()
         self.custom_title_bar = nil
         self:init()
@@ -327,6 +339,11 @@ if not Device:isTouchDevice() then
 
     function Bookshelf:showOptions() showShelfOptions(self) end
     function Bookshelf:promptSearch() promptShelfSearch(self) end
+
+    function Bookshelf:onLeftButtonTap()
+        self:showOptions()
+        return true
+    end
 
     function Bookshelf:onCloseWidget()
         flushPreferences(self)

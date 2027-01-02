@@ -892,8 +892,7 @@ function Plugin:sync(automatic)
             if synced.conflict_check_needed and synced.conflicts_checked then
                 pcall(self.store.clear_conflict_check_needed, self.store)
             end
-            if synced.conflicts_checked and type(synced.conflicts) == "table"
-                    and (synced.known_conflict_count ~= 0 or synced.conflict_check_needed) then
+            if synced.conflicts_checked and type(synced.conflicts) == "table" then
                 pcall(self.store.prune_resolved_conflict_receipts, self.store, synced.conflicts)
             end
         end
@@ -936,6 +935,7 @@ function Plugin:sendProgress()
             local saved, save_err = self.store:record_conflicts(conflicts)
             if not saved then return nil, { code = "local_write_failed", message = save_err, retryable = true } end
             pcall(self.store.clear_conflict_check_needed, self.store)
+            pcall(self.store.prune_resolved_conflict_receipts, self.store, conflicts)
             result.conflict_count = #conflicts
             return result
         end)
@@ -1267,12 +1267,18 @@ function Plugin:resolveConflict(conflict, resolution)
     })
 end
 
+local function normalize_utc_timestamp(value)
+    if type(value) ~= "string" or value == "" then return nil end
+    local base, frac = value:match("^(%d%d%d%d%-%d%d%-%d%dT%d%d:%d%d:%d%d)%.?(%d*)Z$")
+    if not base then return value end
+    return base .. "." .. (frac .. "000000000"):sub(1, 9) .. "Z"
+end
+
 local function latest_recorded_at(book_id, progress_snapshot)
     if type(progress_snapshot) ~= "table" then return nil, nil end
     local best_time
     local function consider(entry)
-        local value = type(entry) == "table" and type(entry.recorded_at) == "string"
-            and entry.recorded_at ~= "" and entry.recorded_at or nil
+        local value = type(entry) == "table" and normalize_utc_timestamp(entry.recorded_at) or nil
         if value and (not best_time or value > best_time) then best_time = value end
     end
     consider(progress_snapshot.pending and progress_snapshot.pending[book_id])
