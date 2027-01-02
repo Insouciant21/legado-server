@@ -1334,6 +1334,12 @@ msgstr "其他设备"
 msgid "Newer reading progress synced from %1:\n%2\n\nJump to this position?"
 msgstr "收到来自「%1」的新阅读进度：\n%2\n\n是否跳转到该位置？"
 
+#: plugin/legado-server.koplugin/main.lua:449
+#: plugin/legado-server.koplugin/legado_server/reader.lua:625
+#, no-lua-format
+msgid "Reading progress has changed since this prompt appeared."
+msgstr "提示显示后阅读进度已发生变化。"
+
 #: plugin/legado-server.koplugin/main.lua:373
 #, no-lua-format
 msgid "Stay here"

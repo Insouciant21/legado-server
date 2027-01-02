@@ -1310,6 +1310,9 @@ msgstr ""
 msgid "Newer reading progress synced from %1:\n%2\n\nJump to this position?"
 msgstr ""
 
+msgid "Reading progress has changed since this prompt appeared."
+msgstr ""
+
 #: plugin/legado-server.koplugin/main.lua:373
 #, no-lua-format
 msgid "Stay here"

@@ -349,6 +349,7 @@ function Client:sync_v2(known_library, known_progress, known_meta)
         local descriptor = book.epub
         if not self.store:is_null(descriptor) then
             need(type(descriptor) == "table", "invalid v2 published EPUB descriptor")
+            local already_valid = self.store:book_epub_valid(book, false)
             local installed, install_err = self.store:install_book_epub(
                 book.book_id,
                 descriptor,
@@ -357,7 +358,7 @@ function Client:sync_v2(known_library, known_progress, known_meta)
                 end
             )
             if not installed then return nil, { code = "epub_failed", message = install_err, retryable = true } end
-            epub_count = epub_count + 1
+            if not already_valid then epub_count = epub_count + 1 end
         end
     end
     for bundle_index, descriptor in ipairs(library.bundles) do
@@ -484,11 +485,14 @@ function Client:sync(known_progress)
         if type(response.books) ~= "table" then return nil, { code = "invalid_sync", message = "sync book list is missing", retryable = false } end
         if type(response.bundles) ~= "table" then return nil, { code = "invalid_sync", message = "sync bundle list is missing", retryable = false } end
         local epub_count = 0
+        local v1_library_changed = response.reset == true
+            or #response.deleted_books > 0 or #response.bundles > 0
         for book_index, book in ipairs(response.books) do
             need(type(book) == "table" and identifier(book.book_id), "invalid published book")
             local descriptor = book.epub
             if not self.store:is_null(descriptor) then
                 need(type(descriptor) == "table", "invalid published EPUB descriptor")
+                local already_valid = self.store:book_epub_valid(book, false)
                 local installed, install_err = self.store:install_book_epub(
                     book.book_id,
                     descriptor,
@@ -499,7 +503,25 @@ function Client:sync(known_progress)
                 if not installed then
                     return nil, { code = "epub_failed", message = install_err, retryable = true }
                 end
-                epub_count = epub_count + 1
+                if not already_valid then
+                    epub_count = epub_count + 1
+                    v1_library_changed = true
+                end
+            end
+            if not v1_library_changed then
+                local existing = self.store:book(book.book_id)
+                local existing_sha = type(existing) == "table" and type(existing.epub) == "table"
+                    and not self.store:is_null(existing.epub) and existing.epub.sha256 or nil
+                local next_sha = not self.store:is_null(descriptor) and descriptor.sha256 or nil
+                if type(existing) ~= "table"
+                        or existing.binding_version ~= book.binding_version
+                        or existing.toc_version ~= book.toc_version
+                        or existing.title ~= book.title
+                        or existing.author ~= book.author
+                        or #(existing.chapters or {}) ~= #(book.chapters or {})
+                        or existing_sha ~= next_sha then
+                    v1_library_changed = true
+                end
             end
         end
         for bundle_index, descriptor in ipairs(response.bundles) do
@@ -527,7 +549,7 @@ function Client:sync(known_progress)
         return {
             synced = true,
             changed = changed,
-            library_changed = changed == true,
+            library_changed = changed == true and v1_library_changed,
             bundles = #response.bundles,
             epubs = epub_count,
             known_conflict_count = known_conflict_count,

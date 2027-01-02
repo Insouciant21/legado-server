@@ -577,7 +577,13 @@ end
 function Reader:preserve_settings(path, book_id)
     local session, ui = self:session(), self.ui
     if not session or session.book_id ~= book_id or not ui.doc_settings then return false end
-    if ui.handleEvent then ui:handleEvent(self.event:new("SaveSettings")) end
+    if self:_file() == path then return false end
+    if ui.handleEvent then
+        local previous = self.suppress_capture
+        self.suppress_capture = true
+        pcall(ui.handleEvent, ui, self.event:new("SaveSettings"))
+        self.suppress_capture = previous
+    end
     local source = ui.doc_settings.data
     if type(source) ~= "table" then return false end
     local target = self.docsettings:open(path)
@@ -613,33 +619,44 @@ function Reader:_open_epub(book, chapter, options, progress)
     }
     if captured then progress = self.store:progress_snapshot() end
     local remote_progress = remote_progress_for(book, progress)
-    local base_progress_version = options.prefer_remote
-        and (remote_progress and type(remote_progress.progress_version) == "string"
-            and remote_progress.progress_version or nil)
-        or observed_progress_version(book, progress, self.store, self.device_id)
-    if options.prefer_remote then
+    if options.prefer_remote and options.expected_progress_version then
+        if not remote_progress or remote_progress.progress_version ~= options.expected_progress_version then
+            return nil, _("Reading progress has changed since this prompt appeared.")
+        end
+    end
+    local base_progress_version
+    if type(options.keep_position) == "table" then
+        base_progress_version = type(options.keep_position.base_progress_version) == "string"
+            and options.keep_position.base_progress_version or nil
+        restore.chapter_progress = fraction(options.keep_position.chapter_progress) or 0
+    elseif options.prefer_remote then
+        base_progress_version = remote_progress and type(remote_progress.progress_version) == "string"
+            and remote_progress.progress_version or nil
         if remote_progress and remote_progress.chapter_id == chapter.chapter_id then
             restore.chapter_progress = fraction(remote_progress.chapter_progress) or 0
         end
-    elseif not options.from_start then
-        local pending = progress and progress.pending[book.book_id]
-        local local_progress = local_progress_for(book, progress)
-        local version = progress and progress.versions[book.book_id]
-        if pending and pending.binding_version == book.binding_version and pending.chapter_id == chapter.chapter_id then
-            restore.chapter_progress = pending.chapter_progress
-            if type(local_progress) == "table" and local_progress.chapter_id == chapter.chapter_id then
+    else
+        base_progress_version = observed_progress_version(book, progress, self.store, self.device_id)
+        if not options.from_start then
+            local pending = progress and progress.pending[book.book_id]
+            local local_progress = local_progress_for(book, progress)
+            local version = progress and progress.versions[book.book_id]
+            if pending and pending.binding_version == book.binding_version and pending.chapter_id == chapter.chapter_id then
+                restore.chapter_progress = pending.chapter_progress
+                if type(local_progress) == "table" and local_progress.chapter_id == chapter.chapter_id then
+                    restore.local_position = local_progress.local_position
+                end
+            elseif options.resume and local_progress and local_progress.chapter_id == chapter.chapter_id
+                    and remote_progress and remote_progress.chapter_id == chapter.chapter_id
+                    and matches_remote(version, local_progress, remote_progress) then
+                restore.chapter_progress = local_progress.chapter_progress
+                restore.local_position = local_progress.local_position
+            elseif options.resume and remote_progress and remote_progress.chapter_id == chapter.chapter_id then
+                restore.chapter_progress = fraction(remote_progress.chapter_progress) or 0
+            elseif options.resume and local_progress and local_progress.chapter_id == chapter.chapter_id then
+                restore.chapter_progress = local_progress.chapter_progress
                 restore.local_position = local_progress.local_position
             end
-        elseif options.resume and local_progress and local_progress.chapter_id == chapter.chapter_id
-                and remote_progress and remote_progress.chapter_id == chapter.chapter_id
-                and matches_remote(version, local_progress, remote_progress) then
-            restore.chapter_progress = local_progress.chapter_progress
-            restore.local_position = local_progress.local_position
-        elseif options.resume and remote_progress and remote_progress.chapter_id == chapter.chapter_id then
-            restore.chapter_progress = fraction(remote_progress.chapter_progress) or 0
-        elseif options.resume and local_progress and local_progress.chapter_id == chapter.chapter_id then
-            restore.chapter_progress = local_progress.chapter_progress
-            restore.local_position = local_progress.local_position
         end
     end
     local already_open = self:_file() == path
@@ -678,7 +695,6 @@ function Reader:_open_epub(book, chapter, options, progress)
     self.title_index = nil
     self.active = session
     self.last_saved = nil
-    self:preserve_settings(path, book.book_id)
     if already_open then
         self.restore_in_progress = path
         self.scheduler:nextTick(function()
@@ -694,15 +710,18 @@ function Reader:_open_epub(book, chapter, options, progress)
             end
             self:page_changed()
         end)
-    elseif self.ui.document and type(self.ui.switchDocument) == "function" then
-        self.ui:switchDocument(path, true, nil, provider)
-    elseif type(self.ui.showReader) == "function" then
-        self.ui:showReader(path, provider, true)
-    elseif type(self.ui.openFile) == "function" then
-        self.ui:openFile(path, provider)
     else
-        pending_restore = nil
-        return nil, _("KOReader cannot open this document.")
+        self:preserve_settings(path, book.book_id)
+        if self.ui.document and type(self.ui.switchDocument) == "function" then
+            self.ui:switchDocument(path, true, nil, provider)
+        elseif type(self.ui.showReader) == "function" then
+            self.ui:showReader(path, provider, true)
+        elseif type(self.ui.openFile) == "function" then
+            self.ui:openFile(path, provider)
+        else
+            pending_restore = nil
+            return nil, _("KOReader cannot open this document.")
+        end
     end
     return true, path
 end
@@ -751,6 +770,11 @@ function Reader:_open_book(book, lua_position, options)
     if captured then progress = self.store:progress_snapshot() end
     local restore
     local remote_progress = remote_progress_for(book, progress)
+    if options.prefer_remote and options.expected_progress_version then
+        if not remote_progress or remote_progress.progress_version ~= options.expected_progress_version then
+            return nil, _("Reading progress has changed since this prompt appeared.")
+        end
+    end
     local base_progress_version = options.prefer_remote
         and (remote_progress and type(remote_progress.progress_version) == "string"
             and remote_progress.progress_version or nil)
@@ -845,7 +869,7 @@ function Reader:measure()
 end
 
 function Reader:capture()
-    if not self.device_id then return false end
+    if not self.device_id or self.suppress_capture then return false end
     local session = self:session()
     if not session or has_pending_restore(session) or self.restore_in_progress == session.path then
         return false
