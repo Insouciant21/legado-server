@@ -131,6 +131,9 @@ end
 function ShelfRows:onSwipePage(args, gesture)
     if type(self.on_page_delta) ~= "function" then return false end
     local direction = gesture and gesture.direction
+    if type(direction) == "string" and type(BD.flipDirectionIfMirroredUILayout) == "function" then
+        direction = BD.flipDirectionIfMirroredUILayout(direction)
+    end
     if direction == "west" or direction == "north" then
         return self.on_page_delta(1)
     elseif direction == "east" or direction == "south" then

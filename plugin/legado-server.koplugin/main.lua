@@ -84,7 +84,7 @@ local function finish_automatic(kind, result, worker_generation)
         if type(result.synced_at) == "string" and result.synced_at ~= "" then
             task.last_sync_at = result.synced_at
         end
-        if active_plugin and active_bookshelf and result.idle == false then
+        if active_plugin and active_bookshelf then
             active_plugin:refreshOpenBookshelf()
         end
         if result.idle and active_plugin and not active_plugin.ui.document then
@@ -141,6 +141,15 @@ local function parse_utc_like(value)
     })
 end
 
+local function local_epoch_from_utc(value)
+    local as_local = parse_utc_like(value)
+    if not as_local then return nil end
+    local utc_ref = os.date("!*t", as_local)
+    utc_ref.isdst = false
+    local offset = os.difftime(as_local, os.time(utc_ref))
+    return as_local + offset
+end
+
 local function format_relative_time(utc_iso, now_utc_like)
     local ts = parse_utc_like(utc_iso)
     if not ts then return nil end
@@ -153,7 +162,8 @@ local function format_relative_time(utc_iso, now_utc_like)
     if diff < 86400 then return T(_("%1h ago"), math.floor(diff / 3600)) end
     if diff < 172800 then return _("Yesterday") end
     if diff < 7 * 86400 then return T(_("%1d ago"), math.floor(diff / 86400)) end
-    return utc_iso:sub(1, 10)
+    local local_ts = local_epoch_from_utc(utc_iso)
+    return local_ts and os.date("%Y-%m-%d", local_ts) or utc_iso:sub(1, 10)
 end
 
 local function format_bytes(bytes)
@@ -1367,12 +1377,13 @@ end
 function Plugin:saveBookshelfPreferences(group, sort_mode)
     if not self.store then return end
     local current = self.settings or {}
-    local current_group = current.shelf_group or "reading"
+    local group_changed = group ~= nil and group ~= current.shelf_group
     local current_sort = current.shelf_sort or "recent"
-    if current_group == group and current_sort == sort_mode then return end
+    local sort_changed = sort_mode ~= nil and sort_mode ~= current_sort
+    if not group_changed and not sort_changed then return end
     local saved = self.store:update_settings(function(settings)
-        settings.shelf_group = group
-        settings.shelf_sort = sort_mode
+        if group_changed then settings.shelf_group = group end
+        if sort_changed then settings.shelf_sort = sort_mode end
     end)
     if saved then self.settings = saved end
 end

@@ -276,6 +276,16 @@ local function promptShelfSearch(shelf)
     dialog:onShowKeyboard()
 end
 
+local function effectiveDefaultGroup(shelf, groups)
+    local preferred = normalizeGroup(shelf.preferred_group)
+    if not shelf.has_explicit_group
+            and #(groups and groups[preferred] or {}) == 0
+            and #(groups and groups.all or {}) > 0 then
+        return "all"
+    end
+    return preferred
+end
+
 local function initShelfState(shelf)
     if not shelf.all_items_by_group then
         shelf.all_items_by_group = shelf.items_by_group
@@ -283,6 +293,9 @@ local function initShelfState(shelf)
     shelf.selected_group = normalizeGroup(shelf.selected_group)
     if not shelf.preferred_group then
         shelf.preferred_group = shelf.selected_group
+    end
+    if shelf.has_explicit_group == nil then
+        shelf.has_explicit_group = not shelf.using_default_group
     end
     shelf.sort_mode = normalizeSort(shelf.sort_mode)
     shelf.search_query = type(shelf.search_query) == "string" and shelf.search_query:match("^%s*(.-)%s*$") or ""
@@ -292,10 +305,8 @@ local function initShelfState(shelf)
     else
         shelf.items_by_group = prepareGroups(shelf.all_items_by_group, shelf.sort_mode, shelf.search_query)
     end
-    if shelf.using_default_group and not shelf._fallback_applied and shelf.search_query == ""
-            and #shelf.items_by_group[shelf.selected_group] == 0
-            and #shelf.items_by_group.all > 0 then
-        shelf.selected_group = "all"
+    if not shelf._fallback_applied and shelf.search_query == "" then
+        shelf.selected_group = effectiveDefaultGroup(shelf, shelf.items_by_group)
     end
     shelf._fallback_applied = true
 end
@@ -304,7 +315,7 @@ local function flushPreferences(shelf)
     if shelf._prefs_flushed or shelf._resizing then return end
     shelf._prefs_flushed = true
     if type(shelf.on_preferences_changed) == "function" then
-        shelf.on_preferences_changed(shelf.preferred_group or shelf.selected_group, shelf.sort_mode)
+        shelf.on_preferences_changed(shelf.has_explicit_group and shelf.preferred_group or nil, shelf.sort_mode)
     end
 end
 
@@ -343,6 +354,7 @@ if not Device:isTouchDevice() then
     function Bookshelf:selectGroup(name)
         if selectTab(self, name) then
             self.preferred_group = name
+            self.has_explicit_group = true
             self:switchItemTable(nil, self.items_by_group[name])
         end
     end
@@ -360,7 +372,7 @@ if not Device:isTouchDevice() then
         self.search_query = query
         local prepared = prepareGroups(self.all_items_by_group, self.sort_mode, query)
         if query == "" then
-            self.selected_group = normalizeGroup(self.preferred_group)
+            self.selected_group = effectiveDefaultGroup(self, prepared)
         elseif #prepared[self.selected_group] == 0 then
             self.selected_group = "all"
         end
@@ -404,6 +416,8 @@ local function makeFooter(shelf, width)
             text = "«",
             width = nav_w,
             height = height,
+            padding_v = 0,
+            margin = 0,
             bordersize = 0,
             radius = 0,
             enabled = page > 1,
@@ -414,6 +428,8 @@ local function makeFooter(shelf, width)
             text = "‹",
             width = nav_w,
             height = height,
+            padding_v = 0,
+            margin = 0,
             bordersize = 0,
             radius = 0,
             enabled = page > 1,
@@ -424,6 +440,8 @@ local function makeFooter(shelf, width)
             text = T(_("Page %1 of %2"), page, total),
             width = info_w,
             height = height,
+            padding_v = 0,
+            margin = 0,
             bordersize = 0,
             radius = 0,
             enabled = total > 1,
@@ -434,6 +452,8 @@ local function makeFooter(shelf, width)
             text = "›",
             width = nav_w,
             height = height,
+            padding_v = 0,
+            margin = 0,
             bordersize = 0,
             radius = 0,
             enabled = page < total,
@@ -444,6 +464,8 @@ local function makeFooter(shelf, width)
             text = "»",
             width = nav_w,
             height = height,
+            padding_v = 0,
+            margin = 0,
             bordersize = 0,
             radius = 0,
             enabled = page < total,
@@ -479,7 +501,9 @@ function Bookshelf:init()
     meta_sample:free()
 
     self.header_height = header:getSize().h
-    self.footer_height = Size.item.height_default
+    local sample_footer = makeFooter(self, self.dimen.w)
+    self.footer_height = math.max(Size.item.height_default, sample_footer:getSize().h)
+    sample_footer:free()
     self.viewport_height = math.max(self.row_height, self.dimen.h - self.header_height - self.footer_height)
     self.items_per_page = math.max(1, math.floor(self.viewport_height / self.row_height))
     self.page = math.max(1, math.min(self.page or 1, self:totalPages()))
@@ -612,6 +636,7 @@ end
 function Bookshelf:selectGroup(name)
     if not selectTab(self, name) then return end
     self.preferred_group = name
+    self.has_explicit_group = true
     self.page = 1
     self:populateList()
     UIManager:setDirty(self, "ui", self.dimen)
@@ -632,7 +657,7 @@ function Bookshelf:setSearchQuery(query)
     self.page = 1
     local prepared = prepareGroups(self.all_items_by_group, self.sort_mode, query)
     if query == "" then
-        self.selected_group = normalizeGroup(self.preferred_group)
+        self.selected_group = effectiveDefaultGroup(self, prepared)
     elseif #prepared[self.selected_group] == 0 then
         self.selected_group = "all"
     end

@@ -95,6 +95,18 @@ local function local_progress_for(book, snapshot)
     verified.binding_version = book.binding_version
     return verified
 end
+local function observed_progress_version(book, snapshot)
+    local remote = remote_progress_for(book, snapshot)
+    if remote and type(remote.progress_version) == "string" then
+        return remote.progress_version
+    end
+    local version = snapshot and snapshot.versions and snapshot.versions[book.book_id]
+    if type(version) == "table" and type(version.progress_version) == "string"
+            and (version.binding_version == nil or version.binding_version == book.binding_version) then
+        return version.progress_version
+    end
+    return nil
+end
 local function xpointer_fragment(value)
     return type(value) == "string" and tonumber(value:match("/DocFragment%[(%d+)%]")) or nil
 end
@@ -566,13 +578,13 @@ function Reader:_open_epub(book, chapter, options, progress)
         chapter_index = chapter.chapter_index,
         chapter_progress = 0,
     }
-    local remote_progress
+    if captured then progress = self.store:progress_snapshot() end
+    local remote_progress = remote_progress_for(book, progress)
+    local base_progress_version = observed_progress_version(book, progress)
     if not options.from_start then
-        if captured then progress = self.store:progress_snapshot() end
         local pending = progress and progress.pending[book.book_id]
         local local_progress = local_progress_for(book, progress)
         local version = progress and progress.versions[book.book_id]
-        remote_progress = remote_progress_for(book, progress)
         if pending and pending.binding_version == book.binding_version and pending.chapter_id == chapter.chapter_id then
             restore.chapter_progress = pending.chapter_progress
             if type(local_progress) == "table" and local_progress.chapter_id == chapter.chapter_id then
@@ -603,7 +615,7 @@ function Reader:_open_epub(book, chapter, options, progress)
         chapter_id = chapter.chapter_id,
         chapter_index = chapter.chapter_index,
         chapters = chapter_snapshot(book),
-        base_progress_version = remote_progress and remote_progress.progress_version or nil,
+        base_progress_version = base_progress_version,
         path = path,
     }
     local saved, save_err = self.store:save_artifact_session(session)
@@ -666,7 +678,7 @@ end
 
 function Reader:_open_book(book, lua_position, options)
     local book_id = book.book_id
-    local progress = not options.from_start and self.store:progress_snapshot() or false
+    local progress = self.store:progress_snapshot() or false
     if lua_position == nil and options.resume then
         local resume = self:reading_progress(book, nil, progress)
         if not resume then return nil, _("No chapters have been published yet.") end
@@ -686,16 +698,16 @@ function Reader:_open_book(book, lua_position, options)
     local captured, capture_err = self:capture()
     if captured == nil then return nil, capture_err end
     self:preserve_settings(path, book_id)
+    if captured then progress = self.store:progress_snapshot() end
     local restore
-    local remote_progress
+    local remote_progress = remote_progress_for(book, progress)
+    local base_progress_version = observed_progress_version(book, progress)
     if options.from_start then
         restore = { chapter_progress = 0 }
     else
-        if captured then progress = self.store:progress_snapshot() end
         local pending = progress and progress.pending[book_id]
         local local_progress = local_progress_for(book, progress)
         local version = progress and progress.versions[book_id]
-        remote_progress = remote_progress_for(book, progress)
         if pending and pending.binding_version == book.binding_version and pending.chapter_id == chapter.chapter_id then
             restore = { chapter_progress = pending.chapter_progress }
         elseif local_progress and local_progress.chapter_id == chapter.chapter_id
@@ -711,7 +723,7 @@ function Reader:_open_book(book, lua_position, options)
     end
     local saved, save_err = self.store:save_reader_state{
         book_id = book_id, chapter_id = chapter.chapter_id, chapter_index = chapter.chapter_index,
-        binding_version = book.binding_version, base_progress_version = remote_progress and remote_progress.progress_version or nil,
+        binding_version = book.binding_version, base_progress_version = base_progress_version,
         content_hash = chapter.content_hash, path = path,
     }
     if not saved then
