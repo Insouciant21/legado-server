@@ -908,6 +908,9 @@ function Store:collect_deferred_artifacts()
                 local current = book and not self:is_null(book.epub) and self:epub_path(id, book.epub)
                 if current == path or ((book or err == "published book is not available locally")
                         and self.fs:remove(path)) then
+                    if not book and err == "published book is not available locally" then
+                        pcall(self.fs.rmdir, self.fs, self.root .. "/shelf/" .. Digest.hex(id))
+                    end
                     deferred[path] = nil
                     changed = true
                 end
@@ -925,6 +928,9 @@ function Store:_cleanup_dir_artifacts(dir, active_name, previous_descriptor)
                 if type(name) == "string" and name ~= active_name and is_managed_artifact_name(name) then
                     pcall(self._retire_artifact, self, dir .. "/" .. name)
                 end
+            end
+            if active_name == nil and type(self.fs.rmdir) == "function" then
+                pcall(self.fs.rmdir, self.fs, dir)
             end
             return
         end
@@ -946,6 +952,9 @@ function Store:_cleanup_dir_artifacts(dir, active_name, previous_descriptor)
             local stale_part = stale .. ".part"
             if self.fs:exists(stale_part) then pcall(self._retire_artifact, self, stale_part) end
         end
+    end
+    if active_name == nil and type(self.fs.rmdir) == "function" then
+        pcall(self.fs.rmdir, self.fs, dir)
     end
 end
 
@@ -1021,6 +1030,32 @@ function Store:_record_epub_verification(book_id, descriptor, path, verified_sta
         -- Keep this worker's staged editions through validation, even if
         -- the reader has refreshed an older edition on disk in the meantime.
         self:_epub_verifications()[book_id] = entry
+        return true
+    end)
+end
+
+function Store:_prune_epub_verifications(active_books)
+    if type(active_books) ~= "table" then return end
+    return self.fs:with_lock(self.root .. "/verify.lock", function()
+        if not self.fs:exists(self.root .. "/epub-verifications.json") then return true end
+        local verified = self:_load("epub-verifications", {})
+        local changed = false
+        for book_id in pairs(verified) do
+            if active_books[book_id] == nil then
+                verified[book_id] = nil
+                changed = true
+            end
+        end
+        if changed then
+            need(self:_save("epub-verifications", verified))
+            if self._epub_verifications_cache then
+                for book_id in pairs(self._epub_verifications_cache) do
+                    if active_books[book_id] == nil then
+                        self._epub_verifications_cache[book_id] = nil
+                    end
+                end
+            end
+        end
         return true
     end)
 end
@@ -1413,6 +1448,9 @@ function Store:apply_sync(response)
         if response.reset then
             self:_cleanup_unreferenced_shelf_dirs(next_state.books)
         end
+        if response.reset or #response.deleted_books > 0 then
+            pcall(self._prune_epub_verifications, self, next_state.books)
+        end
         -- The old cursor deliberately remains until the server has accepted
         -- this exact ack. A crash between activation and ack is recoverable.
         return true, true
@@ -1557,6 +1595,9 @@ function Store:apply_v2_library(response, confirmed_stream)
         end
         if response.reset then
             self:_cleanup_unreferenced_shelf_dirs(next_state.books, shelf_dirs)
+        end
+        if response.reset or #response.deleted_books > 0 then
+            pcall(self._prune_epub_verifications, self, next_state.books)
         end
         return true, true
     end)
@@ -1789,6 +1830,7 @@ function Store:queue_progress(device_id, event, local_position)
             chapter_id = queued.chapter_id, chapter_index = queued.chapter_index,
             chapter_progress = queued.chapter_progress, device_seq = queued.device_seq,
             binding_version = queued.binding_version,
+            recorded_at = queued.recorded_at,
             local_position = local_position,
         }
         self:_save("progress", data)
@@ -1864,6 +1906,32 @@ function Store:clear_conflict_check_needed()
             if data.conflict_check_needed ~= true then return true end
             data.conflict_check_needed = nil
             need(self:_save("progress", data))
+            return true
+        end)
+    end)
+end
+
+function Store:prune_resolved_conflict_receipts(unresolved_conflicts)
+    return checked(function()
+        need(type(unresolved_conflicts) == "table", "invalid progress conflict list")
+        local active_ids = {}
+        for conflict_index, conflict in ipairs(unresolved_conflicts) do
+            if type(conflict) == "table" and identifier(conflict.conflict_id) then
+                active_ids[conflict.conflict_id] = true
+            end
+        end
+        return self:_progress_transaction(function()
+            local data = self:_progress()
+            local changed = false
+            for event_id, receipt in pairs(data.receipts) do
+                local result = type(receipt) == "table" and receipt.result
+                if type(result) == "table" and result.status == "conflict"
+                        and (not identifier(result.conflict_id) or not active_ids[result.conflict_id]) then
+                    data.receipts[event_id] = nil
+                    changed = true
+                end
+            end
+            if changed then need(self:_save("progress", data)) end
             return true
         end)
     end)

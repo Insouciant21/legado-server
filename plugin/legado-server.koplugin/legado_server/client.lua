@@ -597,6 +597,7 @@ function Client:sync_all(options)
             progress_sent = progress.sent,
             progress = progress,
             conflict_count = conflicts and #conflicts or 0,
+            known_conflict_count = synced.known_conflict_count,
             conflicts = conflicts,
             conflicts_checked = not skip_conflicts,
             conflict_check_needed = conflict_check_needed,

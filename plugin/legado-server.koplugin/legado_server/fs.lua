@@ -144,6 +144,11 @@ function FS:remove(path)
     return os.remove(path)
 end
 
+function FS:rmdir(path)
+    if self.lfs.attributes(path, "mode") ~= "directory" then return true end
+    return self.lfs.rmdir(path)
+end
+
 function FS:atomic_write(path, value, should_write)
     return self:with_lock(path .. ".lock", function()
         if should_write and not should_write() then return false end
