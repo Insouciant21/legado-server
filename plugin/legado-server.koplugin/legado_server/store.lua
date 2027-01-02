@@ -885,6 +885,12 @@ function Store:_cleanup_unreferenced_shelf_dirs(active_books, dirs)
     end
 end
 
+-- A forked worker inherits the reader's cache, which can predate a failed
+-- batch. Reload lazily on the first file so idle syncs skip this read.
+function Store:invalidate_epub_verifications()
+    self._epub_verifications_cache = nil
+end
+
 function Store:_epub_verifications()
     if not self._epub_verifications_cache then
         self._epub_verifications_cache = self:_load("epub-verifications", {})

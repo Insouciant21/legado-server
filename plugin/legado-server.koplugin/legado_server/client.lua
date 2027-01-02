@@ -408,6 +408,7 @@ end
 function Client:sync()
     return checked(function()
         assert(self.store, "sync storage is required")
+        self.store:invalidate_epub_verifications()
         local acked, ack_err = self:ack_pending()
         -- The server can prune a pending batch after a restore or restart.
         -- Replace it with a verified full snapshot before advancing the cursor.
