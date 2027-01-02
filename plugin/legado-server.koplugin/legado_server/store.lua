@@ -1670,51 +1670,98 @@ function Store:confirm_resolved_progress(book_id, position, binding_version)
     end)
 end
 
-function Store:prepare_progress_event()
-    return self:_progress_transaction(function()
-        local data = self:_progress()
-        local event = data.pending[1]
-        if not event then return nil end
+local function progress_payload(self, event)
+    local prepared = copy(event)
+    prepared.wire = nil
+    prepared.base_progress_version = event.wire.base_progress_version
+    if self:is_null(prepared.base_progress_version) then prepared.base_progress_version = self.json.null end
+    return prepared
+end
 
-        if type(event.wire) ~= "table" then
-            event.wire = {
-                attempted = false,
-                legacy = true,
-                original_base_progress_version = self:is_null(event.base_progress_version)
-                    and self.json.null or event.base_progress_version,
-            }
+local function prepare_progress_event(self, data, event)
+    if type(event.wire) ~= "table" then
+        event.wire = {
+            attempted = false,
+            legacy = true,
+            original_base_progress_version = self:is_null(event.base_progress_version)
+                and self.json.null or event.base_progress_version,
+        }
+    end
+
+    if not event.wire.attempted then
+        local original = event.wire.original_base_progress_version
+        if self:is_null(original) then original = self.json.null end
+        local prepared_base = original
+        local version = data.versions[event.book_id]
+        local version_binding_matches = version and (version.binding_version == nil
+            or version.binding_version == event.binding_version)
+        local version_anchor = version and version.base_progress_version
+        if self:is_null(version_anchor) then version_anchor = self.json.null end
+        if version_binding_matches and version_anchor == original then
+            prepared_base = version.progress_version
         end
+        event.wire.attempted = true
+        event.wire.base_progress_version = prepared_base
+        return true
+    end
+    return false
+end
 
-        if not event.wire.attempted then
-            local original = event.wire.original_base_progress_version
-            if self:is_null(original) then original = self.json.null end
-            local prepared_base = original
-            local version = data.versions[event.book_id]
-            local version_binding_matches = version and (version.binding_version == nil
-                or version.binding_version == event.binding_version)
-            local version_anchor = version and version.base_progress_version
-            if self:is_null(version_anchor) then version_anchor = self.json.null end
-            if version_binding_matches and version_anchor == original then
-                prepared_base = version.progress_version
+local function record_progress_results(self, data, results)
+    for index, result in ipairs(results) do
+        local event = data.pending[index]
+        need(event and event.event_id == result.event_id, "pending progress changed before acknowledgement")
+        -- Preserve rejected and conflicting candidates with their receipts.
+        -- Advance the local version only for confirmed positions.
+        data.receipts[event.event_id] = { event = event, result = copy(result) }
+        if result.status == "applied" or result.status == "duplicate" then
+            local previous = data.versions[event.book_id]
+            if not previous or newer(event.device_seq, previous.device_seq) then
+                data.versions[event.book_id] = {
+                    device_seq = event.device_seq,
+                    progress_version = result.progress_version,
+                    binding_version = event.binding_version,
+                    base_progress_version = event.base_progress_version or self.json.null,
+                }
             end
-            event.wire.attempted = true
-            event.wire.base_progress_version = prepared_base
-            need(self:_save("progress", data))
         end
+    end
+    self:_compact_progress_receipts(data)
+    for index = 1, #data.pending do
+        data.pending[index] = data.pending[index + #results]
+    end
+end
 
-        local prepared = copy(event)
-        prepared.wire = nil
-        prepared.base_progress_version = event.wire.base_progress_version
-        if self:is_null(prepared.base_progress_version) then prepared.base_progress_version = self.json.null end
-        return prepared
+-- Commit the previous receipts and freeze the next payload in one write.
+-- Reload under the lock so foreground captures during HTTP remain queued.
+function Store:next_progress_batch(limit, results)
+    return checked(function()
+        return self:_progress_transaction(function()
+            local data = self:_progress()
+            local dirty = results ~= nil
+            if results then record_progress_results(self, data, results) end
+
+            local events, seen = self:array(), {}
+            for index = 1, math.min(limit, #data.pending) do
+                local event = data.pending[index]
+                -- A second event for this book may need the first receipt's
+                -- version. Stop here rather than skipping ahead in the queue.
+                if seen[event.book_id] then break end
+                seen[event.book_id] = true
+                if prepare_progress_event(self, data, event) then dirty = true end
+                events[index] = progress_payload(self, event)
+            end
+            if dirty then need(self:_save("progress", data)) end
+            return events
+        end)
     end)
 end
 
-function Store:retry_progress_original_payload(event_id, error_code)
+function Store:retry_progress_original_payload(index, event_id, error_code)
     return self:_progress_transaction(function()
         need(error_code == "idempotency_key_reused", "progress wire payload cannot be replaced")
         local data = self:_progress()
-        local event = data.pending[1]
+        local event = data.pending[index]
         need(event and event.event_id == event_id and type(event.wire) == "table", "pending progress changed during retry")
         local original = event.wire.original_base_progress_version
         if self:is_null(original) then original = self.json.null end
@@ -1722,34 +1769,7 @@ function Store:retry_progress_original_payload(event_id, error_code)
         event.wire.base_progress_version = original
         event.wire.original_payload_retried = true
         need(self:_save("progress", data))
-        return true
-    end)
-end
-
-function Store:record_progress_result(result)
-    return checked(function()
-        return self:_progress_transaction(function()
-            local data = self:_progress()
-            local event = data.pending[1]
-            need(event and event.event_id == result.event_id, "pending progress changed before acknowledgement")
-            -- Preserve rejected and conflicting candidates with their receipts.
-            -- Advance the local version only for confirmed positions.
-            data.receipts[event.event_id] = { event = event, result = copy(result) }
-            if result.status == "applied" or result.status == "duplicate" then
-                local previous = data.versions[event.book_id]
-                if not previous or newer(event.device_seq, previous.device_seq) then
-                    data.versions[event.book_id] = {
-                        device_seq = event.device_seq,
-                        progress_version = result.progress_version,
-                        binding_version = event.binding_version,
-                        base_progress_version = event.base_progress_version or self.json.null,
-                    }
-                end
-            end
-            self:_compact_progress_receipts(data)
-            table.remove(data.pending, 1)
-            return self:_save("progress", data)
-        end)
+        return progress_payload(self, event)
     end)
 end
 

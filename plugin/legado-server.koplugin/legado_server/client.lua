@@ -532,56 +532,76 @@ function Client:sync_all()
     end)
 end
 
-function Client:_send_progress_event(event)
-    local payload = self.json.array and self.json.array() or {}
-    payload[1] = event
-    local response, err = self:_request("POST", "/api/v1/progress", { events = payload })
-    if not response then return nil, err end
-
-    -- Each request carries exactly one persisted event. Never accept a receipt
-    -- for another queued event, even if its ID is otherwise valid.
-    local results = response.results
-    local result = type(results) == "table" and results[1]
-    if type(result) ~= "table" or #results ~= 1 or result.event_id ~= event.event_id then
-        return nil, { code = "invalid_json", message = "unexpected progress acknowledgement" }
-    end
-    local no_error = self.store:is_null(result.error_code)
-    local no_conflict = self.store:is_null(result.conflict_id)
+local function valid_progress_result(store, result)
+    local no_error = store:is_null(result.error_code)
+    local no_conflict = store:is_null(result.conflict_id)
     if result.status == "applied" or result.status == "duplicate" then
-        if no_error and no_conflict and identifier(result.progress_version) then return result end
+        if no_error and no_conflict and identifier(result.progress_version) then return true end
     elseif result.status == "conflict" then
         local version = result.progress_version
-        if no_error and identifier(result.conflict_id) and (self.store:is_null(version) or identifier(version)) then
-            return result
+        if no_error and identifier(result.conflict_id) and (store:is_null(version) or identifier(version)) then
+            return true
         end
     elseif result.status == "rejected" then
-        if no_conflict and self.store:is_null(result.progress_version) and identifier(result.error_code) then return result end
+        if no_conflict and store:is_null(result.progress_version) and identifier(result.error_code) then return true end
     end
-    return nil, { code = "invalid_json", message = "invalid progress result" }
+    return false
+end
+
+function Client:_send_progress_batch(events)
+    local response, err = self:_request("POST", "/api/v1/progress", { events = events })
+    if not response then return nil, err end
+    local results = response.results
+    if type(results) ~= "table" or #results ~= #events then
+        return nil, { code = "invalid_json", message = "unexpected progress acknowledgement" }
+    end
+    for index, event in ipairs(events) do
+        local result = results[index]
+        if type(result) ~= "table" or result.event_id ~= event.event_id
+                or not valid_progress_result(self.store, result) then
+            return nil, { code = "invalid_json", message = "invalid progress result" }
+        end
+    end
+    return results
 end
 
 function Client:flush_progress()
     return checked(function()
         local counts = { applied = 0, duplicate = 0, conflict = 0, rejected = 0 }
-        for event_index = 1, 50 do
-            local event, queue_err = self.store:prepare_progress_event()
-            if not event then
-                if queue_err then return nil, { code = "local_state_invalid", message = queue_err, retryable = false } end
-                break
+        local remaining = 50
+        local limit = remaining
+        local events, queue_err = self.store:next_progress_batch(limit)
+        if not events then return nil, { code = "local_state_invalid", message = queue_err, retryable = false } end
+        while #events > 0 do
+            local results, err = self:_send_progress_batch(events)
+            -- Older servers can reject a whole request. Isolate the failing
+            -- event before attempting any change to its persisted payload.
+            if not results and #events > 1 and (err.code == "idempotency_key_reused"
+                    or err.status == 400 or err.status == 413) then
+                limit = 1
+                events = { events[1] }
+                results, err = self:_send_progress_batch(events)
             end
-            local result, err = self:_send_progress_event(event)
-            -- Current servers reject individual events in a successful HTTP
-            -- response. Older servers can return a request-level error instead.
-            local code = result and result.error_code or (err and err.code)
-            if code == "idempotency_key_reused" and self.store:retry_progress_original_payload(event.event_id, code) then
-                local retry = self.store:prepare_progress_event()
-                need(retry and retry.event_id == event.event_id, "pending progress changed during retry")
-                result, err = self:_send_progress_event(retry)
+            if not results and err.code ~= "idempotency_key_reused" then return nil, err end
+            for index, event in ipairs(events) do
+                local code = results and results[index].error_code or (err and err.code)
+                if code == "idempotency_key_reused" then
+                    local retry = self.store:retry_progress_original_payload(index, event.event_id, code)
+                    if retry then
+                        local retried, retry_err = self:_send_progress_batch({ retry })
+                        if not retried then return nil, retry_err end
+                        results = results or {}
+                        results[index] = retried[1]
+                    end
+                end
             end
-            if not result then return nil, err end
-            local saved, save_err = self.store:record_progress_result(result)
-            if not saved then return nil, { code = "local_write_failed", message = save_err, retryable = true } end
-            counts[result.status] = counts[result.status] + 1
+            if not results then return nil, err end
+            remaining = remaining - #results
+            events, queue_err = self.store:next_progress_batch(math.min(limit, remaining), results)
+            if not events then return nil, { code = "local_write_failed", message = queue_err, retryable = true } end
+            for index, result in ipairs(results) do
+                counts[result.status] = counts[result.status] + 1
+            end
         end
         counts.sent = counts.applied + counts.duplicate
         return counts
