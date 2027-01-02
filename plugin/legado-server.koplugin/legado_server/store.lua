@@ -240,12 +240,12 @@ function Store:forget_server_pairing()
     end)
 end
 
-function Store:reader_state()
-    return checked(function() return self:_load("reader", {}) end)
+function Store:reader_state(document_path)
+    return checked(function() return require("legado_server/reader_snapshot").load(self, document_path) end)
 end
 
 function Store:save_reader_state(state)
-    return checked(function() return self:_save("reader", state) end)
+    return checked(function() return require("legado_server/reader_snapshot").save(self, state) end)
 end
 
 -- Older embedded positions can have only a chapter ID. Resolve it while

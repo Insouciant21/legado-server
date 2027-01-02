@@ -1242,18 +1242,7 @@ function Plugin:showChapters(book_id, parent_menu)
     local current = self.reader:current_position(book)
     local current_id = current and book.chapters[current].chapter_id
     local binding_version = book.binding_version
-    local items = {}
-    for lua_position, chapter in ipairs(book.chapters) do
-        local availability = chapter.status == "ready" and _("Offline") or _("Pending download")
-        items[#items + 1] = {
-            text = chapter.title,
-            mandatory = current == lua_position
-                and T(_("Current · %1"), availability) or availability,
-            chapter_id = chapter.chapter_id,
-            bold = current == lua_position,
-        }
-    end
-    items.current = current
+    local items = MenuPage.chapterItems(book.chapters, current)
     local menu = MenuPage:new{
         title = book.title .. "\n" .. _("Table of Contents"),
         item_table = items,
