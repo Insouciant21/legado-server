@@ -60,7 +60,7 @@ function Snapshot.load(store, document_path)
             state.chapters = chapters
         else
             -- Reader:ready can repair from a matching published version.
-            state.chapter_snapshot = nil
+            state.chapter_snapshot = false
         end
     end
     return state
@@ -87,7 +87,8 @@ function Snapshot.save(store, state)
     end
     local loaded, old = pcall(store._load, store, "reader", {})
     local ref = loaded and old.chapter_snapshot
-    if type(ref) ~= "table" or ref.id ~= id or ref.count ~= #state.chapters
+    -- A failed decode invalidates reuse even if the stored digest matches.
+    if state.chapter_snapshot == false or type(ref) ~= "table" or ref.id ~= id or ref.count ~= #state.chapters
             or not store.fs:exists(path(store, id))
             or (not state.chapter_snapshot and not pcall(verified_bytes, store, old)) then
         local data = store.json.encode(state.chapters)
