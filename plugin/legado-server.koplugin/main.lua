@@ -20,6 +20,7 @@ local _ = require("gettext")
 local Plugin = InputContainer:extend{ name = "legado_server", is_doc_only = false }
 local AUTO_RETRY_INTERVAL = 30
 local SYNC_META_PERSIST_INTERVAL = 60 * 60
+local REDISCOVERY_COOLDOWN = 5 * 60
 -- KOReader recreates the plugin when switching between the reader and file
 -- manager. Keep one schedule and one worker for the entire KOReader process.
 local automatic_tasks = {
@@ -27,6 +28,7 @@ local automatic_tasks = {
 }
 local active_plugin
 local active_worker = nil
+local network_generation = 0
 
 local function format_duration(seconds)
     seconds = math.max(0, math.floor(tonumber(seconds) or 0))
@@ -54,6 +56,7 @@ local function clear_automatic_failure(kind)
     task.idle_delay = nil
     task.retry_delay = nil
     task.retry_at = nil
+    task.last_rediscovery_at = nil
     task.consecutive_failures = 0
     task.last_error = nil
     task.last_skip_reason = nil
@@ -66,7 +69,7 @@ local function cancel_automatic(task)
     end
 end
 
-local function finish_automatic(kind, result)
+local function finish_automatic(kind, result, worker_generation)
     local task = automatic_tasks[kind]
     if type(result) == "table" and result.cancelled then
         logger.info("Legado server background", kind, "cancelled by user")
@@ -90,6 +93,10 @@ local function finish_automatic(kind, result)
         task.retry_delay = delay
         task.retry_at = time.now() + time.s(delay)
         task.consecutive_failures = (task.consecutive_failures or 0) + 1
+        if type(result) == "table" and result.rediscovery_tried == true
+                and worker_generation == network_generation then
+            task.last_rediscovery_at = time.now()
+        end
         task.last_error = type(result) == "table" and {
             code = result.code,
             message = result.message,
@@ -533,7 +540,7 @@ function Plugin:serverMenuSubtitle()
     return summary.unavailable and _("Unavailable") or summary.server
 end
 
-function Plugin:withServerClient(operation)
+function Plugin:withServerClient(operation, options)
     if not self.store or self.storage_error then return nil, self.storage_error or _("Local storage is unavailable.") end
     local settings, settings_err = self.store:settings()
     if not settings then return nil, settings_err end
@@ -550,7 +557,9 @@ function Plugin:withServerClient(operation)
         }
     end
     local result, err = operation(client_for(settings))
-    if result or type(err) ~= "table" or err.code ~= "network_error" or not settings.server_id then
+    local allow_rediscovery = type(options) ~= "table" or options.allow_rediscovery ~= false
+    if result or type(err) ~= "table" or err.code ~= "network_error" or not settings.server_id
+            or not allow_rediscovery then
         if type(err) == "table" and not err.server_url then err.server_url = settings.server_url end
         return result, err
     end
@@ -644,7 +653,7 @@ function Plugin:run(message, task, finished, options)
             message = type(err) == "table" and err.message or tostring(err or result),
         }
     end
-    local function finish(result)
+    local function finish(result, worker_generation)
         active_worker = nil
         if active_plugin then
             if result and result.ok and active_plugin.store then
@@ -660,7 +669,7 @@ function Plugin:run(message, task, finished, options)
             end
         end
         if automatic_kind then
-            finish_automatic(automatic_kind, result)
+            finish_automatic(automatic_kind, result, worker_generation)
         elseif result and active_plugin == self then
             if not result.ok then
                 self:info(self:error_text(result))
@@ -679,12 +688,14 @@ function Plugin:run(message, task, finished, options)
             end
             return
         end
+        local worker_generation = network_generation
         local worker = {
             kind = automatic_kind or "manual",
             label = label,
             short_label = short_label,
             automatic = automatic_kind ~= nil,
             started_at = time.now(),
+            network_generation = worker_generation,
             server_url = server_url ~= false and server_url or nil,
         }
         active_worker = worker
@@ -696,7 +707,9 @@ function Plugin:run(message, task, finished, options)
             end
         end
         if automatic_kind then
-            worker.handle = Background.run(run_task, finish)
+            worker.handle = Background.run(run_task, function(result)
+                finish(result, worker_generation)
+            end)
             return
         end
         local Trapper = require("ui/trapper")
@@ -792,12 +805,12 @@ function Plugin:canScheduleAutomatic(kind)
         and self.settings[automatic_tasks[kind].setting] ~= false
 end
 
-function Plugin:scheduleAutomatic(kind, delay)
+function Plugin:scheduleAutomatic(kind, delay, replace)
     if not self:canScheduleAutomatic(kind) then return end
     local task = automatic_tasks[kind]
     local when = time.now() + time.s(delay)
     if task.retry_at and when < task.retry_at then when = task.retry_at end
-    if task.callback and task.when <= when then return end
+    if not replace and task.callback and task.when <= when then return end
     cancel_automatic(task)
     -- unschedule() takes the original callback, not schedule()'s return value.
     task.when = when
@@ -851,10 +864,13 @@ local function append_progress_summary(lines, counts, conflicts)
 end
 
 function Plugin:sync(automatic)
+    local last_rediscovery = automatic_tasks.sync.last_rediscovery_at
+    local allow_rediscovery = not automatic or not last_rediscovery
+        or time.to_s(time.since(last_rediscovery)) >= REDISCOVERY_COOLDOWN
     self:run(_("Syncing bookshelf and reading progress…"), function()
         local synced, sync_err = self:withServerClient(function(client)
             return client:sync_all({ automatic = automatic == true })
-        end)
+        end, { allow_rediscovery = allow_rediscovery })
         if not synced then
             if self.store then
                 self.store:record_sync_result(type(sync_err) == "table" and sync_err.message or tostring(sync_err), nil)
@@ -1507,7 +1523,7 @@ function Plugin:onSaveSettings() if self.reader and not active_worker then self.
 function Plugin:onCloseDocument()
     if self.reader and self.reader:session() then
         self.reader:close()
-        self:scheduleAutomatic("sync", 1)
+        self:scheduleAutomatic("sync", 4, true)
     end
 end
 function Plugin:onCloseWidget()
@@ -1518,20 +1534,28 @@ function Plugin:onSuspend()
     self.suspended = true
     if self == active_plugin then
         cancel_automatic(automatic_tasks.sync)
+        if active_worker and active_worker.automatic and active_worker.handle
+                and type(active_worker.handle.cancel) == "function" then
+            active_worker.handle.cancel()
+        end
     end
     if self.reader then self.reader:close() end
 end
 function Plugin:onResume()
     self.suspended = false
+    network_generation = network_generation + 1
     automatic_tasks.sync.offline_delay = nil
     automatic_tasks.sync.idle_delay = nil
+    automatic_tasks.sync.last_rediscovery_at = nil
     self:scheduleAutomatic("sync", 2)
 end
 function Plugin:onNetworkConnected()
     if self ~= active_plugin then return end
+    network_generation = network_generation + 1
     for kind, task in pairs(automatic_tasks) do
         task.retry_at, task.retry_delay = nil, nil
         task.idle_delay, task.offline_delay = nil, nil
+        task.last_rediscovery_at = nil
         task.last_skip_reason = nil
         self:scheduleAutomatic(kind, 2)
     end
