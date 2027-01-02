@@ -220,6 +220,7 @@ function Store:forget_server_pairing()
         state.last_sync_error = nil
         state.conflict_count = 0
         state.conflicts = self:array()
+        state.v1_groups_active = nil
         state.v2_library = { cursor = nil, pending_ack = nil, last_sync_id = nil }
         need(self:_save("state", state))
         need(self:save_shelf_reading_groups(nil))
@@ -234,6 +235,7 @@ function Store:forget_server_pairing()
             progress.versions = {}
             progress.remote_positions = {}
             progress.shelf_groups = {}
+            progress.conflict_check_needed = nil
             progress.v2_sync = { cursor = nil, pending_ack = nil, last_sync_id = nil }
             need(self:_save("progress", progress))
         end)
@@ -393,6 +395,7 @@ function Store:_sync_meta_from_state(state, metadata)
         last_sync_error = state.last_sync_error,
         conflict_count = state.conflict_count or 0,
         conflicts = copy(state.conflicts or self:array()),
+        v1_groups_active = state.v1_groups_active == true or nil,
         v2_library = copy(state.v2_library or { cursor = nil, pending_ack = nil, last_sync_id = nil }),
     }
 end
@@ -416,6 +419,7 @@ function Store:_apply_sync_meta(state, meta)
     state.last_sync_error = meta.last_sync_error
     state.conflict_count = meta.conflict_count or 0
     state.conflicts = copy(meta.conflicts or self:array())
+    state.v1_groups_active = meta.v1_groups_active == true or nil
     state.v2_library = copy(meta.v2_library or state.v2_library or { cursor = nil, pending_ack = nil, last_sync_id = nil })
     return state
 end
@@ -596,6 +600,22 @@ function Store:book_summaries()
     end)
 end
 
+function Store:has_shelf_reading_groups()
+    return self.fs:exists(self.root .. "/shelf-reading-groups.json")
+end
+
+function Store:mark_v1_groups_active(active)
+    return checked(function()
+        local flag = active == true or nil
+        local meta, err = self:_sync_meta()
+        need(meta, err)
+        if meta.v1_groups_active == flag then return true end
+        meta.v1_groups_active = flag
+        need(self:_save("sync-meta", meta))
+        return true
+    end)
+end
+
 function Store:shelf_reading_groups()
     return checked(function() return self:_load("shelf-reading-groups") end)
 end
@@ -624,8 +644,11 @@ function Store:save_shelf_reading_groups(groups)
                 end
             end
         end
-        if changed then return self:_save("shelf-reading-groups", groups) end
-        return true
+        if changed then
+            need(self:_save("shelf-reading-groups", groups))
+            return true, true
+        end
+        return true, false
     end)
 end
 
@@ -1319,6 +1342,7 @@ function Store:apply_sync(response)
                 applied_ids[#applied_ids + 1] = bundle.bundle_id
             end
             self:_apply_sync_meta(next_state, meta)
+            next_state.v1_groups_active = true
             next_state.publication_id = response.publication_id
             next_state.pending_ack = { sync_id = response.sync_id, next_cursor = response.next_cursor, applied_bundle_ids = applied_ids }
             -- Reject an oversized V1 batch before committing any resume positions.
@@ -1361,6 +1385,14 @@ function Store:apply_sync(response)
     end)
 end
 
+function Store:_progress_stream_meta(progress)
+    local stream = copy(type(progress.v2_sync) == "table"
+        and progress.v2_sync or { cursor = nil, pending_ack = nil, last_sync_id = nil })
+    stream.shelf_groups = progress.shelf_groups
+    stream.conflict_check_needed = progress.conflict_check_needed == true
+    return stream
+end
+
 function Store:v2_sync_meta(stream)
     return checked(function()
         if stream == "library" then
@@ -1373,11 +1405,7 @@ function Store:v2_sync_meta(stream)
         end
         need(stream == "progress", "invalid synchronization stream")
         local progress = self:_read_progress()
-        progress.v2_sync = type(progress.v2_sync) == "table"
-            and progress.v2_sync or { cursor = nil, pending_ack = nil, last_sync_id = nil }
-        local stream = copy(progress.v2_sync)
-        stream.shelf_groups = progress.shelf_groups
-        return stream
+        return self:_progress_stream_meta(progress)
     end)
 end
 
@@ -1595,7 +1623,7 @@ function Store:pending_ack()
         local ok, failure = pcall(Records.before_ack, self, meta.state_revision, JSON_LIMIT)
         if not ok then return nil, tostring(failure) end
     end
-    return meta.pending_ack, nil, meta.v2_library
+    return meta.pending_ack, nil, meta.v2_library, meta
 end
 
 function Store:confirm_ack(response)
@@ -1674,6 +1702,11 @@ function Store:_read_progress()
     end)
 end
 
+local function same_base_version(store, left, right)
+    if store:is_null(left) and store:is_null(right) then return true end
+    return left == right
+end
+
 function Store:queue_progress(device_id, event, local_position)
     return checked(function()
         return self:_progress_transaction(function()
@@ -1684,17 +1717,40 @@ function Store:queue_progress(device_id, event, local_position)
         local data = self:_progress()
         need(not data.device_id or data.device_id == device_id, "progress belongs to another paired device")
         data.device_id = device_id
-        local queued = copy(event)
-        queued.device_seq = increment(data.device_seq)
-        queued.event_id = Digest.hex(device_id .. ":" .. queued.device_seq)
-        queued.recorded_at = queued.recorded_at or os.date("!%Y-%m-%dT%H:%M:%SZ")
-        queued.wire = {
-            attempted = false,
-            original_base_progress_version = self:is_null(queued.base_progress_version)
-                and self.json.null or queued.base_progress_version,
-        }
-        data.device_seq = queued.device_seq
-        data.pending[#data.pending + 1] = queued
+        local recorded_at = event.recorded_at or os.date("!%Y-%m-%dT%H:%M:%SZ")
+        local queued
+        -- Coalesce with the latest pending event for this book only when it has
+        -- never been frozen for HTTP transmission and shares the same binding
+        -- and base version anchor. Attempted events stay immutable so an in-flight
+        -- upload and idempotency retries keep their exact wire payload.
+        for index = #data.pending, 1, -1 do
+            local existing = data.pending[index]
+            if existing.book_id == event.book_id then
+                if type(existing.wire) == "table" and existing.wire.attempted == false
+                        and existing.binding_version == event.binding_version
+                        and same_base_version(self, existing.wire.original_base_progress_version, event.base_progress_version) then
+                    existing.chapter_id = event.chapter_id
+                    existing.chapter_index = event.chapter_index
+                    existing.chapter_progress = event.chapter_progress
+                    existing.recorded_at = recorded_at
+                    queued = existing
+                end
+                break
+            end
+        end
+        if not queued then
+            queued = copy(event)
+            queued.device_seq = increment(data.device_seq)
+            queued.event_id = Digest.hex(device_id .. ":" .. queued.device_seq)
+            queued.recorded_at = recorded_at
+            queued.wire = {
+                attempted = false,
+                original_base_progress_version = self:is_null(queued.base_progress_version)
+                    and self.json.null or queued.base_progress_version,
+            }
+            data.device_seq = queued.device_seq
+            data.pending[#data.pending + 1] = queued
+        end
         data.positions[queued.book_id] = {
             chapter_id = queued.chapter_id, chapter_index = queued.chapter_index,
             chapter_progress = queued.chapter_progress, device_seq = queued.device_seq,
@@ -1745,11 +1801,12 @@ function Store:sync_status()
     end)
 end
 
-function Store:record_sync_result(error_message, conflicts)
+function Store:record_sync_result(error_message, conflicts, attempted_at)
     return checked(function()
         local meta, meta_err = self:_sync_meta()
         need(meta, meta_err)
-        local attempted_at = os.date("!%Y-%m-%dT%H:%M:%SZ")
+        attempted_at = type(attempted_at) == "string" and attempted_at ~= ""
+            and attempted_at or os.date("!%Y-%m-%dT%H:%M:%SZ")
         meta.last_sync_attempt_at = attempted_at
         if error_message then
             meta.last_sync_error = tostring(error_message)
@@ -1763,6 +1820,18 @@ function Store:record_sync_result(error_message, conflicts)
         end
         need(self:_save("sync-meta", meta))
         return true
+    end)
+end
+
+function Store:clear_conflict_check_needed()
+    return checked(function()
+        return self:_progress_transaction(function()
+            local data = self:_progress()
+            if data.conflict_check_needed ~= true then return true end
+            data.conflict_check_needed = nil
+            need(self:_save("progress", data))
+            return true
+        end)
     end)
 end
 
@@ -1851,7 +1920,9 @@ local function record_progress_results(self, data, results)
         -- Preserve rejected and conflicting candidates with their receipts.
         -- Advance the local version only for confirmed positions.
         data.receipts[event.event_id] = { event = event, result = copy(result) }
-        if result.status == "applied" or result.status == "duplicate" then
+        if result.status == "conflict" then
+            data.conflict_check_needed = true
+        elseif result.status == "applied" or result.status == "duplicate" then
             local previous = data.versions[event.book_id]
             if not previous or newer(event.device_seq, previous.device_seq) then
                 data.versions[event.book_id] = {
@@ -1889,7 +1960,7 @@ function Store:next_progress_batch(limit, results)
                 events[index] = progress_payload(self, event)
             end
             if dirty then need(self:_save("progress", data)) end
-            return events
+            return events, self:_progress_stream_meta(data)
         end)
     end)
 end

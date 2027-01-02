@@ -14,6 +14,9 @@ function Background.run(task, finished)
             local sync = result.result
             status.idle = sync.changed == false and sync.progress_sent == 0 and sync.conflict_count == 0
                 and sync.progress and sync.progress.rejected == 0 and sync.progress.conflict == 0
+            if type(sync.synced_at) == "string" and sync.synced_at ~= "" then
+                status.synced_at = sync.synced_at:sub(1, 64)
+            end
         elseif not result.ok then
             status.code = tostring(result.code or "unknown"):sub(1, 64)
             status.message = tostring(result.message or ""):sub(1, 384)

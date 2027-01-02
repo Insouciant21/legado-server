@@ -19,6 +19,7 @@ local _ = require("gettext")
 
 local Plugin = InputContainer:extend{ name = "legado_server", is_doc_only = false }
 local AUTO_RETRY_INTERVAL = 30
+local SYNC_META_PERSIST_INTERVAL = 60 * 60
 -- KOReader recreates the plugin when switching between the reader and file
 -- manager. Keep one schedule and one worker for the entire KOReader process.
 local automatic_tasks = {
@@ -76,6 +77,9 @@ local function finish_automatic(kind, result)
     if result and result.ok then
         local previous = task.idle_delay or task.interval
         clear_automatic_failure(kind)
+        if type(result.synced_at) == "string" and result.synced_at ~= "" then
+            task.last_sync_at = result.synced_at
+        end
         if result.idle and active_plugin and not active_plugin.ui.document then
             delay = math.min(previous + task.interval, 15 * 60)
             task.idle_delay = delay
@@ -111,6 +115,33 @@ local function local_device_name()
         end
     end
     return "Kindle"
+end
+
+local function parse_utc_like(value)
+    if type(value) ~= "string" then return nil end
+    local year, month, day, hour, minute, second =
+        value:match("^(%d%d%d%d)%-(%d%d)%-(%d%d)T(%d%d):(%d%d):(%d%d)Z$")
+    if not year then return nil end
+    return os.time({
+        year = tonumber(year), month = tonumber(month), day = tonumber(day),
+        hour = tonumber(hour), min = tonumber(minute), sec = tonumber(second),
+        isdst = false,
+    })
+end
+
+local function sync_meta_persist_due(persisted_at, current_at)
+    local previous = parse_utc_like(persisted_at)
+    local current = parse_utc_like(current_at)
+    if not previous or not current then return true end
+    local elapsed = os.difftime(current, previous)
+    return elapsed < 0 or elapsed >= SYNC_META_PERSIST_INTERVAL
+end
+
+local function effective_last_sync_at(persisted)
+    local live = automatic_tasks.sync.last_sync_at
+    if type(persisted) ~= "string" or persisted == "" then return live end
+    if type(live) ~= "string" or live == "" then return persisted end
+    return live > persisted and live or persisted
 end
 
 local function display_sync_time(value)
@@ -469,7 +500,8 @@ function Plugin:mainMenuSummary()
         and T(_("%1 conflicts"), dashboard.conflict_count) or nil
     local sync_error = automatic_tasks.sync.last_error or dashboard.last_sync_error
     local error_badge = sync_error and T(_("Failed: %1"), short_error_label(sync_error)) or nil
-    summary.sync = error_badge or conflicts or pending or display_sync_time(dashboard.last_sync_at)
+    summary.sync = error_badge or conflicts or pending
+        or display_sync_time(effective_last_sync_at(dashboard.last_sync_at))
     summary.sync_center = error_badge or conflicts or pending or _("Up to date")
     self.main_menu_summary = summary
     return summary
@@ -820,20 +852,38 @@ end
 
 function Plugin:sync(automatic)
     self:run(_("Syncing bookshelf and reading progress…"), function()
-        local synced, sync_err = self:withServerClient(function(client) return client:sync_all() end)
+        local synced, sync_err = self:withServerClient(function(client)
+            return client:sync_all({ automatic = automatic == true })
+        end)
         if not synced then
             if self.store then
                 self.store:record_sync_result(type(sync_err) == "table" and sync_err.message or tostring(sync_err), nil)
             end
             return nil, sync_err
         end
-        local saved, save_err = self.store:record_sync_result(nil, synced.conflicts)
-        if not saved then
-            return nil, { code = "local_write_failed", message = save_err, retryable = true }
+        local synced_at = os.date("!%Y-%m-%dT%H:%M:%SZ")
+        local idle = synced.changed == false and synced.progress_sent == 0 and synced.conflict_count == 0
+            and synced.progress and synced.progress.rejected == 0 and synced.progress.conflict == 0
+        local should_persist = not automatic or not idle or synced.had_sync_error
+            or synced.conflicts_checked
+            or not synced.last_sync_at
+            or sync_meta_persist_due(synced.last_sync_at, synced_at)
+        if should_persist then
+            local saved, save_err = self.store:record_sync_result(nil, synced.conflicts, synced_at)
+            if not saved then
+                return nil, { code = "local_write_failed", message = save_err, retryable = true }
+            end
+            if synced.conflict_check_needed and synced.conflicts_checked then
+                pcall(self.store.clear_conflict_check_needed, self.store)
+            end
         end
+        synced.synced_at = synced_at
         return synced
     end, function(result)
         clear_automatic_failure("sync")
+        if type(result.synced_at) == "string" and result.synced_at ~= "" then
+            automatic_tasks.sync.last_sync_at = result.synced_at
+        end
         self:invalidateMainMenuSummary()
         local lines = {}
         local epubs = tonumber(result.epubs) or 0
@@ -865,6 +915,7 @@ function Plugin:sendProgress()
             if not conflicts then return nil, conflict_err end
             local saved, save_err = self.store:record_conflicts(conflicts)
             if not saved then return nil, { code = "local_write_failed", message = save_err, retryable = true } end
+            pcall(self.store.clear_conflict_check_needed, self.store)
             result.conflict_count = #conflicts
             return result
         end)
@@ -927,8 +978,10 @@ function Plugin:showSyncStatus()
     end
     lines[#lines + 1] = T(_("Network: %1"),
         self:isNetworkReady() and _("Wi-Fi connected") or _("Wi-Fi not connected"))
-    lines[#lines + 1] = T(_("Last successful sync: %1"), display_sync_time(status.last_sync_at))
-    if status.last_sync_attempt_at and status.last_sync_attempt_at ~= status.last_sync_at then
+    local last_sync_at = effective_last_sync_at(status.last_sync_at)
+    lines[#lines + 1] = T(_("Last successful sync: %1"), display_sync_time(last_sync_at))
+    if status.last_sync_attempt_at and status.last_sync_attempt_at ~= last_sync_at
+            and (not last_sync_at or status.last_sync_attempt_at > last_sync_at) then
         lines[#lines + 1] = T(_("Last sync attempt: %1"), display_sync_time(status.last_sync_attempt_at))
     end
     lines[#lines + 1] = T(_("Pending progress: %1"), status.pending_progress)
@@ -975,7 +1028,7 @@ function Plugin:showSyncCenter()
     elseif sync_error then
         status_badge = short_error_label(sync_error)
     else
-        status_badge = display_sync_time(status.last_sync_at)
+        status_badge = display_sync_time(effective_last_sync_at(status.last_sync_at))
     end
     items[#items + 1] = {
         text = _("Sync status"),
@@ -1149,6 +1202,7 @@ function Plugin:showConflicts()
             if not conflicts then return nil, err end
             local saved, save_err = self.store:record_conflicts(conflicts)
             if not saved then return nil, { code = "local_write_failed", message = save_err, retryable = true } end
+            pcall(self.store.clear_conflict_check_needed, self.store)
             return conflicts
         end)
     end, function(conflicts)
@@ -1178,6 +1232,7 @@ function Plugin:resolveConflict(conflict, resolution)
             if not conflicts then return nil, conflict_err end
             local saved, save_err = self.store:record_conflicts(conflicts)
             if not saved then return nil, { code = "local_write_failed", message = save_err, retryable = true } end
+            pcall(self.store.clear_conflict_check_needed, self.store)
             return { conflicts = conflicts, resolution = resolution }
         end)
     end, function(result)
@@ -1308,6 +1363,7 @@ function Plugin:pairDiscovered(server)
         end, function()
             self.settings = self.store:settings() or {}
             self.reader.device_id = self.settings.device_id
+            automatic_tasks.sync.last_sync_at = nil
             self:invalidateMainMenuSummary()
             self:info(T(_("Kindle paired with %1."), server.server_name))
             self:scheduleAutomatic("sync", 1)
@@ -1394,6 +1450,7 @@ function Plugin:forgetServer(parent_menu)
             for kind, task in pairs(automatic_tasks) do
                 cancel_automatic(task)
                 clear_automatic_failure(kind)
+                task.last_sync_at = nil
             end
             if self.reader then self.reader.device_id = nil end
             self:invalidateMainMenuSummary()
@@ -1423,6 +1480,7 @@ function Plugin:showPairing()
             self:run(_("Pairing Kindle…"), function() return candidate:pair(code, local_device_name()) end, function()
                 self.settings = self.store:settings() or {}
                 self.reader.device_id = self.settings.device_id
+                automatic_tasks.sync.last_sync_at = nil
                 self:invalidateMainMenuSummary()
                 self:info(_("Kindle paired. Sync published books to begin."))
                 self:scheduleAutomatic("sync", 1)

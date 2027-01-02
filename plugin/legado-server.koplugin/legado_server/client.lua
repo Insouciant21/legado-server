@@ -275,10 +275,10 @@ function Client:download_book_epub(book_id, descriptor, sink, resume_offset)
 end
 
 function Client:ack_pending()
-    local pending, err, library = self.store:pending_ack()
+    local pending, err, library, meta = self.store:pending_ack()
     if not pending then
         if err then return nil, { code = "local_state_invalid", message = err, retryable = false } end
-        return true, nil, library
+        return true, nil, library, meta
     end
     local response, failure = self:_request("POST", "/api/v1/sync/ack", pending)
     if not response then return nil, failure end
@@ -316,10 +316,12 @@ function Client:_capability_headers()
     }
 end
 
-function Client:sync_v2(known_library)
+function Client:sync_v2(known_library, known_progress, known_meta)
+    local recovered_ack = (type(known_library) == "table" and not self.store:is_null(known_library.pending_ack))
+        or (type(known_progress) == "table" and not self.store:is_null(known_progress.pending_ack))
     local library_meta, library_err = self:ack_v2_pending("library", known_library)
     if not library_meta then return nil, library_err end
-    local progress_meta, ack_err = self:ack_v2_pending("progress")
+    local progress_meta, ack_err = self:ack_v2_pending("progress", known_progress)
     if not progress_meta then return nil, ack_err end
     local library_cursor = library_meta.cursor
     local library_path = "/api/v2/sync/library"
@@ -382,27 +384,51 @@ function Client:sync_v2(known_library)
         if not groups_progress_saved then
             return nil, { code = "local_write_failed", message = groups_progress_err, retryable = true }
         end
+        if known_meta and known_meta.v1_groups_active then
+            local cleared, clear_err = self.store:mark_v1_groups_active(false)
+            if not cleared then
+                return nil, { code = "local_write_failed", message = clear_err, retryable = true }
+            end
+        end
         local confirmed, err = self:ack_v2_pending("progress")
         if not confirmed then return nil, err end
     elseif type(progress_cursor) == "string" then
-        -- Restore cached groups only after the V2 stream was accepted. A
-        -- downgraded server may already have published newer V1 groups.
-        local saved, err = self.store:save_shelf_reading_groups(progress_meta.shelf_groups or {})
-        if not saved then return nil, { code = "local_write_failed", message = err, retryable = true } end
+        -- Restore cached groups only when a downgraded V1 sync could have
+        -- overwritten them or the groups file is missing.
+        local need_restore = not known_meta or known_meta.v1_groups_active == true
+            or not self.store:has_shelf_reading_groups()
+        if need_restore then
+            local saved, err = self.store:save_shelf_reading_groups(progress_meta.shelf_groups or {})
+            if not saved then return nil, { code = "local_write_failed", message = err, retryable = true } end
+            if known_meta and known_meta.v1_groups_active then
+                local cleared, clear_err = self.store:mark_v1_groups_active(false)
+                if not cleared then
+                    return nil, { code = "local_write_failed", message = clear_err, retryable = true }
+                end
+            end
+        end
     end
+    local known_conflict_count = (not recovered_ack and known_meta) and (known_meta.conflict_count or 0) or nil
+    local last_sync_at = (not recovered_ack and known_meta and not self.store:is_null(known_meta.last_sync_at))
+        and known_meta.last_sync_at or nil
+    local had_sync_error = known_meta ~= nil
+        and not self.store:is_null(known_meta.last_sync_error) and known_meta.last_sync_error ~= ""
     return {
         synced = true,
         changed = changed or progress_changed,
         bundles = #library.bundles,
         epubs = epub_count,
+        known_conflict_count = known_conflict_count,
+        last_sync_at = last_sync_at,
+        had_sync_error = had_sync_error,
     }
 end
 
-function Client:sync()
+function Client:sync(known_progress)
     return checked(function()
         assert(self.store, "sync storage is required")
         self.store:invalidate_epub_verifications()
-        local acked, ack_err, library = self:ack_pending()
+        local acked, ack_err, library, meta = self:ack_pending()
         -- The server can prune a pending batch after a restore or restart.
         -- Replace it with a verified full snapshot before advancing the cursor.
         local needs_reset = not acked and ack_err.status == 409 and ack_err.code == "sync_ack_mismatch"
@@ -410,7 +436,7 @@ function Client:sync()
         -- A confirmed stream belongs to this pairing. Forgetting a server
         -- clears its cursors. Re-probe if the endpoint has disappeared.
         if library and type(library.cursor) == "string" then
-            local synced, failure = self:sync_v2(library)
+            local synced, failure = self:sync_v2(library, known_progress, meta)
             if synced or (failure.status ~= 404 and failure.status ~= 405) then return synced, failure end
         end
         local capabilities, capabilities_err = self:_request("GET", "/api/v2/capabilities", nil, true)
@@ -419,8 +445,9 @@ function Client:sync()
                 if needs_reset then
                     local reset, reset_err = self.store:reset_legacy_sync_ack()
                     if not reset then return nil, { code = "local_write_failed", message = reset_err, retryable = true } end
+                    meta = nil
                 end
-                return self:sync_v2()
+                return self:sync_v2(nil, known_progress, meta)
             end
             return nil, { code = "invalid_capabilities", message = "server returned invalid sync capabilities", retryable = false }
         end
@@ -471,13 +498,31 @@ function Client:sync()
         end
         local applied, changed = self.store:apply_sync(response)
         if not applied then return nil, { code = "snapshot_failed", message = changed, retryable = true } end
-        local groups_saved, groups_err = self.store:save_shelf_reading_groups(response.shelf_groups)
+        local groups_saved, groups_changed = self.store:save_shelf_reading_groups(response.shelf_groups)
         if not groups_saved then
-            return nil, { code = "local_write_failed", message = groups_err, retryable = true }
+            return nil, { code = "local_write_failed", message = groups_changed, retryable = true }
+        end
+        if groups_changed == true and not changed then
+            local marked, mark_err = self.store:mark_v1_groups_active(true)
+            if not marked then
+                return nil, { code = "local_write_failed", message = mark_err, retryable = true }
+            end
         end
         local confirmed, confirm_err = self:ack_pending()
         if not confirmed then return nil, confirm_err end
-        return { synced = true, changed = changed, bundles = #response.bundles, epubs = epub_count }
+        local known_conflict_count = meta and (meta.conflict_count or 0) or nil
+        local last_sync_at = meta and not self.store:is_null(meta.last_sync_at) and meta.last_sync_at or nil
+        local had_sync_error = meta ~= nil
+            and not self.store:is_null(meta.last_sync_error) and meta.last_sync_error ~= ""
+        return {
+            synced = true,
+            changed = changed,
+            bundles = #response.bundles,
+            epubs = epub_count,
+            known_conflict_count = known_conflict_count,
+            last_sync_at = last_sync_at,
+            had_sync_error = had_sync_error,
+        }
     end)
 end
 
@@ -511,15 +556,30 @@ function Client:resolve_conflict(conflict_id, resolution)
     end)
 end
 
-function Client:sync_all()
+function Client:sync_all(options)
     return checked(function()
-        local progress, progress_err = self:flush_progress()
-        if not progress then return nil, progress_err end
-        local synced, sync_err = self:sync()
+        options = options or {}
+        local progress, progress_stream = self:flush_progress()
+        if not progress then return nil, progress_stream end
+        local synced, sync_err = self:sync(progress_stream)
         if not synced then return nil, sync_err end
         pcall(self.store.collect_deferred_artifacts, self.store)
-        local conflicts, conflict_err = self:conflicts()
-        if not conflicts then return nil, conflict_err end
+        local conflict_check_needed = type(progress_stream) == "table"
+            and progress_stream.conflict_check_needed == true
+        local skip_conflicts = options.automatic == true
+            and synced.changed == false
+            and synced.known_conflict_count == 0
+            and type(synced.last_sync_at) == "string" and synced.last_sync_at ~= ""
+            and not conflict_check_needed
+            and progress.sent == 0
+            and progress.conflict == 0
+            and progress.rejected == 0
+        local conflicts
+        if not skip_conflicts then
+            local conflict_err
+            conflicts, conflict_err = self:conflicts()
+            if not conflicts then return nil, conflict_err end
+        end
         return {
             synced = synced.synced,
             changed = synced.changed,
@@ -527,8 +587,12 @@ function Client:sync_all()
             epubs = synced.epubs,
             progress_sent = progress.sent,
             progress = progress,
-            conflict_count = #conflicts,
+            conflict_count = conflicts and #conflicts or 0,
             conflicts = conflicts,
+            conflicts_checked = not skip_conflicts,
+            conflict_check_needed = conflict_check_needed,
+            had_sync_error = synced.had_sync_error == true,
+            last_sync_at = synced.last_sync_at,
         }
     end)
 end
@@ -571,8 +635,8 @@ function Client:flush_progress()
         local counts = { applied = 0, duplicate = 0, conflict = 0, rejected = 0 }
         local remaining = 50
         local limit = remaining
-        local events, queue_err = self.store:next_progress_batch(limit)
-        if not events then return nil, { code = "local_state_invalid", message = queue_err, retryable = false } end
+        local events, progress_stream = self.store:next_progress_batch(limit)
+        if not events then return nil, { code = "local_state_invalid", message = progress_stream, retryable = false } end
         while #events > 0 do
             local results, err = self:_send_progress_batch(events)
             -- Older servers can reject a whole request. Isolate the failing
@@ -598,14 +662,14 @@ function Client:flush_progress()
             end
             if not results then return nil, err end
             remaining = remaining - #results
-            events, queue_err = self.store:next_progress_batch(math.min(limit, remaining), results)
-            if not events then return nil, { code = "local_write_failed", message = queue_err, retryable = true } end
+            events, progress_stream = self.store:next_progress_batch(math.min(limit, remaining), results)
+            if not events then return nil, { code = "local_write_failed", message = progress_stream, retryable = true } end
             for index, result in ipairs(results) do
                 counts[result.status] = counts[result.status] + 1
             end
         end
         counts.sent = counts.applied + counts.duplicate
-        return counts
+        return counts, progress_stream
     end)
 end
 
