@@ -6,10 +6,11 @@ local C = ffi.C
 local FS = {}
 FS.__index = FS
 
--- ffi/util loads KOReader's POSIX declarations. Only these two are missing.
+-- ffi/util loads KOReader's POSIX declarations. Add missing file operations.
 ffi.cdef[[
     int chmod(const char *path, unsigned int mode);
     int flock(int fd, int operation);
+    int truncate64(const char *path, int64_t length);
 ]]
 local FILE_MODE = bit.bor(C.S_IRUSR, C.S_IWUSR)
 local DIR_MODE = bit.bor(FILE_MODE, C.S_IXUSR)
@@ -151,6 +152,12 @@ function FS:atomic_write(path, value, should_write)
         if not ok then return nil, err end
         return self:rename(pending, path)
     end)
+end
+
+function FS:truncate(path, length)
+    if length == 0 then return self:remove(path) end
+    if C.truncate64(path, length) ~= 0 then return nil, "cannot restore download prefix" end
+    return true
 end
 
 function FS:writer(path, limit, offset)

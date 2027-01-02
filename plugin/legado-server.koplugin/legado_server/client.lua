@@ -254,7 +254,7 @@ function Client:download_book_epub(book_id, descriptor, sink, resume_offset)
     local result, err = self:_request("GET", absolute, nil, false, sink, descriptor.size_bytes, headers)
     if not result then
         local changed = err.status == 416 or err.code == "response_too_large"
-        return nil, { status = err.status, changed = changed, message = err.message }
+        return nil, { status = err.status, changed = changed, network = err.code == "network_error", message = err.message }
     end
     if resume_offset > 0 and result.status == 200 then
         return nil, { changed = true, message = "published EPUB changed on the server" }
@@ -401,6 +401,7 @@ end
 function Client:sync()
     return checked(function()
         assert(self.store, "sync storage is required")
+        self.store:invalidate_epub_verifications()
         local acked, ack_err, library = self:ack_pending()
         -- The server can prune a pending batch after a restore or restart.
         -- Replace it with a verified full snapshot before advancing the cursor.
@@ -516,6 +517,7 @@ function Client:sync_all()
         if not progress then return nil, progress_err end
         local synced, sync_err = self:sync()
         if not synced then return nil, sync_err end
+        pcall(self.store.collect_deferred_artifacts, self.store)
         local conflicts, conflict_err = self:conflicts()
         if not conflicts then return nil, conflict_err end
         return {

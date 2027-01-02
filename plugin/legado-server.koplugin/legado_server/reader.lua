@@ -569,7 +569,7 @@ function Reader:_open_epub(book, chapter, options, progress)
     }
     -- Only a new document needs to carry a jump across ReaderReady.
     if not already_open then session.restore = restore end
-    local saved, save_err = self.store:save_reader_state(session)
+    local saved, save_err = self.store:save_artifact_session(session)
     if not saved then return nil, save_err end
     self.title_index = nil
     self.active = session

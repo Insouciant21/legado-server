@@ -804,11 +804,60 @@ function Store:epub_path(book_id, descriptor)
         if self.fs:exists(versioned) then return versioned end
         local legacy = self:_legacy_epub_path(book_id, descriptor)
         if self.fs:exists(legacy) and self.fs:size(legacy) == descriptor.size_bytes
-                and (self:epub_verification_matches(book_id, descriptor) or self.digest_file(legacy) == descriptor.sha256) then
+                and self:_verify_artifact(book_id, descriptor, legacy, true) then
             return legacy
         end
     end
     return versioned
+end
+
+-- Serialize retirement with publication of the foreground reader session.
+function Store:save_artifact_session(state)
+    return checked(function()
+        return self.fs:with_lock(self.root .. "/artifact.lock", function()
+            need(self.fs:exists(state.path), "book changed during open")
+            return self:save_reader_state(state)
+        end)
+    end)
+end
+
+function Store:_retire_artifact(path)
+    if not self.fs:exists(path) then return end
+    self.fs:with_lock(self.root .. "/artifact.lock", function()
+        local session = self:_load("reader", {})
+        if session.path == path then
+            -- Only one session can pin a document at a time. Keep a list
+            -- in case multiple switches occur before the next successful sync.
+            local deferred = self:_load("deferred-artifacts", {})
+            deferred[path] = session.book_id
+            self:_save("deferred-artifacts", deferred)
+        else
+            self.fs:remove(path)
+        end
+    end)
+end
+
+function Store:collect_deferred_artifacts()
+    local deferred = self:_load("deferred-artifacts", {})
+    if not next(deferred) then return end
+    self.fs:with_lock(self.root .. "/artifact.lock", function()
+        local session = self:_load("reader", {})
+        local changed = false
+        for path, id in pairs(deferred) do
+            local prefix = self.root .. "/shelf/" .. Digest.hex(id) .. "/"
+            local name = path:sub(#prefix + 1)
+            if path ~= session.path and path:sub(1, #prefix) == prefix and is_managed_artifact_name(name) then
+                local book, err = self:book(id)
+                local current = book and not self:is_null(book.epub) and self:epub_path(id, book.epub)
+                if current == path or ((book or err == "published book is not available locally")
+                        and self.fs:remove(path)) then
+                    deferred[path] = nil
+                    changed = true
+                end
+            end
+        end
+        if changed then self:_save("deferred-artifacts", deferred) end
+    end)
 end
 
 function Store:_cleanup_dir_artifacts(dir, active_name, previous_descriptor)
@@ -817,7 +866,7 @@ function Store:_cleanup_dir_artifacts(dir, active_name, previous_descriptor)
         if type(entries) == "table" then
             for entry_index, name in ipairs(entries) do
                 if type(name) == "string" and name ~= active_name and is_managed_artifact_name(name) then
-                    pcall(self.fs.remove, self.fs, dir .. "/" .. name)
+                    pcall(self._retire_artifact, self, dir .. "/" .. name)
                 end
             end
             return
@@ -827,18 +876,18 @@ function Store:_cleanup_dir_artifacts(dir, active_name, previous_descriptor)
         local prev_name = self:_artifact_filename(previous_descriptor)
         if prev_name ~= active_name then
             local stale = dir .. "/" .. prev_name
-            if self.fs:exists(stale) then pcall(self.fs.remove, self.fs, stale) end
+            if self.fs:exists(stale) then pcall(self._retire_artifact, self, stale) end
             local stale_part = stale .. ".part"
-            if self.fs:exists(stale_part) then pcall(self.fs.remove, self.fs, stale_part) end
+            if self.fs:exists(stale_part) then pcall(self._retire_artifact, self, stale_part) end
         end
     end
     for ext_name in pairs(ARTIFACT_ALLOWED_EXTENSIONS) do
         local legacy = "book." .. ext_name
         if legacy ~= active_name then
             local stale = dir .. "/" .. legacy
-            if self.fs:exists(stale) then pcall(self.fs.remove, self.fs, stale) end
+            if self.fs:exists(stale) then pcall(self._retire_artifact, self, stale) end
             local stale_part = stale .. ".part"
-            if self.fs:exists(stale_part) then pcall(self.fs.remove, self.fs, stale_part) end
+            if self.fs:exists(stale_part) then pcall(self._retire_artifact, self, stale_part) end
         end
     end
 end
@@ -872,6 +921,12 @@ function Store:_cleanup_unreferenced_shelf_dirs(active_books, dirs)
     end
 end
 
+-- A forked worker inherits the reader's cache, which can predate a failed
+-- batch. Reload lazily on the first file so idle syncs skip this read.
+function Store:invalidate_epub_verifications()
+    self._epub_verifications_cache = nil
+end
+
 function Store:_epub_verifications()
     if not self._epub_verifications_cache then
         self._epub_verifications_cache = self:_load("epub-verifications", {})
@@ -879,34 +934,56 @@ function Store:_epub_verifications()
     return self._epub_verifications_cache
 end
 
-function Store:epub_verification_matches(book_id, descriptor)
-    local verified = self:_epub_verifications()
-    local entry = verified[book_id]
-    return type(entry) == "table"
-        and entry.sha256 == descriptor.sha256
-        and entry.size_bytes == descriptor.size_bytes
+function Store:epub_verification_matches(book_id, descriptor, path)
+    local entry = self:_epub_verifications()[book_id]
+    local stat = self.fs:stat(path)
+    return type(entry) == "table" and stat and stat.inode and stat.modification
+        and entry.sha256 == descriptor.sha256 and entry.size_bytes == descriptor.size_bytes
+        and stat.size == descriptor.size_bytes and entry.inode == stat.inode
+        and entry.modification == stat.modification
 end
 
-function Store:_record_epub_verification(book_id, descriptor)
-    local verified = self:_epub_verifications()
-    verified[book_id] = {
-        sha256 = descriptor.sha256,
-        size_bytes = descriptor.size_bytes,
-        verified_at = os.date("!%Y-%m-%dT%H:%M:%SZ"),
-    }
-    need(self:_save("epub-verifications", verified))
-    self._epub_verifications_cache = verified
-    return true
+local function same_artifact(before, after)
+    return before and after and before.size == after.size and before.inode == after.inode
+        and before.modification == after.modification
+end
+
+function Store:_record_epub_verification(book_id, descriptor, path, verified_stat)
+    return self.fs:with_lock(self.root .. "/verify.lock", function()
+        if not same_artifact(verified_stat, self.fs:stat(path)) then return false end
+        local entry = {
+            sha256 = descriptor.sha256,
+            size_bytes = descriptor.size_bytes,
+            inode = verified_stat.inode,
+            modification = verified_stat.modification,
+            verified_at = os.date("!%Y-%m-%dT%H:%M:%SZ"),
+        }
+        local verified = self:_load("epub-verifications", {})
+        verified[book_id] = entry
+        need(self:_save("epub-verifications", verified))
+        -- Keep this worker's staged editions through validation, even if
+        -- the reader has refreshed an older edition on disk in the meantime.
+        self:_epub_verifications()[book_id] = entry
+        return true
+    end)
+end
+
+function Store:_verify_artifact(book_id, descriptor, path, verify_hash)
+    if self:epub_verification_matches(book_id, descriptor, path) then return true end
+    if not verify_hash then return false end
+    local before = self.fs:stat(path)
+    if not before or before.size ~= descriptor.size_bytes
+            or self.digest_file(path) ~= descriptor.sha256 then return false end
+    return self:_record_epub_verification(book_id, descriptor, path, before)
 end
 
 function Store:book_epub_valid(book, verify_hash)
     local epub = type(book) == "table" and book.epub or nil
     if not epub or self:is_null(epub) then return false end
-    local path = self:epub_path(book.book_id, epub)
-    if not self.fs:exists(path) or self.fs:size(path) ~= epub.size_bytes then return false end
-    if self:epub_verification_matches(book.book_id, epub) then return true end
-    if verify_hash ~= true or self.digest_file(path) ~= epub.sha256 then return false end
-    return self:_record_epub_verification(book.book_id, epub)
+    return checked(function()
+        local path = self:epub_path(book.book_id, epub)
+        return self:_verify_artifact(book.book_id, epub, path, verify_hash == true)
+    end)
 end
 
 function Store:install_book_epub(book_id, descriptor, fetch)
@@ -922,22 +999,14 @@ function Store:install_book_epub(book_id, descriptor, fetch)
         local dir = self.root .. "/shelf/" .. Digest.hex(book_id)
         local target = dir .. "/" .. self:_artifact_filename(descriptor)
         local existing = self:epub_path(book_id, descriptor)
-        if self.fs:exists(existing) and self.fs:size(existing) == descriptor.size_bytes
-        then
-            if self:epub_verification_matches(book_id, descriptor) then
-                return true
-            end
-            if self.digest_file(existing) == descriptor.sha256 then
-                need(self:_record_epub_verification(book_id, descriptor))
-                return true
-            end
-        end
+        if self:_verify_artifact(book_id, descriptor, existing, true) then return true end
         local pending = target .. ".part"
         local resume = self.fs:exists(pending) and self.fs:size(pending) or 0
         if resume > descriptor.size_bytes then
             need(self.fs:remove(pending))
             resume = 0
         elseif resume == descriptor.size_bytes then
+            local verified_stat = self.fs:stat(pending)
             local digest, digest_err = self.digest_file(pending)
             need(digest, digest_err or "cannot verify book download")
             if digest ~= descriptor.sha256 then
@@ -945,31 +1014,40 @@ function Store:install_book_epub(book_id, descriptor, fetch)
                 resume = 0
             else
                 need(self.fs:rename(pending, target))
-                need(self:_record_epub_verification(book_id, descriptor))
+                need(self:_record_epub_verification(book_id, descriptor, target, verified_stat), "book changed during activation")
                 return true
             end
         end
-        local writer, writer_err = self.fs:writer(pending, descriptor.size_bytes, resume)
-        need(writer, writer_err)
-        local called, fetched, fetch_err = pcall(fetch, function(chunk)
-            return writer:write(chunk)
-        end, resume)
-        local closed, close_err = writer:close()
-        -- A full response to Range can overflow the remaining space before
-        -- LuaSocket returns the HTTP status to the client.
-        if writer:overflow() or (type(fetch_err) == "table" and fetch_err.changed) then
-            need(self.fs:remove(pending))
-            error("published book changed on the server; restart its download", 0)
+        -- Allow one immediate Range retry when the transfer made progress.
+        for attempt = 1, 2 do
+            local writer, writer_err = self.fs:writer(pending, descriptor.size_bytes, resume)
+            need(writer, writer_err)
+            local called, fetched, fetch_err = pcall(fetch, function(chunk)
+                return writer:write(chunk)
+            end, resume)
+            local closed, close_err = writer:close()
+            need(called, fetched)
+            need(closed or writer:overflow(), close_err or "cannot save partial download")
+            -- LuaSocket streams the body before reporting the HTTP status.
+            -- Never append a server error page to a previously good prefix.
+            if type(fetch_err) == "table" and fetch_err.status and not fetch_err.changed then
+                need(self.fs:truncate(pending, resume))
+                error(fetch_err.message or "download request failed", 0)
+            end
+            if writer:overflow() or (type(fetch_err) == "table" and fetch_err.changed) then
+                need(self.fs:remove(pending))
+                need(resume > 0 and attempt == 1, "published book changed on the server; restart its download")
+                resume = 0
+            elseif writer:size() == descriptor.size_bytes and self.fs:exists(pending) then
+                break
+            elseif attempt == 1 and writer:size() > resume and type(fetch_err) == "table" and fetch_err.network then
+                resume = writer:size()
+            else
+                need(fetched, type(fetch_err) == "table" and fetch_err.message or fetch_err)
+                error("incomplete book download", 0)
+            end
         end
-        need(called, fetched)
-        -- A transport-level response/header error can happen after the body
-        -- has already arrived in full. The descriptor hash is the durable
-        -- authority, so activate a complete, verified part instead of making
-        -- the next background cycle download it again.
-        if not closed or writer:size() ~= descriptor.size_bytes or not self.fs:exists(pending) then
-            need(fetched, type(fetch_err) == "table" and fetch_err.message or fetch_err)
-            error(close_err or "incomplete book download", 0)
-        end
+        local verified_stat = self.fs:stat(pending)
         local digest, digest_err = self.digest_file(pending)
         need(digest, digest_err or "cannot verify book download")
         if digest ~= descriptor.sha256 then
@@ -977,7 +1055,7 @@ function Store:install_book_epub(book_id, descriptor, fetch)
             error("book artifact checksum mismatch", 0)
         end
         need(self.fs:rename(pending, target))
-        need(self:_record_epub_verification(book_id, descriptor))
+        need(self:_record_epub_verification(book_id, descriptor, target, verified_stat), "book changed during activation")
         return true
     end)
 end
