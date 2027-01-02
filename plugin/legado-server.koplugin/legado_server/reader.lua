@@ -598,10 +598,27 @@ function Reader:preserve_settings(path, book_id)
 end
 
 function Reader:_open_epub(book, chapter, options, progress)
-    local path = self.store:epub_path(book.book_id, book.epub)
+    local active_session = options.stay_in_active_file and self:session() or nil
+    local active_chapter
+    if type(active_session) == "table" and self:_is_epub_session(active_session)
+            and active_session.book_id == book.book_id
+            and active_session.binding_version == book.binding_version
+            and type(active_session.chapters) == "table"
+            and self:_file() == active_session.path then
+        for pos, candidate in ipairs(active_session.chapters) do
+            if type(candidate) == "table" and candidate.chapter_id == chapter.chapter_id then
+                active_chapter = candidate
+                break
+            end
+        end
+    end
+    if options.stay_in_active_file and not active_chapter then
+        return nil, _("The current chapter is no longer in the published table of contents.")
+    end
+    local path = active_chapter and active_session.path or self.store:epub_path(book.book_id, book.epub)
     local supported, provider = Formats.for_path(path)
     if not supported then return nil, _("KOReader cannot open this document.") end
-    if not self.store:book_epub_valid(book, true) then
+    if not active_chapter and not self.store:book_epub_valid(book, true) then
         return nil, _("The book file is not available locally. Sync with the server first.")
     end
     local captured = false
@@ -612,9 +629,10 @@ function Reader:_open_epub(book, chapter, options, progress)
         captured, capture_err = self:capture()
         if captured == nil then return nil, capture_err end
     end
+    local target_chapter = active_chapter or chapter
     local restore = {
-        chapter_id = chapter.chapter_id,
-        chapter_index = chapter.chapter_index,
+        chapter_id = target_chapter.chapter_id,
+        chapter_index = target_chapter.chapter_index,
         chapter_progress = 0,
     }
     if captured then progress = self.store:progress_snapshot() end
@@ -660,21 +678,40 @@ function Reader:_open_epub(book, chapter, options, progress)
         end
     end
     local already_open = self:_file() == path
-    local session = {
-        book_id = book.book_id,
-        artifact_sha256 = book.epub.sha256,
-        media_type = book.epub.media_type,
-        file_ext = book.epub.file_ext,
-        delivery_mode = book.epub.delivery_mode,
-        fixed_layout = book.epub.fixed_layout == true,
-        binding_version = book.binding_version,
-        toc_version = book.toc_version,
-        chapter_id = chapter.chapter_id,
-        chapter_index = chapter.chapter_index,
-        chapters = chapter_snapshot(book),
-        base_progress_version = base_progress_version,
-        path = path,
-    }
+    local session
+    if active_chapter then
+        session = {
+            book_id = active_session.book_id,
+            artifact_sha256 = active_session.artifact_sha256,
+            media_type = active_session.media_type,
+            file_ext = active_session.file_ext,
+            delivery_mode = active_session.delivery_mode,
+            fixed_layout = active_session.fixed_layout == true,
+            binding_version = active_session.binding_version,
+            toc_version = active_session.toc_version,
+            chapter_id = active_chapter.chapter_id,
+            chapter_index = active_chapter.chapter_index,
+            chapters = copy(active_session.chapters),
+            base_progress_version = base_progress_version,
+            path = path,
+        }
+    else
+        session = {
+            book_id = book.book_id,
+            artifact_sha256 = book.epub.sha256,
+            media_type = book.epub.media_type,
+            file_ext = book.epub.file_ext,
+            delivery_mode = book.epub.delivery_mode,
+            fixed_layout = book.epub.fixed_layout == true,
+            binding_version = book.binding_version,
+            toc_version = book.toc_version,
+            chapter_id = chapter.chapter_id,
+            chapter_index = chapter.chapter_index,
+            chapters = chapter_snapshot(book),
+            base_progress_version = base_progress_version,
+            path = path,
+        }
+    end
     local saved, save_err = self.store:save_artifact_session(session)
     if not saved then
         pending_restore = nil

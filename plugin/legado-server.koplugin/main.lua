@@ -356,6 +356,11 @@ function Plugin:notifyToast(text, timeout)
     end
 end
 
+local function same_nullable(store, left, right)
+    if store:is_null(left) and store:is_null(right) then return true end
+    return left == right
+end
+
 local function current_local_base_version(store, session, progress_snapshot)
     local book_id = session.book_id
     local pending = progress_snapshot and progress_snapshot.pending and progress_snapshot.pending[book_id]
@@ -367,14 +372,17 @@ local function current_local_base_version(store, session, progress_snapshot)
         end
         return nil
     end
+    local session_base = type(session.base_progress_version) == "string"
+        and session.base_progress_version ~= "" and session.base_progress_version or nil
     local version = progress_snapshot and progress_snapshot.versions and progress_snapshot.versions[book_id]
     local local_pos = progress_snapshot and progress_snapshot.positions and progress_snapshot.positions[book_id]
     if type(version) == "table" and type(version.progress_version) == "string"
             and (version.binding_version == nil or version.binding_version == session.binding_version)
-            and type(local_pos) == "table" and version.device_seq == local_pos.device_seq then
+            and type(local_pos) == "table" and version.device_seq == local_pos.device_seq
+            and same_nullable(store, version.base_progress_version, session_base) then
         return version.progress_version
     end
-    return type(session.base_progress_version) == "string" and session.base_progress_version or nil
+    return session_base
 end
 
 function Plugin:promptRemoteProgressIfNeeded(expected_book_id, latest)
@@ -418,22 +426,49 @@ function Plugin:promptRemoteProgressIfNeeded(expected_book_id, latest)
                 or active_remote_prompt.progress_version ~= remote.progress_version
                 or active_remote_prompt.chapter_id ~= remote.chapter_id then
             close_active_remote_prompt()
+            if not eligible or not differs then
+                self.reader:page_changed()
+            end
         end
     end
     if not eligible or not differs or prompted_remote_progress[book_id] == remote.progress_version then
         return false
     end
-    prompted_remote_progress[book_id] = remote.progress_version
+    local latest_book = type(latest) == "table" and latest or self.store:book(book_id)
+    local active_is_older_epub = type(latest_book) == "table" and latest_book.epub
+        and not self.store:is_null(latest_book.epub)
+        and type(session.artifact_sha256) == "string"
+        and (latest_book.epub.sha256 ~= session.artifact_sha256
+            or (latest_book.toc_version and latest_book.toc_version ~= session.toc_version))
+    local in_active_chapters = false
     local chapter_title
-    local chapters = type(session.chapters) == "table" and session.chapters
-        or (type(latest) == "table" and latest.chapters)
-        or ((self.store:book(book_id) or {}).chapters) or {}
-    for chapter_index, chapter in ipairs(chapters) do
-        if chapter.chapter_id == remote.chapter_id then
-            chapter_title = chapter.title
-            break
+    if type(session.chapters) == "table" then
+        for chapter_index, chapter in ipairs(session.chapters) do
+            if chapter.chapter_id == remote.chapter_id then
+                in_active_chapters = true
+                chapter_title = chapter.title
+                break
+            end
         end
     end
+    local stay_in_active_file = active_is_older_epub and in_active_chapters
+    local requires_file_switch = active_is_older_epub and not in_active_chapters
+    if requires_file_switch then
+        self.store:invalidate_epub_verifications()
+        if not self.store:book_epub_valid(latest_book, false) then
+            return false
+        end
+    end
+    if not chapter_title then
+        local chapters = (type(latest_book) == "table" and latest_book.chapters) or {}
+        for chapter_index, chapter in ipairs(chapters) do
+            if chapter.chapter_id == remote.chapter_id then
+                chapter_title = chapter.title
+                break
+            end
+        end
+    end
+    prompted_remote_progress[book_id] = remote.progress_version
     local ch_num = (tonumber(remote.chapter_index) or 0) + 1
     local pct = display_percent(remote_ratio)
     local pos_label = chapter_title
@@ -444,15 +479,25 @@ function Plugin:promptRemoteProgressIfNeeded(expected_book_id, latest)
     local expected_version = remote.progress_version
     local expected_chapter_id = remote.chapter_id
     local expected_binding = session.binding_version
+    local prompt_text = requires_file_switch
+        and T(_("Newer reading progress synced from %1:\n%2\n\nSwitch to the latest book file and jump to this position?"),
+            source_name, pos_label)
+        or T(_("Newer reading progress synced from %1:\n%2\n\nJump to this position?"),
+            source_name, pos_label)
+    -- Pause any deferred capture of an unchanged restored page while the user
+    -- decides whether to jump; genuine page turns will reschedule capture.
+    self.reader:cancel_capture()
     local box
     box = ConfirmBox:new{
-        text = T(_("Newer reading progress synced from %1:\n%2\n\nJump to this position?"),
-            source_name, pos_label),
+        text = prompt_text,
         cancel_text = _("Stay here"),
         ok_text = _("Jump"),
         cancel_callback = function()
             if active_remote_prompt and active_remote_prompt.widget == box then
                 active_remote_prompt = nil
+            end
+            if active_plugin == self and self.reader then
+                self.reader:page_changed()
             end
         end,
         ok_callback = function()
@@ -482,6 +527,7 @@ function Plugin:promptRemoteProgressIfNeeded(expected_book_id, latest)
                 resume = true,
                 prefer_remote = true,
                 expected_progress_version = expected_version,
+                stay_in_active_file = stay_in_active_file,
             })
             if not opened then self:info(self:error_text(open_err)) end
         end,
@@ -543,33 +589,29 @@ function Plugin:handleBackgroundSyncUpdate(result)
                             if cur_session and cur_session.book_id == book_id and type(fresh) == "table" then
                                 if cur_session.binding_version == fresh.binding_version then
                                     local measured = self.reader:measure()
-                                    self.reader:close()
-                                    local snap = self.store:progress_snapshot()
                                     local keep_chapter_id = measured and measured.session
                                         and measured.session.chapter_id or cur_session.chapter_id
+                                    if not self.reader:chapter_position(fresh, keep_chapter_id) then
+                                        self:info(_("The current chapter is no longer in the published table of contents."))
+                                        return
+                                    end
+                                    self.reader:close()
+                                    local snap = self.store:progress_snapshot()
                                     local local_pos = snap and snap.positions and snap.positions[book_id]
                                     local keep_ratio = measured and measured.ratio
                                         or (type(local_pos) == "table" and local_pos.chapter_id == keep_chapter_id
                                             and local_pos.chapter_progress) or 0
                                     local keep_base = current_local_base_version(self.store, cur_session, snap)
                                     pending_remote_prompt_book = book_id
-                                    local opened, open_err
-                                    if self.reader:chapter_position(fresh, keep_chapter_id) then
-                                        opened, open_err = self.reader:open(book_id, nil, {
-                                            chapter_id = keep_chapter_id,
-                                            binding_version = fresh.binding_version,
-                                            keep_position = {
-                                                chapter_progress = keep_ratio,
-                                                base_progress_version = keep_base,
-                                            },
-                                            skip_capture = true,
-                                        })
-                                    else
-                                        opened, open_err = self.reader:open(book_id, nil, {
-                                            resume = true,
-                                            skip_capture = true,
-                                        })
-                                    end
+                                    local opened, open_err = self.reader:open(book_id, nil, {
+                                        chapter_id = keep_chapter_id,
+                                        binding_version = fresh.binding_version,
+                                        keep_position = {
+                                            chapter_progress = keep_ratio,
+                                            base_progress_version = keep_base,
+                                        },
+                                        skip_capture = true,
+                                    })
                                     if not opened then
                                         pending_remote_prompt_book = nil
                                         self:info(self:error_text(open_err))
