@@ -115,8 +115,7 @@ local function observed_progress_version(book, snapshot, store, device_id)
         local foreign_remote = remote_version ~= nil
             and not same_nullable(store, remote_version, pending_anchor)
             and (not version_matches or remote_version ~= version.progress_version)
-            and type(remote.device_id) == "string" and remote.device_id ~= ""
-            and remote.device_id ~= device_id
+            and (type(device_id) ~= "string" or device_id == "" or remote.device_id ~= device_id)
         local pending_matches_observed
         if remote_version ~= nil then
             pending_matches_observed = same_nullable(store, remote_version, pending_anchor)
