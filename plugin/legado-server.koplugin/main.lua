@@ -28,6 +28,7 @@ local automatic_tasks = {
 }
 local active_plugin
 local active_worker = nil
+local network_generation = 0
 
 local function format_duration(seconds)
     seconds = math.max(0, math.floor(tonumber(seconds) or 0))
@@ -68,7 +69,7 @@ local function cancel_automatic(task)
     end
 end
 
-local function finish_automatic(kind, result)
+local function finish_automatic(kind, result, worker_generation)
     local task = automatic_tasks[kind]
     if type(result) == "table" and result.cancelled then
         logger.info("Legado server background", kind, "cancelled by user")
@@ -92,7 +93,8 @@ local function finish_automatic(kind, result)
         task.retry_delay = delay
         task.retry_at = time.now() + time.s(delay)
         task.consecutive_failures = (task.consecutive_failures or 0) + 1
-        if type(result) == "table" and result.rediscovery_tried == true then
+        if type(result) == "table" and result.rediscovery_tried == true
+                and worker_generation == network_generation then
             task.last_rediscovery_at = time.now()
         end
         task.last_error = type(result) == "table" and {
@@ -651,7 +653,7 @@ function Plugin:run(message, task, finished, options)
             message = type(err) == "table" and err.message or tostring(err or result),
         }
     end
-    local function finish(result)
+    local function finish(result, worker_generation)
         active_worker = nil
         if active_plugin then
             if result and result.ok and active_plugin.store then
@@ -667,7 +669,7 @@ function Plugin:run(message, task, finished, options)
             end
         end
         if automatic_kind then
-            finish_automatic(automatic_kind, result)
+            finish_automatic(automatic_kind, result, worker_generation)
         elseif result and active_plugin == self then
             if not result.ok then
                 self:info(self:error_text(result))
@@ -686,12 +688,14 @@ function Plugin:run(message, task, finished, options)
             end
             return
         end
+        local worker_generation = network_generation
         local worker = {
             kind = automatic_kind or "manual",
             label = label,
             short_label = short_label,
             automatic = automatic_kind ~= nil,
             started_at = time.now(),
+            network_generation = worker_generation,
             server_url = server_url ~= false and server_url or nil,
         }
         active_worker = worker
@@ -703,7 +707,9 @@ function Plugin:run(message, task, finished, options)
             end
         end
         if automatic_kind then
-            worker.handle = Background.run(run_task, finish)
+            worker.handle = Background.run(run_task, function(result)
+                finish(result, worker_generation)
+            end)
             return
         end
         local Trapper = require("ui/trapper")
@@ -799,12 +805,12 @@ function Plugin:canScheduleAutomatic(kind)
         and self.settings[automatic_tasks[kind].setting] ~= false
 end
 
-function Plugin:scheduleAutomatic(kind, delay)
+function Plugin:scheduleAutomatic(kind, delay, replace)
     if not self:canScheduleAutomatic(kind) then return end
     local task = automatic_tasks[kind]
     local when = time.now() + time.s(delay)
     if task.retry_at and when < task.retry_at then when = task.retry_at end
-    if task.callback and task.when <= when then return end
+    if not replace and task.callback and task.when <= when then return end
     cancel_automatic(task)
     -- unschedule() takes the original callback, not schedule()'s return value.
     task.when = when
@@ -1517,7 +1523,7 @@ function Plugin:onSaveSettings() if self.reader and not active_worker then self.
 function Plugin:onCloseDocument()
     if self.reader and self.reader:session() then
         self.reader:close()
-        self:scheduleAutomatic("sync", 4)
+        self:scheduleAutomatic("sync", 4, true)
     end
 end
 function Plugin:onCloseWidget()
@@ -1537,6 +1543,7 @@ function Plugin:onSuspend()
 end
 function Plugin:onResume()
     self.suspended = false
+    network_generation = network_generation + 1
     automatic_tasks.sync.offline_delay = nil
     automatic_tasks.sync.idle_delay = nil
     automatic_tasks.sync.last_rediscovery_at = nil
@@ -1544,6 +1551,7 @@ function Plugin:onResume()
 end
 function Plugin:onNetworkConnected()
     if self ~= active_plugin then return end
+    network_generation = network_generation + 1
     for kind, task in pairs(automatic_tasks) do
         task.retry_at, task.retry_delay = nil, nil
         task.idle_delay, task.offline_delay = nil, nil

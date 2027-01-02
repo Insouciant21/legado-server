@@ -258,8 +258,10 @@ function Discovery.scan(options)
     end
     local sent_count = 0
     local last_send_error
-    local function send_batch(batch)
+    local function send_batch(batch, send_deadline)
+        udp:settimeout(0)
         for target_index, target in ipairs(batch) do
+            if send_deadline and time.now() >= send_deadline then break end
             local sent, send_err = udp:sendto(probe, target, port)
             if sent then sent_count = sent_count + 1 else last_send_error = send_err end
         end
@@ -313,6 +315,9 @@ function Discovery.scan(options)
         local need_sweep = can_sweep and not matched_target
             and (target_server_id ~= nil or #servers == 0)
         if need_sweep then
+            -- Leave a receive window before the overall deadline so replies
+            -- queued during the sweep are still drained.
+            local send_deadline = deadline - time.s(math.min(0.2, timeout * 0.25))
             send_batch(collect_targets(function(add_target)
                 add_subnet_targets(
                     add_target,
@@ -321,7 +326,7 @@ function Discovery.scan(options)
                     port,
                     options.max_sweep_hosts
                 )
-            end))
+            end), send_deadline)
             if sent_count == 0 then
                 udp:close()
                 return nil, "cannot send discovery probe: " .. tostring(last_send_error or "unknown error")
@@ -330,6 +335,10 @@ function Discovery.scan(options)
         elseif sent_count == 0 then
             udp:close()
             return nil, "cannot send discovery probe: " .. tostring(last_send_error or "unknown error")
+        elseif not target_server_id then
+            -- For untargeted manual pairing, keep listening through the full
+            -- scan window even when the subnet sweep was skipped.
+            receive_until(deadline)
         end
     end
     udp:close()

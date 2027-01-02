@@ -28,6 +28,21 @@ local function take_pending_restore(session)
     return pending.restore
 end
 
+local function has_pending_restore(session)
+    if type(session) ~= "table" then return false end
+    if type(session.restore) == "table" then return true end
+    local pending = pending_restore
+    if type(pending) ~= "table" or pending.path ~= session.path
+            or pending.book_id ~= session.book_id
+            or pending.binding_version ~= session.binding_version then
+        return false
+    end
+    if session.artifact_sha256 ~= nil then
+        return pending.artifact_sha256 == session.artifact_sha256
+    end
+    return pending.chapter_id == session.chapter_id and pending.content_hash == session.content_hash
+end
+
 local PRESENTATION_KEYS = {
     font_face = true, font_family_fonts = true, css = true, style_tweaks = true,
     style_tweaks_enabled = true, book_style_tweak = true, book_style_tweak_enabled = true,
@@ -612,10 +627,15 @@ function Reader:_open_epub(book, chapter, options, progress)
     self.last_saved = nil
     self:preserve_settings(path, book.book_id)
     if already_open then
+        self.restore_in_progress = path
         self.scheduler:nextTick(function()
-            if self.active ~= session or self:_file() ~= path then return end
+            if self.active ~= session or self:_file() ~= path then
+                if self.restore_in_progress == path then self.restore_in_progress = nil end
+                return
+            end
             local restored, restore_err = self:_restore_epub(session, restore)
             if restored == nil and self.on_error then self.on_error(restore_err) end
+            if self.restore_in_progress == path then self.restore_in_progress = nil end
             self:page_changed()
         end)
     elseif self.ui.document and type(self.ui.switchDocument) == "function" then
@@ -754,6 +774,10 @@ end
 
 function Reader:capture()
     if not self.device_id then return false end
+    local session = self:session()
+    if not session or has_pending_restore(session) or self.restore_in_progress == session.path then
+        return false
+    end
     local measured = self:measure()
     if not measured then return false end
     local previous = self.last_saved
@@ -763,11 +787,11 @@ function Reader:capture()
         self:cancel_capture()
         return false
     end
-    local session = measured.session
+    local measured_session = measured.session
     local event, err = self.store:queue_progress(self.device_id, {
-        book_id = session.book_id, chapter_id = session.chapter_id, chapter_index = session.chapter_index,
-        chapter_progress = measured.ratio, binding_version = session.binding_version,
-        base_progress_version = session.base_progress_version,
+        book_id = measured_session.book_id, chapter_id = measured_session.chapter_id, chapter_index = measured_session.chapter_index,
+        chapter_progress = measured.ratio, binding_version = measured_session.binding_version,
+        base_progress_version = measured_session.base_progress_version,
     }, measured.local_position)
     if not event then return nil, err end
     self.last_saved = measured
@@ -878,31 +902,42 @@ function Reader:ready()
         end
         local disk_restore = type(session.restore) == "table" and session.restore or nil
         if disk_restore then
+            self.restore_in_progress = session.path
             session.restore = nil
             local saved, save_err = self.store:save_reader_state(session)
             if not saved then if self.on_error then self.on_error(save_err) end; return end
         end
         local restore = take_pending_restore(session) or disk_restore
+        if restore then self.restore_in_progress = session.path end
         self.scheduler:nextTick(function()
-            if self:_file() ~= session.path then return end
+            if self:_file() ~= session.path then
+                if self.restore_in_progress == session.path then self.restore_in_progress = nil end
+                return
+            end
             if restore then
                 local restored, restore_err = self:_restore_epub(session, restore)
                 if restored == nil and self.on_error then self.on_error(restore_err) end
             end
+            if self.restore_in_progress == session.path then self.restore_in_progress = nil end
             self:page_changed()
         end)
         return
     end
     local disk_restore = type(session.restore) == "table" and session.restore or nil
     if disk_restore then
+        self.restore_in_progress = session.path
         session.restore = nil
         local saved, err = self.store:save_reader_state(session)
         if not saved then if self.on_error then self.on_error(err) end; return end
     end
     local restore = take_pending_restore(session) or disk_restore
     if type(restore) == "table" then
+        self.restore_in_progress = session.path
         self.scheduler:nextTick(function()
-            if self:_file() ~= session.path then return end
+            if self:_file() ~= session.path then
+                if self.restore_in_progress == session.path then self.restore_in_progress = nil end
+                return
+            end
             local local_position = restore.local_position
             if type(local_position) == "table" and local_position.content_hash == session.content_hash
                     and type(local_position.xpointer) == "string" then
@@ -910,6 +945,7 @@ function Reader:ready()
             elseif fraction(restore.chapter_progress) then
                 self.ui:handleEvent(self.event:new("GotoPercent", fraction(restore.chapter_progress) * 100))
             end
+            if self.restore_in_progress == session.path then self.restore_in_progress = nil end
             self:page_changed()
         end)
     else

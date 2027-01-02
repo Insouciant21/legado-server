@@ -292,6 +292,15 @@ function Client:ack_v2_pending(stream_name, stream)
     if not pending then pending, err = self.store:v2_sync_meta(stream_name) end
     if not pending then return nil, { code = "local_state_invalid", message = err, retryable = false } end
     if self.store:is_null(pending.pending_ack) then return pending end
+    if stream_name == "progress" then
+        -- A suspended/interrupted worker may have persisted progress.json before
+        -- replacing shelf-reading-groups.json. Republish the saved groups before
+        -- acknowledging the batch so recovery is idempotent even if interrupted again.
+        local groups_saved, groups_err = self.store:save_shelf_reading_groups(pending.shelf_groups or {})
+        if not groups_saved then
+            return nil, { code = "local_write_failed", message = groups_err, retryable = true }
+        end
+    end
     local path = "/api/v2/sync/" .. stream_name .. "/ack"
     local response, failure = self:_request("POST", path, pending.pending_ack)
     if not response then
