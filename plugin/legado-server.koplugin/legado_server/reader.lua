@@ -97,7 +97,7 @@ function Reader:session()
     if type(path) ~= "string" then return nil end
     if self.active and self.active.path == path then return self.active end
     if self.unmanaged_path == path then return nil end
-    local state, err = self.store:reader_state()
+    local state, err = self.store:reader_state(path)
     if state and state.path == path and state.book_id and state.chapter_id then
         self.active = state
         return state
@@ -125,8 +125,8 @@ end
 -- KOReader can map an arbitrary EPUB XPointer back to its native TOC entry.
 -- Prefer that mapping because an EPUB spine item may contain several logical
 -- chapters; DocFragment alone only identifies the containing package file.
-function Reader:_epub_toc_index(anchor)
-    local entries, _document, reader_toc = self:_epub_toc_entries()
+function Reader:_epub_toc_index(anchor, entries)
+    local reader_toc = self.ui.toc
     if not entries then return nil end
     if reader_toc and type(reader_toc.getTocIndexByPage) == "function" then
         local called, index = pcall(reader_toc.getTocIndexByPage, reader_toc, anchor)
@@ -138,9 +138,8 @@ function Reader:_epub_toc_index(anchor)
     return fragment and fragment >= 1 and fragment <= #entries and fragment or nil
 end
 
-function Reader:_epub_chapter_range(chapters, position)
-    local entries, document = self:_epub_toc_entries()
-    if not entries or type(chapters[position]) ~= "table" then return nil end
+function Reader:_epub_chapter_range(entries, position)
+    local document = self.ui.document
     local entry = entries[position]
     if type(entry) ~= "table" then return nil end
     local function entry_page(candidate)
@@ -274,7 +273,7 @@ function Reader:_epub_measure(session)
         return self:_fixed_or_page_measure(session, nil)
     end
     local entries = self:_epub_toc_entries()
-    local toc_position = self:_epub_toc_index(anchor)
+    local toc_position = self:_epub_toc_index(anchor, entries)
     local mapped_chapter_pos = nil
     if entries and toc_position then
         local toc_entry = entries[toc_position]
@@ -806,6 +805,13 @@ function Reader:ready()
         if type(session.chapters) ~= "table" then
             local book, book_err = self.store:book(session.book_id)
             if not book then if self.on_error then self.on_error(book_err) end; return end
+            if not book.epub or self.store:is_null(book.epub)
+                    or session.artifact_sha256 ~= book.epub.sha256
+                    or session.binding_version ~= book.binding_version
+                    or (session.toc_version and session.toc_version ~= book.toc_version) then
+                if self.on_error then self.on_error(_("Cannot map the saved position to this document.")) end
+                return
+            end
             session.chapters = chapter_snapshot(book)
             local saved, save_err = self.store:save_reader_state(session)
             if not saved then if self.on_error then self.on_error(save_err) end; return end
