@@ -95,16 +95,44 @@ local function local_progress_for(book, snapshot)
     verified.binding_version = book.binding_version
     return verified
 end
-local function observed_progress_version(book, snapshot)
+local function same_nullable(store, left, right)
+    if store:is_null(left) and store:is_null(right) then return true end
+    return left == right
+end
+local function observed_progress_version(book, snapshot, store, device_id)
     local remote = remote_progress_for(book, snapshot)
-    if remote and type(remote.progress_version) == "string" then
-        return remote.progress_version
-    end
+    local remote_version = remote and type(remote.progress_version) == "string"
+        and remote.progress_version or nil
     local version = snapshot and snapshot.versions and snapshot.versions[book.book_id]
-    if type(version) == "table" and type(version.progress_version) == "string"
-            and (version.binding_version == nil or version.binding_version == book.binding_version) then
-        return version.progress_version
+    local version_matches = type(version) == "table" and type(version.progress_version) == "string"
+        and (version.binding_version == nil or version.binding_version == book.binding_version)
+    local pending = snapshot and snapshot.pending and snapshot.pending[book.book_id]
+    if type(pending) == "table" and pending.binding_version == book.binding_version then
+        local pending_anchor = type(pending.wire) == "table"
+            and pending.wire.original_base_progress_version or pending.base_progress_version
+        local chained_to_version = version_matches
+            and same_nullable(store, version.base_progress_version, pending_anchor)
+        local foreign_remote = remote_version ~= nil
+            and not same_nullable(store, remote_version, pending_anchor)
+            and (not version_matches or remote_version ~= version.progress_version)
+            and type(remote.device_id) == "string" and remote.device_id ~= ""
+            and remote.device_id ~= device_id
+        local pending_matches_observed
+        if remote_version ~= nil then
+            pending_matches_observed = same_nullable(store, remote_version, pending_anchor)
+                or (chained_to_version and not foreign_remote)
+        elseif version_matches then
+            pending_matches_observed = chained_to_version
+                or same_nullable(store, version.progress_version, pending_anchor)
+        else
+            pending_matches_observed = true
+        end
+        if pending_matches_observed then
+            return not store:is_null(pending_anchor) and pending_anchor or nil
+        end
     end
+    if remote_version then return remote_version end
+    if version_matches then return version.progress_version end
     return nil
 end
 local function xpointer_fragment(value)
@@ -580,7 +608,7 @@ function Reader:_open_epub(book, chapter, options, progress)
     }
     if captured then progress = self.store:progress_snapshot() end
     local remote_progress = remote_progress_for(book, progress)
-    local base_progress_version = observed_progress_version(book, progress)
+    local base_progress_version = observed_progress_version(book, progress, self.store, self.device_id)
     if not options.from_start then
         local pending = progress and progress.pending[book.book_id]
         local local_progress = local_progress_for(book, progress)
@@ -701,7 +729,7 @@ function Reader:_open_book(book, lua_position, options)
     if captured then progress = self.store:progress_snapshot() end
     local restore
     local remote_progress = remote_progress_for(book, progress)
-    local base_progress_version = observed_progress_version(book, progress)
+    local base_progress_version = observed_progress_version(book, progress, self.store, self.device_id)
     if options.from_start then
         restore = { chapter_progress = 0 }
     else
