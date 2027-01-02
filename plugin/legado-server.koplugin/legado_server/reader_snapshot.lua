@@ -36,11 +36,17 @@ local function decompress(data)
     return result
 end
 
-local function load_chapters(store, state)
+local function verified_bytes(store, state)
     local ref = state.chapter_snapshot
     assert(type(ref) == "table" and ref.id and ref.id == key(state))
     local bytes = assert(store.fs:read(path(store, ref.id), LIMIT))
     assert(require("legado_server/book_index").matches(bytes, ref.hash))
+    return bytes
+end
+
+local function load_chapters(store, state)
+    local ref = state.chapter_snapshot
+    local bytes = verified_bytes(store, state)
     local chapters = store.json.decode(ref.compressed and decompress(bytes) or bytes)
     assert(type(chapters) == "table" and #chapters == ref.count)
     return chapters
@@ -60,14 +66,30 @@ function Snapshot.load(store, document_path)
     return state
 end
 
+-- The foreground is the only writer. Reconcile only after the session
+-- commit, including orphan files from an interrupted document switch.
+local function collect(store, current)
+    for index, name in ipairs(store.fs:list(store.root) or {}) do
+        local id, suffix = name:match("^reader%-toc%-([0-9a-f]+)(.*)$")
+        if id and #id == 64 and id ~= current
+                and (suffix == "" or suffix == ".part" or suffix == ".lock") then
+            store.fs:remove(store.root .. "/" .. name)
+        end
+    end
+end
+
 function Snapshot.save(store, state)
     local id = key(state)
-    if not state.chapters or not id then return store:_save("reader", state) end
+    if not state.chapters or not id then
+        assert(store:_save("reader", state))
+        pcall(collect, store)
+        return true
+    end
     local loaded, old = pcall(store._load, store, "reader", {})
     local ref = loaded and old.chapter_snapshot
     if type(ref) ~= "table" or ref.id ~= id or ref.count ~= #state.chapters
             or not store.fs:exists(path(store, id))
-            or (not state.chapter_snapshot and not pcall(load_chapters, store, old)) then
+            or (not state.chapter_snapshot and not pcall(verified_bytes, store, old)) then
         local data = store.json.encode(state.chapters)
         assert(#data <= LIMIT, "chapter snapshot exceeds size limit")
         local compressed, bytes = pcall(compress, data)
@@ -82,8 +104,7 @@ function Snapshot.save(store, state)
     end
     assert(store:_save("reader", small))
     state.chapter_snapshot = ref
-    local previous = loaded and old.chapter_snapshot and key(old)
-    if previous and previous ~= id then store.fs:remove(path(store, previous)) end
+    pcall(collect, store, id)
     return true
 end
 
