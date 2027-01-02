@@ -28,6 +28,7 @@ local automatic_tasks = {
 }
 local active_plugin
 local active_worker = nil
+local active_bookshelf = nil
 local network_generation = 0
 
 local function format_duration(seconds)
@@ -83,6 +84,9 @@ local function finish_automatic(kind, result, worker_generation)
         if type(result.synced_at) == "string" and result.synced_at ~= "" then
             task.last_sync_at = result.synced_at
         end
+        if active_plugin and active_bookshelf and result.idle == false then
+            active_plugin:refreshOpenBookshelf()
+        end
         if result.idle and active_plugin and not active_plugin.ui.document then
             delay = math.min(previous + task.interval, 15 * 60)
             task.idle_delay = delay
@@ -127,13 +131,37 @@ end
 local function parse_utc_like(value)
     if type(value) ~= "string" then return nil end
     local year, month, day, hour, minute, second =
-        value:match("^(%d%d%d%d)%-(%d%d)%-(%d%d)T(%d%d):(%d%d):(%d%d)Z$")
+        value:match("^(%d%d%d%d)%-(%d%d)%-(%d%d)T(%d%d):(%d%d):(%d%d)")
     if not year then return nil end
+    if not value:match("Z$") then return nil end
     return os.time({
         year = tonumber(year), month = tonumber(month), day = tonumber(day),
         hour = tonumber(hour), min = tonumber(minute), sec = tonumber(second),
         isdst = false,
     })
+end
+
+local function format_relative_time(utc_iso, now_utc_like)
+    local ts = parse_utc_like(utc_iso)
+    if not ts then return nil end
+    local now_ts = now_utc_like or parse_utc_like(os.date("!%Y-%m-%dT%H:%M:%SZ"))
+    if not now_ts then return nil end
+    local diff = os.difftime(now_ts, ts)
+    if diff < 0 then diff = 0 end
+    if diff < 60 then return _("Just now") end
+    if diff < 3600 then return T(_("%1m ago"), math.floor(diff / 60)) end
+    if diff < 86400 then return T(_("%1h ago"), math.floor(diff / 3600)) end
+    if diff < 172800 then return _("Yesterday") end
+    if diff < 7 * 86400 then return T(_("%1d ago"), math.floor(diff / 86400)) end
+    return utc_iso:sub(1, 10)
+end
+
+local function format_bytes(bytes)
+    bytes = tonumber(bytes)
+    if not bytes or bytes < 0 then return nil end
+    if bytes < 1024 then return T(_("%1 B"), math.floor(bytes)) end
+    if bytes < 1024 * 1024 then return T(_("%1 KiB"), string.format("%.1f", bytes / 1024)) end
+    return T(_("%1 MiB"), string.format("%.2f", bytes / (1024 * 1024)))
 end
 
 local function sync_meta_persist_due(persisted_at, current_at)
@@ -154,7 +182,7 @@ end
 local function display_sync_time(value)
     if type(value) ~= "string" or value == "" then return _("Never") end
     local year, month, day, hour, minute, second =
-        value:match("^(%d%d%d%d)%-(%d%d)%-(%d%d)T(%d%d):(%d%d):(%d%d)Z$")
+        value:match("^(%d%d%d%d)%-(%d%d)%-(%d%d)T(%d%d):(%d%d):(%d%d)%.?%d*Z$")
     if year then
         local as_local = os.time({
             year = tonumber(year), month = tonumber(month), day = tonumber(day),
@@ -432,12 +460,57 @@ function Plugin:init()
         self.storage_error = tostring(value)
     end
     active_plugin = self
+    self:registerDispatcherActions()
     if self.ui.menu then self.ui.menu:registerToMainMenu(self) end
     if not automatic_tasks.sync.callback then
         self:scheduleAutomatic("sync", 5)
     elseif self.ui.document then
         self:scheduleAutomatic("sync", automatic_tasks.sync.interval)
     end
+end
+
+function Plugin:registerDispatcherActions()
+    local ok, Dispatcher = pcall(require, "dispatcher")
+    if not ok or type(Dispatcher) ~= "table" or type(Dispatcher.registerAction) ~= "function" then return end
+    Dispatcher:registerAction("legado_open_bookshelf", {
+        category = "none",
+        event = "LegadoOpenBookshelf",
+        title = _("Legado: My Books"),
+        general = true,
+    })
+    Dispatcher:registerAction("legado_sync_now", {
+        category = "none",
+        event = "LegadoSyncNow",
+        title = _("Legado: Sync Now"),
+        general = true,
+    })
+    Dispatcher:registerAction("legado_open_chapters", {
+        category = "none",
+        event = "LegadoOpenChapters",
+        title = _("Legado: Table of Contents"),
+        reader = true,
+        separator = true,
+    })
+end
+
+function Plugin:onLegadoOpenBookshelf()
+    self:showBooks()
+    return true
+end
+
+function Plugin:onLegadoSyncNow()
+    self:sync(false)
+    return true
+end
+
+function Plugin:onLegadoOpenChapters()
+    local session = self.reader and self.reader:session()
+    if not session or not session.book_id then
+        self:info(_("Open a Legado book first."))
+        return true
+    end
+    self:showChapters(session.book_id)
+    return true
 end
 
 function Plugin:addToMainMenu(items)
@@ -904,6 +977,7 @@ function Plugin:sync(automatic)
             automatic_tasks.sync.last_sync_at = result.synced_at
         end
         self:invalidateMainMenuSummary()
+        self:refreshOpenBookshelf()
         local lines = {}
         local epubs = tonumber(result.epubs) or 0
         if result.changed or epubs > 0 then
@@ -1303,15 +1377,15 @@ function Plugin:saveBookshelfPreferences(group, sort_mode)
     if saved then self.settings = saved end
 end
 
-function Plugin:showBooks()
-    if not self.store then self:info(self.storage_error); return end
+function Plugin:buildBookshelfGroups()
     local books, err = self.store:book_summaries()
-    if not books then self:info(err); return end
-    if #books == 0 then self:info(_("No published books are stored. Publish from the WebUI and sync this Kindle.")); return end
+    if not books then return nil, err end
+    if #books == 0 then return nil, "empty" end
     local active = self.reader and self.reader:session()
     local active_book_id = active and active.book_id or nil
     local progress_snapshot = self.store:progress_snapshot() or false
     local synced_groups = self.store:shelf_reading_groups()
+    local now_utc = parse_utc_like(os.date("!%Y-%m-%dT%H:%M:%SZ"))
     local items_by_group = { all = {}, read = {}, unread = {}, reading = {} }
     for book_index, book in ipairs(books) do
         local progress = self.reader and self.reader:reading_progress(
@@ -1321,11 +1395,19 @@ function Plugin:showBooks()
                 display_percent(progress.percent)) or _("No chapters")
         local author = type(book.author) == "string" and book.author ~= "" and book.author or nil
         local last_read_at, local_seq = latest_recorded_at(book.book_id, progress_snapshot)
+        local rel_time = last_read_at and format_relative_time(last_read_at, now_utc) or nil
+        local subtitle_parts = {}
+        if author then subtitle_parts[#subtitle_parts + 1] = author end
+        if rel_time then subtitle_parts[#subtitle_parts + 1] = rel_time end
+        local subtitle_text = table.concat(subtitle_parts, " · ")
         local item = {
             text = author and (book.title .. "\n" .. author) or book.title,
+            title_text = book.title,
+            subtitle_text = subtitle_text,
             sort_title = book.title,
             search_text = (author and (book.title .. "\n" .. author) or book.title):lower(),
             mandatory = progress_text,
+            progress_percent = progress and progress.percent or 0,
             book_id = book.book_id,
             bold = active_book_id == book.book_id,
             is_active = active_book_id == book.book_id,
@@ -1350,30 +1432,143 @@ function Plugin:showBooks()
             if groups.reading then items_by_group.reading[#items_by_group.reading + 1] = item end
         end
     end
+    return items_by_group
+end
+
+function Plugin:refreshOpenBookshelf()
+    if not active_bookshelf or not self.store then return end
+    local groups, err = self:buildBookshelfGroups()
+    if not groups and err == "empty" then
+        groups = { all = {}, read = {}, unread = {}, reading = {} }
+    end
+    if groups and active_bookshelf and type(active_bookshelf.updateData) == "function" then
+        active_bookshelf:updateData(groups)
+    end
+end
+
+function Plugin:showBookDetails(book_id)
+    if not self.store then self:info(self.storage_error); return end
+    local book, err = self.store:book(book_id)
+    if not book then self:info(self:error_text(err)); return end
+    local progress_snapshot = self.store:progress_snapshot() or false
+    local progress = self.reader and self.reader:reading_progress(book, nil, progress_snapshot)
+    local last_read_at = latest_recorded_at(book.book_id, progress_snapshot)
+    local lines = { book.title }
+    if type(book.author) == "string" and book.author ~= "" then
+        lines[#lines + 1] = T(_("Author: %1"), book.author)
+    end
+    lines[#lines + 1] = T(_("Chapters: %1"), #(book.chapters or {}))
+    if progress then
+        local chapter = book.chapters and book.chapters[progress.lua_position]
+        local chapter_label = chapter and chapter.title
+            and T(_("%1/%2 · %3% (%4)"), progress.lua_position, progress.total_chapters,
+                display_percent(progress.percent), chapter.title)
+            or T(_("%1/%2 · %3%"), progress.lua_position, progress.total_chapters,
+                display_percent(progress.percent))
+        lines[#lines + 1] = T(_("Progress: %1"), chapter_label)
+    end
+    if last_read_at then
+        lines[#lines + 1] = T(_("Last read: %1"), display_sync_time(last_read_at))
+    end
+    if type(book.epub) == "table" and not self.store:is_null(book.epub) then
+        local ext = type(book.epub.file_ext) == "string" and book.epub.file_ext:upper() or "EPUB"
+        local size_text = format_bytes(book.epub.size_bytes)
+        lines[#lines + 1] = size_text
+            and T(_("Local file: %1 (%2)"), ext, size_text)
+            or T(_("Local file: %1"), ext)
+    end
+    self:info(table.concat(lines, "\n"))
+end
+
+function Plugin:showBookActions(item, parent_menu)
+    local ButtonDialog = require("ui/widget/buttondialog")
+    local dialog
+    dialog = ButtonDialog:new{
+        title = item.title_text or item.sort_title or item.book_id,
+        buttons = {
+            {
+                {
+                    text = _("Table of Contents"),
+                    callback = function()
+                        UIManager:close(dialog)
+                        self:showChapters(item.book_id, parent_menu)
+                    end,
+                },
+            },
+            {
+                {
+                    text = _("Start from beginning"),
+                    callback = function()
+                        UIManager:close(dialog)
+                        if parent_menu then UIManager:close(parent_menu) end
+                        self:openBook(item.book_id, { from_start = true })
+                    end,
+                },
+            },
+            {
+                {
+                    text = _("Book details"),
+                    callback = function()
+                        UIManager:close(dialog)
+                        self:showBookDetails(item.book_id)
+                    end,
+                },
+            },
+        },
+    }
+    UIManager:show(dialog)
+end
+
+function Plugin:showBooks()
+    if not self.store then self:info(self.storage_error); return end
+    local items_by_group, err = self:buildBookshelfGroups()
+    if not items_by_group then
+        if err == "empty" then
+            self:info(_("No published books are stored. Publish from the WebUI and sync this Kindle."))
+        else
+            self:info(err)
+        end
+        return
+    end
     local Bookshelf = require("legado_server/bookshelf")
+    if active_bookshelf then
+        UIManager:close(active_bookshelf)
+        active_bookshelf = nil
+    end
     local settings = self.settings or {}
     local menu = Bookshelf:new{
         items_by_group = items_by_group,
         selected_group = settings.shelf_group or "reading",
+        using_default_group = settings.shelf_group == nil,
         sort_mode = settings.shelf_sort or "recent",
+        on_sync = function() self:sync(false) end,
         on_preferences_changed = function(group, sort_mode)
             self:saveBookshelfPreferences(group, sort_mode)
+        end,
+        on_closed = function(instance)
+            if active_bookshelf == instance then active_bookshelf = nil end
         end,
         onMenuSelect = function(instance, item)
             UIManager:close(instance)
             self:openBook(item.book_id)
         end,
         onMenuHold = function(instance, item)
-            self:showChapters(item.book_id, instance)
+            self:showBookActions(item, instance)
             return true
         end,
     }
+    active_bookshelf = menu
     UIManager:show(menu)
     return menu
 end
 
-function Plugin:openBook(book_id)
-    local opened, open_err = self.reader:open(book_id, nil, { resume = true })
+function Plugin:openBook(book_id, options)
+    local opened, open_err
+    if type(options) == "table" and options.from_start then
+        opened, open_err = self.reader:open(book_id, 1, { from_start = true })
+    else
+        opened, open_err = self.reader:open(book_id, nil, { resume = true })
+    end
     if not opened then self:info(self:error_text(open_err)) end
 end
 
