@@ -425,6 +425,7 @@ function Client:sync_v2(known_library, known_progress, known_meta)
     return {
         synced = true,
         changed = changed or progress_changed,
+        library_changed = changed == true,
         bundles = #library.bundles,
         epubs = epub_count,
         known_conflict_count = known_conflict_count,
@@ -526,6 +527,7 @@ function Client:sync(known_progress)
         return {
             synced = true,
             changed = changed,
+            library_changed = changed == true,
             bundles = #response.bundles,
             epubs = epub_count,
             known_conflict_count = known_conflict_count,
@@ -592,6 +594,7 @@ function Client:sync_all(options)
         return {
             synced = synced.synced,
             changed = synced.changed,
+            library_changed = synced.library_changed == true,
             bundles = synced.bundles,
             epubs = synced.epubs,
             progress_sent = progress.sent,

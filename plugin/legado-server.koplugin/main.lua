@@ -30,6 +30,8 @@ local active_plugin
 local active_worker = nil
 local active_bookshelf = nil
 local network_generation = 0
+local prompted_book_updates = {}
+local prompted_remote_progress = {}
 
 local function format_duration(seconds)
     seconds = math.max(0, math.floor(tonumber(seconds) or 0))
@@ -86,6 +88,9 @@ local function finish_automatic(kind, result, worker_generation)
         end
         if active_plugin and active_bookshelf then
             active_plugin:refreshOpenBookshelf()
+        end
+        if active_plugin and result.changed == true and not active_plugin.suspended then
+            active_plugin:handleBackgroundSyncUpdate(result)
         end
         if result.idle and active_plugin and not active_plugin.ui.document then
             delay = math.min(previous + task.interval, 15 * 60)
@@ -328,6 +333,153 @@ local function format_progress_message(message, server_url)
         return T(_("%1\nServer: %2\n\nTap screen to cancel"), message, server_url)
     end
     return T(_("%1\n\nTap screen to cancel"), message)
+end
+
+function Plugin:notifyToast(text, timeout)
+    local ok, Notification = pcall(require, "ui/widget/notification")
+    if ok and type(Notification) == "table" and type(Notification.new) == "function" then
+        UIManager:show(Notification:new{
+            text = tostring(text),
+            timeout = timeout or 2.5,
+        })
+    end
+end
+
+function Plugin:handleBackgroundSyncUpdate(result)
+    if not self.store or self.suspended then return end
+    local session = self.reader and self.reader:session()
+    if session and type(session.book_id) == "string" then
+        local book_id = session.book_id
+        local latest = self.store:book(book_id)
+        if type(latest) == "table" and latest.epub and not self.store:is_null(latest.epub) then
+            local artifact_changed = latest.binding_version ~= session.binding_version
+                or (latest.toc_version and latest.toc_version ~= session.toc_version)
+                or latest.epub.sha256 ~= session.artifact_sha256
+            if artifact_changed then
+                self.store:invalidate_epub_verifications()
+            end
+            if artifact_changed and self.store:book_epub_valid(latest, false) then
+                local update_key = table.concat({
+                    tostring(latest.binding_version or ""),
+                    tostring(latest.toc_version or ""),
+                    tostring(latest.epub.sha256 or ""),
+                }, ":")
+                if prompted_book_updates[book_id] ~= update_key then
+                    prompted_book_updates[book_id] = update_key
+                    local old_count = type(session.chapters) == "table" and #session.chapters or 0
+                    local new_count = type(latest.chapters) == "table" and #latest.chapters or 0
+                    local text
+                    if old_count > 0 and new_count > old_count then
+                        text = T(_("New chapters synced for \"%1\" (%2 → %3 chapters).\n\nSwitch to the latest version and keep your reading position?"),
+                            latest.title, old_count, new_count)
+                    else
+                        text = T(_("\"%1\" has an updated book file.\n\nSwitch to the latest version and keep your reading position?"),
+                            latest.title)
+                    end
+                    UIManager:show(ConfirmBox:new{
+                        text = text,
+                        cancel_text = _("Later"),
+                        ok_text = _("Switch now"),
+                        ok_callback = function()
+                            if active_plugin ~= self then return end
+                            local cur_session = self.reader and self.reader:session()
+                            local fresh = self.store and self.store:book(book_id)
+                            if cur_session and cur_session.book_id == book_id and type(fresh) == "table" then
+                                if cur_session.binding_version == fresh.binding_version then
+                                    self.reader:close()
+                                    self:openBook(book_id)
+                                else
+                                    self.reader:cancel_capture()
+                                    local opened, open_err = self.reader:open(book_id, nil, {
+                                        resume = true,
+                                        skip_capture = true,
+                                    })
+                                    if not opened then self:info(self:error_text(open_err)) end
+                                end
+                            else
+                                self:openBook(book_id)
+                            end
+                        end,
+                    })
+                    return
+                end
+            end
+        end
+
+        local progress_snapshot = self.store:progress_snapshot()
+        local remote = progress_snapshot and progress_snapshot.remote_positions
+            and progress_snapshot.remote_positions[book_id]
+        local has_pending = progress_snapshot and progress_snapshot.pending
+            and progress_snapshot.pending[book_id] ~= nil
+        local acknowledged = progress_snapshot and progress_snapshot.versions
+            and progress_snapshot.versions[book_id]
+        local is_acknowledged = type(acknowledged) == "table"
+            and type(remote) == "table"
+            and acknowledged.progress_version == remote.progress_version
+        local my_device_id = self.settings and self.settings.device_id
+        if type(remote) == "table" and not has_pending and not is_acknowledged
+                and remote.binding_version == session.binding_version
+                and type(remote.progress_version) == "string" and remote.progress_version ~= ""
+                and remote.progress_version ~= session.base_progress_version
+                and (not my_device_id or remote.device_id ~= my_device_id)
+                and prompted_remote_progress[book_id] ~= remote.progress_version then
+            local measured = self.reader:measure()
+            local cur_chapter_id = measured and measured.session and measured.session.chapter_id or session.chapter_id
+            local remote_ratio = tonumber(remote.chapter_progress) or 0
+            local differs
+            if remote.chapter_id ~= cur_chapter_id then
+                differs = true
+            elseif measured and tonumber(measured.ratio) then
+                differs = math.abs(remote_ratio - tonumber(measured.ratio)) >= 0.02
+            else
+                differs = false
+            end
+            if differs then
+                prompted_remote_progress[book_id] = remote.progress_version
+                local chapter_title
+                local chapters = type(session.chapters) == "table" and session.chapters
+                    or (type(latest) == "table" and latest.chapters) or {}
+                for chapter_index, chapter in ipairs(chapters) do
+                    if chapter.chapter_id == remote.chapter_id then
+                        chapter_title = chapter.title
+                        break
+                    end
+                end
+                local ch_num = (tonumber(remote.chapter_index) or 0) + 1
+                local pct = display_percent(remote_ratio)
+                local pos_label = chapter_title
+                    and T(_("Ch.%1 %2 · %3%"), ch_num, chapter_title, pct)
+                    or T(_("chapter %1, %2%"), ch_num, pct)
+                local source_name = type(remote.device_name) == "string" and remote.device_name ~= ""
+                    and remote.device_name or _("another device")
+                UIManager:show(ConfirmBox:new{
+                    text = T(_("Newer reading progress synced from %1:\n%2\n\nJump to this position?"),
+                        source_name, pos_label),
+                    cancel_text = _("Stay here"),
+                    ok_text = _("Jump"),
+                    ok_callback = function()
+                        if active_plugin == self then
+                            local opened, open_err = self.reader:open(book_id, nil, {
+                                chapter_id = remote.chapter_id,
+                                binding_version = session.binding_version,
+                                resume = true,
+                                prefer_remote = true,
+                            })
+                            if not opened then self:info(self:error_text(open_err)) end
+                        end
+                    end,
+                })
+                return
+            end
+        end
+    end
+
+    local epubs = tonumber(result and result.epubs) or 0
+    if epubs > 0 then
+        self:notifyToast(T(_("Legado: synced %1 updated books"), epubs))
+    elseif result and result.library_changed == true then
+        self:notifyToast(_("Legado: bookshelf and progress updated"))
+    end
 end
 
 function Plugin:info(text, timeout)
@@ -740,6 +892,7 @@ function Plugin:run(message, task, finished, options)
         active_worker = nil
         if active_plugin then
             if result and result.ok and active_plugin.store then
+                active_plugin.store:invalidate_epub_verifications()
                 local reloaded = active_plugin.store:settings()
                 if reloaded then active_plugin.settings = reloaded end
             end
@@ -1258,10 +1411,40 @@ function Plugin:showServer()
     return menu
 end
 
-local function conflict_position_text(position)
+local function conflict_position_text(position, chapter_titles, now_utc, detailed)
     if type(position) ~= "table" then return _("no saved position") end
     local percent = math.max(0, math.min(100, math.floor((tonumber(position.chapter_progress) or 0) * 100 + 0.5)))
-    return T(_("chapter %1, %2%"), (tonumber(position.chapter_index) or 0) + 1, percent)
+    local ch_num = (tonumber(position.chapter_index) or 0) + 1
+    local title = chapter_titles and position.chapter_id and chapter_titles[position.chapter_id]
+    local base = title and T(_("Ch.%1 %2, %3%"), ch_num, title, percent)
+        or T(_("chapter %1, %2%"), ch_num, percent)
+    if not detailed then return base end
+    local extras = {}
+    if type(position.device_name) == "string" and position.device_name ~= "" then
+        extras[#extras + 1] = position.device_name
+    end
+    local rel = type(position.recorded_at) == "string"
+        and format_relative_time(position.recorded_at, now_utc) or nil
+    if rel then extras[#extras + 1] = rel end
+    if #extras == 0 then return base end
+    return base .. " (" .. table.concat(extras, " · ") .. ")"
+end
+
+function Plugin:chapterTitleMap(book_id, cache)
+    if cache[book_id] ~= nil then return cache[book_id] or nil end
+    local book = self.store and self.store:book(book_id)
+    if type(book) ~= "table" or type(book.chapters) ~= "table" then
+        cache[book_id] = false
+        return nil
+    end
+    local titles = {}
+    for chapter_index, chapter in ipairs(book.chapters) do
+        if type(chapter) == "table" and chapter.chapter_id and chapter.title then
+            titles[chapter.chapter_id] = chapter.title
+        end
+    end
+    cache[book_id] = titles
+    return titles
 end
 
 function Plugin:renderConflicts(conflicts)
@@ -1269,24 +1452,32 @@ function Plugin:renderConflicts(conflicts)
         self:info(_("There are no unresolved reading progress conflicts."))
         return
     end
+    local now_utc = parse_utc_like(os.date("!%Y-%m-%dT%H:%M:%SZ"))
+    local title_cache = {}
     local items = {}
     for conflict_index, conflict in ipairs(conflicts) do
+        local chapter_titles = self:chapterTitleMap(conflict.book_id, title_cache)
         items[#items + 1] = {
-            text = tostring(conflict.title or conflict.book_id) .. " · " .. T(_("Server: %1 · Kindle: %2"),
-                conflict_position_text(conflict.current), conflict_position_text(conflict.candidate)),
+            text = tostring(conflict.title or conflict.book_id) .. "\n" .. T(_("Server: %1 · Kindle: %2"),
+                conflict_position_text(conflict.current, chapter_titles, now_utc, false),
+                conflict_position_text(conflict.candidate, chapter_titles, now_utc, false)),
             conflict = conflict,
+            chapter_titles = chapter_titles,
         }
     end
     local menu = MenuPage:new{
         title = _("Reading progress conflicts"),
         item_table = items,
-        items_max_lines = 3,
+        items_max_lines = 4,
         onMenuSelect = function(instance, item)
             UIManager:close(instance)
             local conflict = item.conflict
+            local titles = item.chapter_titles
+            local detail_now = parse_utc_like(os.date("!%Y-%m-%dT%H:%M:%SZ"))
             UIManager:show(ConfirmBox:new{
                 text = T(_("Choose the reading position to keep.\n\nServer: %1\nKindle: %2"),
-                    conflict_position_text(conflict.current), conflict_position_text(conflict.candidate)),
+                    conflict_position_text(conflict.current, titles, detail_now, true),
+                    conflict_position_text(conflict.candidate, titles, detail_now, true)),
                 cancel_text = _("Keep server"),
                 ok_text = _("Use Kindle"),
                 cancel_callback = function() self:resolveConflict(conflict, "server") end,
@@ -1590,11 +1781,138 @@ function Plugin:showChapters(book_id, parent_menu)
     local current = self.reader:current_position(book)
     local current_id = current and book.chapters[current].chapter_id
     local binding_version = book.binding_version
-    local items = MenuPage.chapterItems(book.chapters, current)
-    local menu = MenuPage:new{
-        title = book.title .. "\n" .. _("Table of Contents"),
+    local whole_book = book.epub ~= nil and not self.store:is_null(book.epub)
+    local reverse = false
+    local search_query = ""
+
+    local function toc_title()
+        if search_query ~= "" then
+            return book.title .. "\n" .. T(_("Table of Contents · Filter: %1"), search_query)
+        end
+        if reverse then
+            return book.title .. "\n" .. _("Table of Contents · Newest first")
+        end
+        return book.title .. "\n" .. _("Table of Contents")
+    end
+
+    local function build_items()
+        local indices = search_query ~= ""
+            and MenuPage.filterChapterIndices(book.chapters, search_query, reverse) or nil
+        return MenuPage.chapterItems(book.chapters, current, {
+            reverse = reverse,
+            whole_book = whole_book,
+            indices = indices,
+        })
+    end
+
+    local items, visible_current = build_items()
+    local menu
+    local function refresh_toc(jump_to_current)
+        items, visible_current = build_items()
+        local target_item = (#items > 0) and (jump_to_current and visible_current or 1) or nil
+        menu:switchItemTable(toc_title(), items, target_item)
+    end
+
+    local function prompt_chapter_search()
+        local dialog
+        local row = {
+            { text = _("Cancel"), callback = function() UIManager:close(dialog) end },
+        }
+        if search_query ~= "" then
+            row[#row + 1] = {
+                text = _("Clear"),
+                callback = function()
+                    UIManager:close(dialog)
+                    search_query = ""
+                    refresh_toc(true)
+                end,
+            }
+        end
+        row[#row + 1] = {
+            text = _("Search"),
+            is_enter_default = true,
+            callback = function()
+                local value = (dialog:getInputText() or ""):match("^%s*(.-)%s*$")
+                UIManager:close(dialog)
+                search_query = value
+                refresh_toc(search_query == "")
+            end,
+        }
+        dialog = InputDialog:new{
+            title = _("Search chapters"),
+            input = search_query,
+            input_hint = _("Chapter number or title"),
+            buttons = { row },
+        }
+        UIManager:show(dialog)
+        dialog:onShowKeyboard()
+    end
+
+    local function show_toc_options()
+        local ButtonDialog = require("ui/widget/buttondialog")
+        local dialog
+        local search_row = {
+            {
+                text = _("Search chapters"),
+                callback = function()
+                    UIManager:close(dialog)
+                    prompt_chapter_search()
+                end,
+            },
+        }
+        if search_query ~= "" then
+            search_row[#search_row + 1] = {
+                text = _("Clear search"),
+                callback = function()
+                    UIManager:close(dialog)
+                    search_query = ""
+                    refresh_toc(true)
+                end,
+            }
+        end
+        local buttons = {
+            search_row,
+            {
+                {
+                    text = reverse and _("Order: Oldest first") or _("Order: Newest first"),
+                    callback = function()
+                        UIManager:close(dialog)
+                        reverse = not reverse
+                        refresh_toc(false)
+                    end,
+                },
+            },
+        }
+        if current then
+            buttons[#buttons + 1] = {
+                {
+                    text = _("Jump to current chapter"),
+                    callback = function()
+                        UIManager:close(dialog)
+                        if search_query ~= "" then
+                            search_query = ""
+                            items, visible_current = build_items()
+                            menu:switchItemTable(toc_title(), items, visible_current)
+                        elseif visible_current then
+                            menu:onGotoPage(math.ceil(visible_current / (menu.perpage or menu.items_per_page or 12)))
+                        end
+                    end,
+                },
+            }
+        end
+        dialog = ButtonDialog:new{ buttons = buttons }
+        UIManager:show(dialog)
+    end
+
+    menu = MenuPage:new{
+        title = toc_title(),
+        title_bar_left_icon = "appbar.menu",
         item_table = items,
         items_per_page = 12,
+        onLeftButtonTap = function()
+            show_toc_options()
+            return true
+        end,
         onMenuSelect = function(instance, item)
             UIManager:close(instance)
             if parent_menu then UIManager:close(parent_menu) end
@@ -1640,6 +1958,8 @@ function Plugin:pairDiscovered(server)
             self.settings = self.store:settings() or {}
             self.reader.device_id = self.settings.device_id
             automatic_tasks.sync.last_sync_at = nil
+            prompted_book_updates = {}
+            prompted_remote_progress = {}
             self:invalidateMainMenuSummary()
             self:info(T(_("Kindle paired with %1."), server.server_name))
             self:scheduleAutomatic("sync", 1)
@@ -1728,6 +2048,8 @@ function Plugin:forgetServer(parent_menu)
                 clear_automatic_failure(kind)
                 task.last_sync_at = nil
             end
+            prompted_book_updates = {}
+            prompted_remote_progress = {}
             if self.reader then self.reader.device_id = nil end
             self:invalidateMainMenuSummary()
             if parent_menu then UIManager:close(parent_menu) end
@@ -1757,6 +2079,8 @@ function Plugin:showPairing()
                 self.settings = self.store:settings() or {}
                 self.reader.device_id = self.settings.device_id
                 automatic_tasks.sync.last_sync_at = nil
+                prompted_book_updates = {}
+                prompted_remote_progress = {}
                 self:invalidateMainMenuSummary()
                 self:info(_("Kindle paired. Sync published books to begin."))
                 self:scheduleAutomatic("sync", 1)

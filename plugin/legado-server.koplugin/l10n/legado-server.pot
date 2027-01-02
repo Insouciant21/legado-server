@@ -1269,3 +1269,104 @@ msgstr ""
 #, no-lua-format
 msgid "Book details"
 msgstr ""
+
+#: plugin/legado-server.koplugin/legado_server/menu_page.lua:80
+#, no-lua-format
+msgid "Current"
+msgstr ""
+
+#: plugin/legado-server.koplugin/main.lua:319
+#, no-lua-format
+msgid "New chapters synced for \"%1\" (%2 → %3 chapters).\n\nSwitch to the latest version and keep your reading position?"
+msgstr ""
+
+#: plugin/legado-server.koplugin/main.lua:322
+#, no-lua-format
+msgid "\"%1\" has an updated book file.\n\nSwitch to the latest version and keep your reading position?"
+msgstr ""
+
+#: plugin/legado-server.koplugin/main.lua:327
+#, no-lua-format
+msgid "Later"
+msgstr ""
+
+#: plugin/legado-server.koplugin/main.lua:328
+#, no-lua-format
+msgid "Switch now"
+msgstr ""
+
+#: plugin/legado-server.koplugin/main.lua:366
+#, no-lua-format
+msgid "Ch.%1 %2 · %3%"
+msgstr ""
+
+#: plugin/legado-server.koplugin/main.lua:369
+#, no-lua-format
+msgid "another device"
+msgstr ""
+
+#: plugin/legado-server.koplugin/main.lua:371
+#, no-lua-format
+msgid "Newer reading progress synced from %1:\n%2\n\nJump to this position?"
+msgstr ""
+
+#: plugin/legado-server.koplugin/main.lua:373
+#, no-lua-format
+msgid "Stay here"
+msgstr ""
+
+#: plugin/legado-server.koplugin/main.lua:374
+#, no-lua-format
+msgid "Jump"
+msgstr ""
+
+#: plugin/legado-server.koplugin/main.lua:394
+#, no-lua-format
+msgid "Legado: synced %1 updated books"
+msgstr ""
+
+#: plugin/legado-server.koplugin/main.lua:396
+#, no-lua-format
+msgid "Legado: bookshelf and progress updated"
+msgstr ""
+
+#: plugin/legado-server.koplugin/main.lua:1388
+#, no-lua-format
+msgid "Ch.%1 %2, %3%"
+msgstr ""
+
+#: plugin/legado-server.koplugin/main.lua:1718
+#, no-lua-format
+msgid "Table of Contents · Filter: %1"
+msgstr ""
+
+#: plugin/legado-server.koplugin/main.lua:1721
+#, no-lua-format
+msgid "Table of Contents · Newest first"
+msgstr ""
+
+#: plugin/legado-server.koplugin/main.lua:1766
+#: plugin/legado-server.koplugin/main.lua:1780
+#, no-lua-format
+msgid "Search chapters"
+msgstr ""
+
+#: plugin/legado-server.koplugin/main.lua:1768
+#, no-lua-format
+msgid "Chapter number or title"
+msgstr ""
+
+#: plugin/legado-server.koplugin/main.lua:1800
+#, no-lua-format
+msgid "Order: Oldest first"
+msgstr ""
+
+#: plugin/legado-server.koplugin/main.lua:1800
+#, no-lua-format
+msgid "Order: Newest first"
+msgstr ""
+
+#: plugin/legado-server.koplugin/main.lua:1812
+#, no-lua-format
+msgid "Jump to current chapter"
+msgstr ""
