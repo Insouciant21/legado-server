@@ -735,7 +735,7 @@ class BookExportService(
         companion object {
             private const val MAX_FALLBACK_IMAGE_BYTES = 20L * 1024 * 1024
 
-            fun open(epubPath: Path): FallbackEpubAssets {
+            fun open(epubPath: Path, includeCover: Boolean = true): FallbackEpubAssets {
                 val zip = ZipFile(epubPath.toFile())
                 val byStem = HashMap<String, ZipEntry>()
                 var cover: ZipEntry? = null
@@ -749,7 +749,7 @@ class BookExportService(
                     if (fileName.contains('/')) continue
                     val stem = fileName.substringBeforeLast('.')
                     if (stem == "cover") {
-                        cover = entry
+                        if (includeCover) cover = entry
                     } else if (stem.isNotEmpty() && stem != "logo") {
                         byStem[stem] = entry
                     }
@@ -819,10 +819,11 @@ class BookExportService(
         chapters: List<Chapter>,
         previousIntro: String?,
         fallbackEpub: Path? = null,
+        allowFallbackCover: Boolean = true,
         readBody: (Int) -> String,
     ): String? = coroutineScope {
         val workspace = Files.createTempDirectory(directory, "publication-")
-        val fallbackAssets = fallbackEpub?.let { FallbackEpubAssets.open(it) }
+        val fallbackAssets = fallbackEpub?.let { FallbackEpubAssets.open(it, includeCover = allowFallbackCover) }
         try {
             Files.createDirectories(workspace.resolve("Images"))
             val item = database.getBookshelf(sourceId, bookUrl)
